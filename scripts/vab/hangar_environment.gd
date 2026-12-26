@@ -28,6 +28,7 @@ const DOOR_WALL_IMAGE := "res://assets/textures/walls/1000044971.png"
 const BACK_WALL_IMAGE := "res://assets/textures/walls/back_wall.png"
 const FLOOR_IMAGE := "res://assets/textures/floor/hangar_floor.png"
 var portal_probe: ReflectionProbe
+var mood: Node3D
 
 var _shader_mats: Dictionary = {}
 var _scene_cache: Dictionary = {}
@@ -39,6 +40,8 @@ func _ready() -> void:
 	_assemble_modular_facility()
 	_bake_static_geometry()
 	_add_cheap_effects()
+	mood = preload("res://scripts/vab/hangar_mood.gd").new()
+	add_child(mood)
 	apply_quality_preset(GameState.quality_preset_index as QualityPreset)
 
 
@@ -629,6 +632,8 @@ func apply_quality_preset(preset: QualityPreset) -> void:
 	var vp := get_viewport()
 	GameState.apply_render_scale(vp, int(preset))
 	_apply_cheap_lighting(int(preset))
+	if mood:
+		mood.dim(self)
 	match preset:
 		QualityPreset.LOW:
 			env_res.ssao_enabled = false
