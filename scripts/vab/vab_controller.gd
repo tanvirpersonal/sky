@@ -111,6 +111,7 @@ var stats_twr_val: Label
 var stats_parts_val: Label
 var stats_size_val: Label
 var stage_dv_box: VBoxContainer
+var eng_report_btn: Button
 var staging_list_box: VBoxContainer
 var paw_panel: PanelContainer
 var paw_title_lbl: Label
@@ -615,10 +616,19 @@ func _setup_ui() -> void:
 	stats_parts_val = _add_stat_row(sv, "Part Count", "0")
 	stats_size_val  = _add_stat_row(sv, "Dimensions", "0.0m × 0.0m")
 
-	# Compact per-stage Δv breakdown bars
+	# Compact per-stage Δv + Burn Time breakdown bars
 	stage_dv_box = VBoxContainer.new()
 	stage_dv_box.add_theme_constant_override("separation", 3)
 	sv.add_child(stage_dv_box)
+
+	# KSP-Style Pre-Flight Engineer's Report Readiness Indicator
+	eng_report_btn = Button.new()
+	eng_report_btn.text = "✓ Engineer's Report: Ready"
+	eng_report_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	eng_report_btn.clip_text = true
+	eng_report_btn.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(eng_report_btn, Color(0.09, 0.22, 0.14), Color(0.28, 0.72, 0.42), Color(0.68, 0.98, 0.76), 5, 7, 3)
+	sv.add_child(eng_report_btn)
 
 	# --- KSP STAGING SEQUENCE EDITOR ---
 	var stg_hdr := HBoxContainer.new()
@@ -1255,6 +1265,7 @@ func _rebuild_rocket_3d() -> void:
 		var model := _instantiate_glb(def["model"])
 		if model != null:
 			holder.add_child(model)
+			PartCatalog.apply_part_variant(model, str(entry.get("variant", "default")))
 			var leg_strut := model.find_child("LegStrut", true, false)
 			if leg_strut is Node3D:
 				leg_strut.rotation_degrees.z = 0.0 if preview_gear_down else 152.0
@@ -1441,6 +1452,35 @@ func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
 			_refresh_all_ui()
 		)
 		s_row.add_child(sp_b)
+
+	# KSP-Style Part Variant / Paint Theme Swatches (preserved in Blueprint & Flight!)
+	var cur_var: String = str(entry.get("variant", "default"))
+	paw_body_box.add_child(UITheme.make_label("Paint Variant Theme:", 11, Color(0.78, 0.88, 0.98)))
+	var var_grid := GridContainer.new()
+	var_grid.columns = 3
+	var_grid.add_theme_constant_override("h_separation", 4)
+	var_grid.add_theme_constant_override("v_separation", 4)
+	paw_body_box.add_child(var_grid)
+	for vt in PartCatalog.VARIANT_THEMES:
+		var vid: String = vt["id"]
+		var vb := Button.new()
+		vb.text = vt["label"]
+		vb.add_theme_font_size_override("font_size", 10)
+		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var active_v: bool = (vid == cur_var)
+		var sw_c: Color = vt["color"]
+		UITheme.style_button(vb,
+			sw_c.darkened(0.45) if active_v else Color(0.11, 0.15, 0.21),
+			Color(1.0, 0.86, 0.34) if active_v else sw_c.lightened(0.15),
+			Color.WHITE, 4, 4, 3)
+		vb.pressed.connect(func():
+			_push_undo()
+			_set_entry_and_sym_prop(uid, "variant", vid)
+			_rebuild_rocket_3d()
+			_open_paw_for_part(uid, screen_pos)
+			_show_toast("Applied '%s' paint variant!" % vt["label"])
+		)
+		var_grid.add_child(vb)
 
 	# Deploy preview toggle for Legs / Solar Panels
 	var role: String = def.get("part_role", "")
@@ -1849,7 +1889,7 @@ func _refresh_all_ui() -> void:
 	var dims: Vector3 = stats["dims"]
 	stats_size_val.text = "%.1fm × %.1fm" % [dims.y, maxf(dims.x, dims.z)]
 
-	# Per-stage Δv mini-rows
+	# Per-stage Δv + TWR + Burn Time mini-rows
 	_clear_children(stage_dv_box)
 	var sbd: Array = stats.get("stage_breakdown", [])
 	for item in sbd:
@@ -1858,7 +1898,37 @@ func _refresh_all_ui() -> void:
 		var sl := UITheme.make_label("Stage %d" % int(item["index"]), 11, Color(0.94, 0.72, 0.28))
 		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(sl)
-		row.add_child(UITheme.make_label("%.0f m/s (TWR %.2f)" % [float(item["dv"]), float(item["twr"])], 11, Color(0.76, 0.88, 0.98)))
+		var bt: int = int(round(float(item.get("burn_time", 0.0))))
+		var bt_str := "%dm%02ds" % [bt / 60, bt % 60] if bt >= 60 else "%ds" % bt
+		row.add_child(UITheme.make_label("%.0f m/s · TWR %.2f · %s" % [float(item["dv"]), float(item["twr"]), bt_str], 10, Color(0.76, 0.88, 0.98)))
+
+	# Update Pre-Flight Engineer's Report Readiness Pill
+	if eng_report_btn != null:
+		var checks: Array = stats.get("engineer_checks", [])
+		var errs: int = 0
+		var warns: int = 0
+		var tip_lines: PackedStringArray = []
+		for ch in checks:
+			var lv: String = ch.get("level", "info")
+			if lv == "error":
+				errs += 1
+				tip_lines.append("✖ [CRITICAL] " + ch["msg"])
+			elif lv == "warn":
+				warns += 1
+				tip_lines.append("⚠ [ADVISORY] " + ch["msg"])
+			else:
+				tip_lines.append("ℹ [TIP] " + ch["msg"])
+		if errs > 0:
+			eng_report_btn.text = "✖ Engineer's Report: %d Critical Issue(s)" % errs
+			UITheme.style_button(eng_report_btn, Color(0.32, 0.10, 0.12), Color(0.96, 0.34, 0.34), Color(1.0, 0.82, 0.82), 5, 7, 3)
+		elif warns > 0:
+			eng_report_btn.text = "⚠ Engineer's Report: %d Advisory" % warns
+			UITheme.style_button(eng_report_btn, Color(0.30, 0.22, 0.07), Color(0.96, 0.74, 0.24), Color(1.0, 0.92, 0.68), 5, 7, 3)
+		else:
+			eng_report_btn.text = "✓ Engineer's Report: Flight Ready"
+			UITheme.style_button(eng_report_btn, Color(0.09, 0.22, 0.14), Color(0.28, 0.72, 0.42), Color(0.68, 0.98, 0.76), 5, 7, 3)
+			tip_lines.append("✓ All pre-flight checks nominal! Capability: %s" % stats.get("capability", "Ready"))
+		eng_report_btn.tooltip_text = "\n".join(tip_lines)
 
 	# Symmetry & Angle Snap buttons
 	var sym_n: int = SYM_MODES[sym_index]

@@ -822,7 +822,17 @@ func _sync_world_transforms(force_patch: bool) -> void:
 				var min_cam_r: float = dominant_body.get_surface_radius(cam_u) + 2.2
 				if cam_r < min_cam_r:
 					desired_cam = dom_rel_pos + cam_u * min_cam_r
-		flight_camera.position = desired_cam
+		# Subtle Liftoff & Max-Q Camera Vibration (feels weighty and aerodynamic!)
+		var shake_amp: float = 0.0
+		if vessel.state == RocketVessel.VesselState.FLYING and warp_index == 0:
+			var t_shake: float = clampf(vessel.active_thrust_kn / 900.0, 0.0, 1.0) * 0.055
+			var q_shake: float = clampf(vessel.current_dyn_pressure_kpa / 35.0, 0.0, 1.0) * 0.065
+			shake_amp = t_shake + q_shake
+		var shake_off := Vector3.ZERO
+		if shake_amp > 0.002:
+			var tt: float = Time.get_ticks_msec() * 0.045
+			shake_off = (cam_east * sin(tt * 1.7) + cam_up * cos(tt * 2.3)) * shake_amp
+		flight_camera.position = desired_cam + shake_off
 		flight_camera.look_at(look_target, cam_up)
 
 
@@ -852,10 +862,13 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	throttle_bar.value = vessel.throttle * 100.0
 
 	var twr_now: float = vessel.max_available_thrust_kn / maxf(vessel.total_mass * dominant_body.gravity_surface, 0.1)
-	vessel_stats_lbl.text = "Mass: %.2ft  |  Delta-V: %.0f m/s\nLiq: %.2f/%.2ft  |  SRB: %.2ft\nThrust: %.0fkN  |  TWR: %.2f" % [
+	var temp_ratio: float = vessel.current_skin_temp_k / maxf(vessel.max_skin_temp_k, 100.0)
+	var thermal_tag: String = "  [HOT!]" if temp_ratio >= 0.625 else ""
+	vessel_stats_lbl.text = "Mass: %.2ft  |  Delta-V: %.0f m/s\nLiq: %.2f/%.2ft  |  SRB: %.2ft\nThrust: %.0fkN  |  TWR: %.2f\nMach %.2f  |  Q: %.1f kPa  |  %dK%s" % [
 		vessel.total_mass, vessel.remaining_dv,
 		vessel.total_liquid_fuel, vessel.max_liquid_fuel, vessel.total_solid_fuel,
-		vessel.active_thrust_kn, twr_now
+		vessel.active_thrust_kn, twr_now,
+		vessel.current_mach, vessel.current_dyn_pressure_kpa, int(round(vessel.current_skin_temp_k)), thermal_tag
 	]
 
 	# Update Navball attitude & vector markers

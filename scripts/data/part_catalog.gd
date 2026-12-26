@@ -34,6 +34,56 @@ const ENV_GRAVITY: Dictionary = {
 	"Cryon":   {"g": 3.00, "atmo": 0.14},
 }
 
+# Original Aerospace Part Variant Themes (selectable in VAB PAW and preserved in Flight!)
+const VARIANT_THEMES: Array[Dictionary] = [
+	{"id": "default",      "label": "Factory",     "color": Color(0.72, 0.76, 0.82), "metallic": 0.25, "roughness": 0.40},
+	{"id": "cryo_orange",  "label": "Cryo Orange", "color": Color(0.84, 0.38, 0.10), "metallic": 0.08, "roughness": 0.56},
+	{"id": "saturn_white", "label": "Aero White",  "color": Color(0.92, 0.94, 0.96), "metallic": 0.14, "roughness": 0.36},
+	{"id": "gold_foil",    "label": "Gold MLI",    "color": Color(0.88, 0.68, 0.16), "metallic": 0.88, "roughness": 0.26},
+	{"id": "stealth_dark", "label": "Carbon",      "color": Color(0.15, 0.17, 0.21), "metallic": 0.36, "roughness": 0.46},
+	{"id": "titanium",     "label": "Titanium",    "color": Color(0.66, 0.70, 0.76), "metallic": 0.86, "roughness": 0.28},
+]
+
+var _variant_mat_cache: Dictionary = {}
+
+
+func apply_part_variant(model_root: Node, variant_id: String) -> void:
+	if model_root == null or variant_id == "" or variant_id == "default":
+		return
+	var vmat := _get_variant_material(variant_id)
+	if vmat == null:
+		return
+	var stack: Array[Node] = [model_root]
+	while not stack.is_empty():
+		var n: Node = stack.pop_back()
+		if n is MeshInstance3D:
+			var mi := n as MeshInstance3D
+			if mi.mesh != null and mi.mesh.get_surface_count() > 0:
+				# Tint primary hull surface(s) while preserving metallic trim, windows, and nozzles
+				var scnt: int = mi.mesh.get_surface_count()
+				for si in range(scnt):
+					var sm := mi.mesh.surface_get_material(si)
+					var mname: String = sm.resource_name.to_lower() if sm != null else ""
+					if si == 0 or mname.contains("hull") or mname.contains("white") or mname.contains("orange") or mname.contains("tank") or mname.contains("paint"):
+						if not (mname.contains("glass") or mname.contains("window") or mname.contains("nozzle") or mname.contains("dark")):
+							mi.set_surface_override_material(si, vmat)
+		for c in n.get_children():
+			stack.append(c)
+
+
+func _get_variant_material(variant_id: String) -> StandardMaterial3D:
+	if _variant_mat_cache.has(variant_id):
+		return _variant_mat_cache[variant_id]
+	for vt in VARIANT_THEMES:
+		if vt["id"] == variant_id:
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = vt["color"]
+			mat.metallic = float(vt["metallic"])
+			mat.roughness = float(vt["roughness"])
+			_variant_mat_cache[variant_id] = mat
+			return mat
+	return null
+
 var parts: Dictionary = {}
 var part_order: Array[String] = []
 
@@ -603,10 +653,13 @@ func analyze_blueprint(blueprint: Dictionary, env_name: String = "Terra") -> Dic
 		if sec_thr_srb[s] > 0.0:
 			burnable += sec_srb[s]
 		var dv_s: float = 0.0
+		var burn_s: float = 0.0
 		if eff_thrust > 0.0 and burnable > 0.0:
 			var eff_isp: float = (sec_isp_num[s] / sec_isp_den[s]) if sec_isp_den[s] > 0.0 else 92.0
 			var m_end: float = maxf(m_start - burnable, 0.1)
 			dv_s = eff_isp * G0 * log(m_start / m_end)
+			var mdot_s: float = eff_thrust / maxf(eff_isp * G0, 1.0)
+			burn_s = burnable / maxf(mdot_s, 0.001)
 		var twr_s: float = eff_thrust / maxf(m_start * g_ref, 0.01)
 		if dv_s > 1.0 or thrust_s > 0.0:
 			stage_breakdown.append({
@@ -615,6 +668,7 @@ func analyze_blueprint(blueprint: Dictionary, env_name: String = "Terra") -> Dic
 				"twr": twr_s,
 				"mass": m_start,
 				"thrust": eff_thrust,
+				"burn_time": burn_s,
 			})
 		total_dv += dv_s
 
@@ -631,6 +685,38 @@ func analyze_blueprint(blueprint: Dictionary, env_name: String = "Terra") -> Dic
 	elif total_dv >= 200.0:
 		capability = "Suborbital Hop"
 
+	# Pre-Flight Engineer's Report (KSP-inspired automated readiness checks!)
+	var has_pod: bool = false
+	var has_chute: bool = false
+	var has_power: bool = false
+	var has_stage0_eng: bool = false
+	var has_stage0_dec: bool = false
+	for entry in bp_parts:
+		var def := get_part(entry.get("type", ""))
+		if def.is_empty():
+			continue
+		if def.get("is_pod", false): has_pod = true
+		var role: String = def.get("part_role", "")
+		if role == "parachute": has_chute = true
+		if role == "solar_panel" or entry.get("type", "") == "battery_pack": has_power = true
+		if int(entry.get("stage", 0)) == 0:
+			if role == "liquid_engine" or role == "srb": has_stage0_eng = true
+			if role == "decoupler" or role == "radial_decoupler": has_stage0_dec = true
+
+	var eng_checks: Array[Dictionary] = []
+	if not has_pod:
+		eng_checks.append({"level": "error", "msg": "No Command Pod or Probe Core attached"})
+	if not has_stage0_eng:
+		eng_checks.append({"level": "error", "msg": "No Engine or SRB assigned to Liftoff Stage 0"})
+	elif twr < 1.02 and env_name == "Terra":
+		eng_checks.append({"level": "error", "msg": "Liftoff TWR %.2f < 1.00 — vehicle cannot lift off" % twr})
+	if has_stage0_dec:
+		eng_checks.append({"level": "warn", "msg": "Decoupler placed in Liftoff Stage 0"})
+	if not has_chute:
+		eng_checks.append({"level": "warn", "msg": "No Parachute attached for safe atmospheric recovery"})
+	if not has_power:
+		eng_checks.append({"level": "info", "msg": "Consider adding Solar Panels or Battery for deep space"})
+
 	return {
 		"part_count": bp_parts.size(),
 		"cost": total_cost,
@@ -641,6 +727,7 @@ func analyze_blueprint(blueprint: Dictionary, env_name: String = "Terra") -> Dic
 		"twr": twr,
 		"total_dv": total_dv,
 		"stage_breakdown": stage_breakdown,
+		"engineer_checks": eng_checks,
 		"sections": maxi(stage_breakdown.size(), 1),
 		"max_stage": max_stage,
 		"com": com,

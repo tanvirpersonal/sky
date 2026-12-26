@@ -57,6 +57,10 @@ var current_altitude_asl: float = 0.0
 var current_altitude_agl: float = 0.0
 var current_g_force: float = 1.0
 var reentry_heat: float = 0.0
+var current_mach: float = 0.0
+var current_dyn_pressure_kpa: float = 0.0
+var current_skin_temp_k: float = 288.0
+var max_skin_temp_k: float = 2200.0
 var has_landing_legs: bool = false
 var has_parachutes: bool = false
 var has_solar_panels: bool = false
@@ -117,6 +121,7 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 		var model := _instantiate_glb(def["model"])
 		if model != null:
 			pnode.add_child(model)
+			PartCatalog.apply_part_variant(model, str(entry.get("variant", "default")))
 
 		var fx: ExhaustFX = null
 		var role: String = def.get("part_role", "")
@@ -176,6 +181,28 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 						pnode.add_child(sh)
 						break
 
+		var nozzle_glow_mat: StandardMaterial3D = null
+		if role == "liquid_engine" and model != null:
+			# Attach subtle radiative blackbody glow mesh inside nozzle throat (heats cherry-red -> orange while firing!)
+			var g_mi := MeshInstance3D.new()
+			var g_cm := CylinderMesh.new()
+			var nr: float = float(def.get("radius", 0.625)) * 0.52
+			g_cm.top_radius = nr * 0.65; g_cm.bottom_radius = nr * 1.08
+			g_cm.height = float(def.get("height", 1.2)) * 0.55
+			g_cm.radial_segments = 18; g_cm.cap_top = false; g_cm.cap_bottom = false
+			g_mi.mesh = g_cm
+			g_mi.position.y = -float(def.get("height", 1.2)) * 0.16
+			nozzle_glow_mat = StandardMaterial3D.new()
+			nozzle_glow_mat.albedo_color = Color(0.18, 0.06, 0.03, 0.0)
+			nozzle_glow_mat.emission_enabled = true
+			nozzle_glow_mat.emission = Color(1.0, 0.28, 0.04)
+			nozzle_glow_mat.emission_energy_multiplier = 0.0
+			nozzle_glow_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			nozzle_glow_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			nozzle_glow_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+			g_mi.material_override = nozzle_glow_mat
+			model.add_child(g_mi)
+
 		var stg: int = int(entry.get("stage", 0))
 		if def.get("stageable", false):
 			max_stage = maxi(max_stage, stg)
@@ -190,6 +217,7 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 			"type": ptype,
 			"def": def,
 			"node": pnode,
+			"model": model,
 			"local_pos": lpos,
 			"rot_y": ry,
 			"stage": stg,
@@ -198,6 +226,8 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 			"thrust_limit": tlim,
 			"active": false,
 			"decoupled": false,
+			"nozzle_heat": 0.0,
+			"nozzle_glow_mat": nozzle_glow_mat,
 			"exhaust_fx": fx,
 			"leg_strut": leg_strut,
 			"solar_wing": solar_wing,
@@ -643,9 +673,29 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 				active_isp_den += f_kn / maxf(isp, 1.0)
 				if p["exhaust_fx"] != null:
 					p["exhaust_fx"].update_exhaust(throttle * t_lim, current_atmo_density)
+				p["nozzle_heat"] = minf(1.0, float(p.get("nozzle_heat", 0.0)) + dt * 0.28 * throttle * t_lim)
+				# Visual Engine Gimbal Deflection (±5° based on steering input!)
+				if p.get("model") is Node3D:
+					var gm := p["model"] as Node3D
+					var target_rx: float = clampf(-_manual_input.x * 0.09, -0.09, 0.09)
+					var target_rz: float = clampf(_manual_input.z * 0.09, -0.09, 0.09)
+					gm.rotation.x = lerpf(gm.rotation.x, target_rx, minf(dt * 12.0, 1.0))
+					gm.rotation.z = lerpf(gm.rotation.z, target_rz, minf(dt * 12.0, 1.0))
 			else:
 				if p["exhaust_fx"] != null:
 					p["exhaust_fx"].update_exhaust(0.0, current_atmo_density)
+				p["nozzle_heat"] = maxf(0.0, float(p.get("nozzle_heat", 0.0)) - dt * 0.14)
+				if p.get("model") is Node3D:
+					var gm2 := p["model"] as Node3D
+					gm2.rotation.x = lerpf(gm2.rotation.x, 0.0, minf(dt * 8.0, 1.0))
+					gm2.rotation.z = lerpf(gm2.rotation.z, 0.0, minf(dt * 8.0, 1.0))
+			var ngm = p.get("nozzle_glow_mat")
+			if ngm is StandardMaterial3D:
+				var nh: float = float(p.get("nozzle_heat", 0.0))
+				var glow_k: float = smoothstep(0.18, 1.0, nh)
+				ngm.albedo_color = Color(1.0, lerpf(0.18, 0.48, glow_k), 0.04, glow_k * 0.42)
+				ngm.emission = Color(1.0, lerpf(0.15, 0.46, glow_k), lerpf(0.02, 0.12, glow_k))
+				ngm.emission_energy_multiplier = glow_k * 3.8
 		elif role == "srb" and p["active"]:
 			if float(p["fuel"]) > 0.0001:
 				var s_lim: float = float(p.get("thrust_limit", 1.0))
@@ -720,10 +770,25 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	# --- FLYING 6-DOF FORCES ---
 	var thrust_accel: Vector3 = ship_basis.y * (thrust_kn / total_mass)
 
-	# Atmospheric drag + parachute braking + reentry plasma glow!
+	# Atmospheric drag + parachute braking + KSP Physics.cfg-inspired Mach Condensation & Reentry Plasma!
 	var speed: float = rel_vel.length()
 	var drag_accel: Vector3 = Vector3.ZERO
 	reentry_heat = 0.0
+	current_mach = (speed / 340.0) if current_atmo_density > 0.0002 else 0.0
+	current_dyn_pressure_kpa = 0.5 * current_atmo_density * speed * speed * 0.001
+
+	# Skin temperature integration (ambient 288K -> convective shock heating -> radiative cooling)
+	var has_hs: bool = false
+	for p in live_parts:
+		if not p["decoupled"] and p["def"].get("part_role", "") == "heat_shield":
+			has_hs = true
+			break
+	max_skin_temp_k = 3200.0 if has_hs else 2200.0
+	var ambient_k: float = lerpf(4.0, 288.0, clampf(current_atmo_density / 1.225, 0.0, 1.0))
+	var shock_k: float = ambient_k
+	var aero_fx_strength: float = 0.0
+	var thermal_blend: float = 0.0
+
 	if current_atmo_density > 0.0001 and speed > 0.1:
 		var eff_cd: float = maxf(drag_sum, 0.25)
 		var chute_area: float = 0.0
@@ -736,12 +801,23 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		var max_drag_accel: float = speed / maxf(dt, 0.005) * 0.85
 		drag_accel = -rel_vel.normalized() * minf(drag_force_kn / total_mass, max_drag_accel)
 
-		# Reentry plasma glow when flying fast through atmosphere!
-		reentry_heat = clampf((speed - 175.0) * current_atmo_density * 0.012, 0.0, 1.0)
+		# KSP-inspired shock temperature & dual-regime Aero FX (white Mach condensation -> orange plasma at Mach 2.5..3.75)
+		shock_k = ambient_k + 21.0 * pow(speed, 0.75) * pow(clampf(current_atmo_density, 0.0, 2.0), 0.42)
+		thermal_blend = clampf((current_mach - 2.5) / 1.25, 0.0, 1.0)
+		var mach_cond: float = clampf((current_mach - 0.85) * 1.4, 0.0, 1.0) * smoothstep(0.08, 0.28, current_atmo_density)
+		var plasma_str: float = clampf((current_mach - 2.2) * 0.55, 0.0, 1.0) * smoothstep(0.0015, 0.12, current_atmo_density)
+		aero_fx_strength = clampf(maxf(mach_cond * 0.55, plasma_str), 0.0, 1.0)
+		reentry_heat = clampf(plasma_str, 0.0, 1.0)
+
+	var conv_rate: float = clampf(0.18 + current_atmo_density * 1.6, 0.08, 2.2)
+	current_skin_temp_k = lerpf(current_skin_temp_k, shock_k, minf(dt * conv_rate, 1.0))
+
 	if reentry_glow_mesh != null:
-		reentry_glow_mesh.visible = reentry_heat > 0.04
+		reentry_glow_mesh.visible = aero_fx_strength > 0.04
 		if reentry_glow_mesh.visible:
-			reentry_mat.albedo_color = Color(1.0, 0.40, 0.08, reentry_heat * 0.65)
+			var fx_col := Color(0.86, 0.94, 1.0).lerp(Color(1.0, 0.38, 0.06), thermal_blend)
+			fx_col.a = aero_fx_strength * lerpf(0.36, 0.68, thermal_blend)
+			reentry_mat.albedo_color = fx_col
 
 	var total_accel: Vector3 = gravity_vec + thrust_accel + drag_accel
 	current_g_force = (thrust_accel + drag_accel).length() / 9.81
