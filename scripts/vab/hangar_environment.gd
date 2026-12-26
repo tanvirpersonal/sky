@@ -26,6 +26,8 @@ const IDLE_FPS := 30
 const SIDE_WALL_IMAGE := "res://assets/textures/walls/1000044972.png"
 const DOOR_WALL_IMAGE := "res://assets/textures/walls/1000044971.png"
 const BACK_WALL_IMAGE := "res://assets/textures/walls/back_wall.png"
+const SUN_DIR := Vector3(0.21, 0.97, 0.12)  # towards the sun
+const SKYLIGHT_Y := 54.9
 const FLOOR_IMAGE := "res://assets/textures/floor/hangar_floor.png"
 var portal_probe: ReflectionProbe
 var mood: Node3D
@@ -234,18 +236,17 @@ func _setup_lighting_and_atmosphere() -> void:
 	world_env.environment = env_res
 	add_child(world_env)
 
-	# Overhead Indoor High-Bay Key Light (comes straight down from ceiling LED bank, NOT outside sunlight!)
+	# Sun coming in through the roof windows
 	sun_light = DirectionalLight3D.new()
 	sun_light.name = "HighBayOverheadKeyLight"
-	sun_light.light_color = Color(0.97, 0.96, 0.94)
+	sun_light.light_color = Color(1.0, 0.92, 0.76)
 	sun_light.light_energy = 1.25
 	sun_light.shadow_enabled = true
 	sun_light.shadow_bias = 0.03
 	sun_light.shadow_normal_bias = 1.4
 	sun_light.shadow_blur = 1.5
 	sun_light.directional_shadow_max_distance = 110.0
-	var overhead_dir := Vector3(0.22, 0.94, 0.25).normalized()
-	sun_light.look_at_from_position(overhead_dir * 50.0, Vector3.ZERO, Vector3.UP)
+	sun_light.look_at_from_position(SUN_DIR * 50.0, Vector3.ZERO, Vector3.UP)
 	add_child(sun_light)
 
 	# Balanced Interior Aerospace Engineering Work Lights (Neutral 4800K + Warm Safety Accents)
@@ -559,25 +560,46 @@ func _picture_wall(path: String, fallback: Material) -> Material:
 # Tricks that look rich and cost little
 # ---------------------------------------------------------------------------
 
-func _add_cheap_effects() -> void:
-	# Fake lamp beams either side of the rocket
+# Every sunbeam starts at a roof window and follows the sun, so the light has a visible source
+func _add_sunlight() -> void:
 	var beam := ShaderMaterial.new()
 	beam.shader = load("res://assets/shaders/fake_light_shaft.gdshader")
+	beam.set_shader_parameter("beam_color", Color(1.0, 0.9, 0.68))
+	beam.set_shader_parameter("strength", 0.3)
 	var cone := CylinderMesh.new()
-	cone.top_radius = 0.9
-	cone.bottom_radius = 6.5
-	cone.height = 46.0
-	cone.radial_segments = 20
+	cone.top_radius = 1.0
+	cone.bottom_radius = 1.25
+	cone.height = 1.0
+	cone.radial_segments = 16
 	cone.rings = 1
 	cone.cap_top = false
 	cone.cap_bottom = false
-	for at in [Vector2(-10.0, -18.0), Vector2(10.0, -18.0), Vector2(-17.0, 4.0), Vector2(17.0, 4.0)]:
+	var floor_light := ShaderMaterial.new()
+	floor_light.shader = load("res://assets/shaders/fake_sun_patch.gdshader")
+	var patch := PlaneMesh.new()
+	patch.size = Vector2(9.0, 12.0)
+
+	var drop := SUN_DIR * (SKYLIGHT_Y / SUN_DIR.y)  # from a window down to the floor
+	for window in [Vector2(-13.0, -8.0), Vector2(-13.0, 16.0), Vector2(13.0, -8.0), Vector2(13.0, 16.0)]:
+		var top := Vector3(window.x, SKYLIGHT_Y, window.y)
+		var foot := top - drop
 		var shaft := MeshInstance3D.new()
 		shaft.mesh = cone
 		shaft.material_override = beam
-		shaft.position = Vector3(at.x, 25.0, at.y)
+		shaft.transform = Transform3D(Basis(Vector3(4.0, 0, 0), drop, Vector3(0, 0, 5.5)), (top + foot) * 0.5)
 		shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(shaft)
+
+		var lit := MeshInstance3D.new()
+		lit.mesh = patch
+		lit.material_override = floor_light
+		lit.position = Vector3(foot.x, 0.05, foot.z)
+		lit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(lit)
+
+
+func _add_cheap_effects() -> void:
+	_add_sunlight()
 
 	var patch := PlaneMesh.new()
 	patch.size = Vector2(9.0, 9.0)

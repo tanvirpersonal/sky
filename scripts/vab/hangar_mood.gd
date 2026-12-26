@@ -96,7 +96,7 @@ void fragment() {
 	float cloud = smoothstep(0.45, 0.8, noise(UV * vec2(5.0, 9.0)) * 0.65 + noise(UV * vec2(13.0, 23.0)) * 0.35);
 	vec2 pane = abs(fract(UV * vec2(8.0, 12.0)) - 0.5);
 	float frame = step(0.46, max(pane.x, pane.y));
-	ALBEDO = mix(mix(vec3(0.16, 0.30, 0.52), vec3(0.62, 0.68, 0.76), cloud), vec3(0.02), frame);
+	ALBEDO = mix(mix(vec3(0.55, 0.85, 1.45), vec3(1.7, 1.65, 1.55), cloud), vec3(0.04), frame);
 }"""
 	var mat := ShaderMaterial.new()
 	mat.shader = shader
