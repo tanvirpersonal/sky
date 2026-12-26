@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 5 of 7 done (71%)**
+**Progress: 6 of 7 done (85%)**
 
 | # | File | Status |
 |---|---|---|
@@ -9,7 +9,7 @@
 | 3 | assets/shaders/floor_picture.gdshader | Done |
 | 4 | scripts/vab/hangar_environment.gd | Done |
 | 5 | scripts/vab/hangar_mood.gd (hangar mood) | Done |
-| 6 | assets/shaders/floor_picture.gdshader (hangar mood) | Todo |
+| 6 | assets/shaders/floor_picture.gdshader (hangar mood) | Done |
 | 7 | scripts/vab/hangar_environment.gd (hangar mood) | Todo |
 
 Resume: push the first Todo file, then mark it Done here.
