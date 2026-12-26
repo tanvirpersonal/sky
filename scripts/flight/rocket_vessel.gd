@@ -123,6 +123,7 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 			pnode.add_child(model)
 			PartCatalog.apply_part_variant(model, str(entry.get("variant", "default")))
 			HullDetail.apply(model)
+			HullDetail.dress(model, str(entry["type"]), def)
 
 		# Render custom Procedural Payload Fairing Shell if built on this Fairing Base!
 		if ptype == "fairing_base" and bool(entry.get("fairing_built", false)):
