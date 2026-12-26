@@ -28,6 +28,8 @@ const DOOR_WALL_IMAGE := "res://assets/textures/walls/1000044971.png"
 const BACK_WALL_IMAGE := "res://assets/textures/walls/back_wall.png"
 const SUN_DIR := Vector3(0.21, 0.97, 0.12)  # towards the sun
 const SKYLIGHT_Y := 54.9
+const DUST_PER_BEAM := 70
+var _dust: Array[Node3D] = []
 const FLOOR_IMAGE := "res://assets/textures/floor/hangar_floor.png"
 var portal_probe: ReflectionProbe
 var mood: Node3D
@@ -563,9 +565,7 @@ func _picture_wall(path: String, fallback: Material) -> Material:
 # Every sunbeam starts at a roof window and follows the sun, so the light has a visible source
 func _add_sunlight() -> void:
 	var beam := ShaderMaterial.new()
-	beam.shader = load("res://assets/shaders/fake_light_shaft.gdshader")
-	beam.set_shader_parameter("beam_color", Color(1.0, 0.9, 0.68))
-	beam.set_shader_parameter("strength", 0.3)
+	beam.shader = load("res://assets/shaders/fake_sun_beam.gdshader")
 	var cone := CylinderMesh.new()
 	cone.top_radius = 1.0
 	cone.bottom_radius = 1.25
@@ -579,6 +579,7 @@ func _add_sunlight() -> void:
 	var patch := PlaneMesh.new()
 	patch.size = Vector2(9.0, 12.0)
 
+	_add_spot(Vector3(11.0, SKYLIGHT_Y - 8.0, -3.0), Vector3(0.0, 7.0, 0.0), Color(1.0, 0.86, 0.58), 3.5, 60.0, 20.0)
 	var drop := SUN_DIR * (SKYLIGHT_Y / SUN_DIR.y)  # from a window down to the floor
 	for window in [Vector2(-13.0, -8.0), Vector2(-13.0, 16.0), Vector2(13.0, -8.0), Vector2(13.0, 16.0)]:
 		var top := Vector3(window.x, SKYLIGHT_Y, window.y)
@@ -596,6 +597,33 @@ func _add_sunlight() -> void:
 		lit.position = Vector3(foot.x, 0.05, foot.z)
 		lit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(lit)
+		_add_dust(top, drop)
+
+
+# A few motes inside one beam; _dust_count keeps the same layout on every run
+func _add_dust(top: Vector3, drop: Vector3) -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(top)
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.06, 0.06)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://assets/shaders/fake_dust.gdshader")
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = quad
+	mm.instance_count = DUST_PER_BEAM
+	for i in DUST_PER_BEAM:
+		var along := rng.randf_range(0.25, 0.98)
+		var angle := rng.randf() * TAU
+		var out := sqrt(rng.randf())
+		var at := top - drop * along + Vector3(cos(angle) * out * 4.0, 0.0, sin(angle) * out * 5.5)
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, at))
+	var motes := MultiMeshInstance3D.new()
+	motes.multimesh = mm
+	motes.material_override = mat
+	motes.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(motes)
+	_dust.append(motes)
 
 
 func _add_cheap_effects() -> void:
@@ -634,6 +662,8 @@ func _apply_cheap_lighting(preset: int) -> void:
 	var rich := preset >= 2
 	sun_light.shadow_enabled = rich
 	contact_shadow.visible = not rich
+	for motes in _dust:
+		motes.visible = preset >= 1  # Low preset skips the dust
 	for lamp in _bounce_lights:
 		lamp.visible = rich
 	env_res.ambient_light_energy = 0.58 if rich else 0.72
