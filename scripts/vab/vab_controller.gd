@@ -21,6 +21,7 @@ var hangar_env: HangarEnvironment
 var camera: Camera3D
 var rocket_root: Node3D
 var ghost_root: Node3D
+var parked_root: Node3D
 var snap_nodes_root: Node3D
 var overlays_root: Node3D
 var gizmo_root: Node3D
@@ -49,14 +50,18 @@ var active_category: String = "All"
 var active_size_profile: String = "All"
 var search_text: String = ""
 var sym_index: int = 1            # Default 2x symmetry (cycles 1,2,3,4,6,8)
+var mirror_symmetry: bool = false # [R] toggles Radial (VAB) vs Mirror (SPH bilateral) symmetry!
 var angle_snap: bool = true       # 15-degree KSP angle snap [C]
 var ref_env_index: int = 0        # Terra default
 var _hovered_stage_uids: Array[int] = []
 var crew_roster: Array[String] = ["Cmdr. Nova", "Eng. Vega", "Sci. Orion", "Pil. Lyra", "Eng. Atlas", "Sci. Rhea"]
 
-# Held / Placing Part State
+# Held / Placing Part & Full KSP Subtree State + Parked Subassemblies
 var placing_part_id: String = ""
 var held_rot_offset := Vector3.ZERO
+var held_subtree: Array[Dictionary] = []            # Relative children attached to placing_part_id!
+var parked_subtrees: Array[Dictionary] = []         # { id, root_type, pos, rot, subtree, node }
+var _next_parked_id: int = 1
 var _current_placement_plan: Array[Dictionary] = [] # Computed live ghost transforms & parent links
 var _placement_valid: bool = false
 var _open_stack_nodes: Array[Dictionary] = []       # { pos, dir_up, radius, parent_uid, sym_group }
@@ -209,6 +214,10 @@ func _setup_hangar_world() -> void:
 	ghost_root = Node3D.new()
 	ghost_root.name = "GhostRoot"
 	add_child(ghost_root)
+
+	parked_root = Node3D.new()
+	parked_root.name = "ParkedSubassembliesRoot"
+	add_child(parked_root)
 
 	overlays_root = Node3D.new()
 	overlays_root.name = "EngineeringOverlays"
@@ -946,12 +955,13 @@ func _hide_part_tooltip() -> void:
 
 func _on_tile_clicked(part_id: String) -> void:
 	SoundManager.play_sfx("click", -9.0)
-	if placing_part_id == part_id:
+	if placing_part_id == part_id and held_subtree.is_empty():
 		# Second click cancels holding
 		_cancel_placing()
 		return
 	current_tool = BuildTool.PLACE
 	placing_part_id = part_id
+	held_subtree.clear()
 	held_rot_offset = Vector3.ZERO
 	selected_uid = -1
 	paw_panel.visible = false
@@ -961,11 +971,12 @@ func _on_tile_clicked(part_id: String) -> void:
 	_refresh_tool_buttons()
 	_update_ghost_from_mouse(_last_mouse_pos)
 	var def := PartCatalog.get_part(part_id)
-	_show_toast("Holding %s — Move onto green stack node or rocket hull & Left-Click to attach! ([Esc] cancel, [X] symmetry, [Q/E] rotate)" % def["name"])
+	_show_toast("Holding %s — Snap onto green node or hull (hold [Alt] for Node-Only snap, [W/A/S/D/Q/E] rotate, [R] Radial/Mirror)!" % def["name"])
 
 
 func _cancel_placing() -> void:
 	placing_part_id = ""
+	held_subtree.clear()
 	_current_placement_plan.clear()
 	_placement_valid = false
 	_clear_children(ghost_root)
@@ -1143,7 +1154,9 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 		return
 
 	# 2. Check Instant Analytical Radial / Surface Raycast onto any existing rocket hull or Radial Decoupler!
-	if def.get("surface_attach", false):
+	# KSP Rule: Holding [Alt] disables surface attachment so you ONLY snap cleanly to green stack nodes!
+	var node_snap_only: bool = Input.is_key_pressed(KEY_ALT)
+	if def.get("surface_attach", false) and not node_snap_only:
 		var hit_info := _raycast_parts_analytical(screen_pos)
 		if int(hit_info["uid"]) >= 0:
 			var hit_uid: int = int(hit_info["uid"])
@@ -1231,16 +1244,32 @@ func _build_radial_surface_plan(def: Dictionary, parent_entry: Dictionary, pdef:
 	var around_origin: bool = center_xz.length() < 0.08
 	var p_sg2: int = int(parent_entry.get("sym_group", -1))
 	if around_origin:
-		for i in range(sym_count):
-			var a: float = base_angle + (TAU * float(i) / float(sym_count))
-			var pos := Vector3(ppos.x + cos(a) * attach_r, clamped_y, ppos.z - sin(a) * attach_r)
+		if mirror_symmetry and sym_count >= 2:
+			# KSP Mirror Symmetry [R]: bilateral left/right reflection across the X plane!
+			var m_pos_l := Vector3(ppos.x + cos(base_angle) * attach_r, clamped_y, ppos.z - sin(base_angle) * attach_r)
+			var m_pos_r := Vector3(ppos.x - cos(base_angle) * attach_r, clamped_y, ppos.z - sin(base_angle) * attach_r)
+			var mir_ang: float = PI - base_angle
 			_current_placement_plan.append({
-				"type": def["id"],
-				"pos": pos,
-				"rot": Vector3(held_rot_offset.x, a + held_rot_offset.y, held_rot_offset.z),
-				"parent_uid": int(parent_entry["uid"]),
-				"attach_kind": "radial",
+				"type": def["id"], "pos": m_pos_l,
+				"rot": Vector3(held_rot_offset.x, base_angle + held_rot_offset.y, held_rot_offset.z),
+				"parent_uid": int(parent_entry["uid"]), "attach_kind": "radial",
 			})
+			_current_placement_plan.append({
+				"type": def["id"], "pos": m_pos_r,
+				"rot": Vector3(held_rot_offset.x, mir_ang - held_rot_offset.y, -held_rot_offset.z),
+				"parent_uid": int(parent_entry["uid"]), "attach_kind": "radial",
+			})
+		else:
+			for i in range(sym_count):
+				var a: float = base_angle + (TAU * float(i) / float(sym_count))
+				var pos := Vector3(ppos.x + cos(a) * attach_r, clamped_y, ppos.z - sin(a) * attach_r)
+				_current_placement_plan.append({
+					"type": def["id"],
+					"pos": pos,
+					"rot": Vector3(held_rot_offset.x, a + held_rot_offset.y, held_rot_offset.z),
+					"parent_uid": int(parent_entry["uid"]),
+					"attach_kind": "radial",
+				})
 	elif p_sg2 >= 0 and sym_count > 1:
 		var rel_ang: float = base_angle - float(parent_entry.get("rot_y", 0.0))
 		for sib in blueprint.get("parts", []):
@@ -1270,16 +1299,36 @@ func _spawn_ghosts_from_plan() -> void:
 	var gmat := _ghost_valid_mat if _placement_valid else _ghost_invalid_mat
 	for item in _current_placement_plan:
 		var def := PartCatalog.get_part(item["type"])
+		var root_pos: Vector3 = item["pos"]
+		var root_rot: Vector3 = item["rot"]
 		var g := _instantiate_glb(def["model"])
 		if g != null:
-			g.position = item["pos"]
-			g.rotation = item["rot"]
+			g.position = root_pos
+			g.rotation = root_rot
 			_apply_override_recursive(g, gmat)
 			ghost_root.add_child(g)
+		# Render all attached subtree children alongside the held root ghost (True KSP Subtree Preview!)
+		if not held_subtree.is_empty():
+			var root_basis := Basis.from_euler(root_rot)
+			for ch in held_subtree:
+				var cdef := PartCatalog.get_part(ch["type"])
+				if cdef.is_empty():
+					continue
+				var cg := _instantiate_glb(cdef["model"])
+				if cg != null:
+					cg.position = root_pos + root_basis * (ch["rel_pos"] as Vector3)
+					cg.rotation = (root_basis * Basis.from_euler(ch["rel_rot"] as Vector3)).get_euler()
+					_apply_override_recursive(cg, gmat)
+					ghost_root.add_child(cg)
 
 
 func _commit_current_placement() -> void:
 	if not _placement_valid or _current_placement_plan.is_empty():
+		# True KSP Subassembly Parking: clicking empty hangar air parks a detached subtree semi-transparently!
+		if not _current_placement_plan.is_empty():
+			var park_item: Dictionary = _current_placement_plan[0]
+			_park_held_subassembly(park_item["pos"], park_item["rot"])
+			return
 		SoundManager.play_sfx("click", -8.0, 0.65)
 		_show_toast("Move part onto a glowing GREEN stack node or directly onto a tank hull to snap!")
 		return
@@ -1291,32 +1340,135 @@ func _commit_current_placement() -> void:
 		next_sym_group += 1
 
 	var bp_parts: Array = blueprint.get("parts", [])
+	var child_sym_groups: Array[int] = []
+	for _ci in range(held_subtree.size()):
+		if _current_placement_plan.size() > 1:
+			child_sym_groups.append(next_sym_group)
+			next_sym_group += 1
+		else:
+			child_sym_groups.append(-1)
+
 	for item in _current_placement_plan:
 		var pvec: Vector3 = item["pos"]
 		var rvec: Vector3 = item["rot"]
+		var root_new_uid: int = next_uid
+		next_uid += 1
 		bp_parts.append({
-			"uid": next_uid,
+			"uid": root_new_uid,
 			"type": item["type"],
 			"pos": [pvec.x, pvec.y, pvec.z],
 			"rot": [rvec.x, rvec.y, rvec.z],
 			"rot_y": rvec.y,
-			"stage": 0,
+			"stage": int(item.get("stage", 0)),
 			"parent_uid": int(item["parent_uid"]),
 			"sym_group": sg,
 			"attach_kind": item["attach_kind"],
-			"fuel_pct": 1.0,
-			"thrust_limit": 1.0,
+			"fuel_pct": float(item.get("fuel_pct", 1.0)),
+			"thrust_limit": float(item.get("thrust_limit", 1.0)),
+			"variant": str(item.get("variant", "default")),
 		})
-		next_uid += 1
+		# Commit all attached subtree children with preserved relative transforms, variants, fuel & staging!
+		if not held_subtree.is_empty():
+			var root_basis := Basis.from_euler(rvec)
+			var local_to_uid: Dictionary = {-1: root_new_uid}
+			for ci in range(held_subtree.size()):
+				var ch: Dictionary = held_subtree[ci]
+				var c_uid: int = next_uid
+				next_uid += 1
+				local_to_uid[ci] = c_uid
+				var c_pos := pvec + root_basis * (ch["rel_pos"] as Vector3)
+				var c_rot := (root_basis * Basis.from_euler(ch["rel_rot"] as Vector3)).get_euler()
+				var c_parent: int = int(local_to_uid.get(int(ch["local_parent"]), root_new_uid))
+				bp_parts.append({
+					"uid": c_uid,
+					"type": ch["type"],
+					"pos": [c_pos.x, c_pos.y, c_pos.z],
+					"rot": [c_rot.x, c_rot.y, c_rot.z],
+					"rot_y": c_rot.y,
+					"stage": int(ch.get("stage", 0)),
+					"parent_uid": c_parent,
+					"sym_group": child_sym_groups[ci],
+					"attach_kind": ch.get("attach_kind", "stack"),
+					"fuel_pct": float(ch.get("fuel_pct", 1.0)),
+					"thrust_limit": float(ch.get("thrust_limit", 1.0)),
+					"variant": str(ch.get("variant", "default")),
+				})
 
 	SoundManager.play_sfx("stage", -7.0, 1.28)
-	_auto_stage_rocket(true)
+	if held_subtree.is_empty():
+		_auto_stage_rocket(true)
 	_rebuild_rocket_3d()
-
-	# Keep single-use stack caps cancelled after snap, or clear hand like KSP so you can inspect or pick next part!
 	_cancel_placing()
 	_refresh_all_ui()
 	_show_toast("Snapped %s%s!" % [def["name"], (" (%dx Symmetry)" % _current_placement_plan.size()) if sg >= 0 else ""])
+
+
+func _park_held_subassembly(park_pos: Vector3, park_rot: Vector3) -> void:
+	var pid: int = _next_parked_id
+	_next_parked_id += 1
+	var holder := Node3D.new()
+	holder.name = "Parked_%d" % pid
+	holder.position = park_pos
+	holder.rotation = park_rot
+	var pdef := PartCatalog.get_part(placing_part_id)
+	var rg := _instantiate_glb(pdef["model"])
+	if rg != null:
+		_apply_override_recursive(rg, _ghost_invalid_mat)
+		holder.add_child(rg)
+	for ch in held_subtree:
+		var cdef := PartCatalog.get_part(ch["type"])
+		if cdef.is_empty():
+			continue
+		var cg := _instantiate_glb(cdef["model"])
+		if cg != null:
+			cg.position = ch["rel_pos"]
+			cg.rotation = ch["rel_rot"]
+			_apply_override_recursive(cg, _ghost_invalid_mat)
+			holder.add_child(cg)
+	parked_root.add_child(holder)
+	parked_subtrees.append({
+		"id": pid,
+		"root_type": placing_part_id,
+		"pos": park_pos,
+		"rot": park_rot,
+		"subtree": held_subtree.duplicate(true),
+		"node": holder,
+	})
+	SoundManager.play_sfx("click", -10.0, 0.90)
+	_cancel_placing()
+	_show_toast("Subassembly parked in hangar! Click it anytime to pick back up and snap onto your rocket.")
+
+
+func _try_pickup_parked_subassembly(screen_pos: Vector2) -> bool:
+	if parked_subtrees.is_empty():
+		return false
+	var best_idx: int = -1
+	var best_px: float = 52.0
+	for i in range(parked_subtrees.size()):
+		var pk: Dictionary = parked_subtrees[i]
+		var wpos: Vector3 = pk["pos"]
+		if camera.is_position_behind(wpos):
+			continue
+		var sp := camera.unproject_position(wpos)
+		var d: float = sp.distance_to(screen_pos)
+		if d < best_px:
+			best_px = d
+			best_idx = i
+	if best_idx < 0:
+		return false
+	var pk_pick: Dictionary = parked_subtrees[best_idx]
+	parked_subtrees.remove_at(best_idx)
+	if is_instance_valid(pk_pick["node"]):
+		pk_pick["node"].queue_free()
+	placing_part_id = pk_pick["root_type"]
+	held_subtree = pk_pick["subtree"]
+	held_rot_offset = pk_pick["rot"]
+	_rebuild_open_stack_nodes()
+	_rebuild_part_grid()
+	_update_ghost_from_mouse(screen_pos)
+	SoundManager.play_sfx("click", -8.0, 1.15)
+	_show_toast("Picked up parked subassembly (%d parts) — Snap onto a green node or hull!" % (1 + held_subtree.size()))
+	return true
 
 
 # ---------------------------------------------------------------------------
@@ -1606,18 +1758,66 @@ func _pickup_existing_part(uid: int, duplicate_only: bool) -> void:
 	if entry.is_empty():
 		return
 	var ptype: String = entry["type"]
+	if not duplicate_only and not _can_delete_part(uid):
+		_show_toast("Cannot detach the root Command Pod! Use [4: Re-Root] to change root first.")
+		return
+
+	# Collect the ENTIRE attached subtree under this picked part (preserving relative positions, rotations, variants & fuel!)
+	var sub_uids := _collect_subtree_uids([uid])
+	var rpa: Array = entry["pos"]
+	var root_pos := Vector3(float(rpa[0]), float(rpa[1]), float(rpa[2]))
+	var r_ry: float = float(entry.get("rot_y", 0.0))
+	var rra: Array = entry.get("rot", [0.0, r_ry, 0.0])
+	var root_rot := Vector3(float(rra[0]), float(rra[1]), float(rra[2]))
+	var inv_basis := Basis.from_euler(root_rot).inverse()
+
+	var uid_to_entry: Dictionary = {}
+	for e in blueprint.get("parts", []):
+		if sub_uids.has(int(e["uid"])):
+			uid_to_entry[int(e["uid"])] = e
+	var ordered_children: Array[Dictionary] = []
+	var uid_to_local: Dictionary = {uid: -1}
+	var bfs_q: Array[int] = [uid]
+	while not bfs_q.is_empty():
+		var cur_u: int = bfs_q.pop_front()
+		for cand_u in uid_to_entry:
+			if cand_u == uid or uid_to_local.has(cand_u):
+				continue
+			var ce: Dictionary = uid_to_entry[cand_u]
+			if int(ce.get("parent_uid", -1)) == cur_u:
+				var cpa: Array = ce["pos"]
+				var cpos := Vector3(float(cpa[0]), float(cpa[1]), float(cpa[2]))
+				var cry: float = float(ce.get("rot_y", 0.0))
+				var cra: Array = ce.get("rot", [0.0, cry, 0.0])
+				var crot := Vector3(float(cra[0]), float(cra[1]), float(cra[2]))
+				var local_idx: int = ordered_children.size()
+				uid_to_local[cand_u] = local_idx
+				ordered_children.append({
+					"type": ce["type"],
+					"rel_pos": inv_basis * (cpos - root_pos),
+					"rel_rot": (inv_basis * Basis.from_euler(crot)).get_euler(),
+					"local_parent": int(uid_to_local.get(cur_u, -1)),
+					"stage": int(ce.get("stage", 0)),
+					"attach_kind": ce.get("attach_kind", "stack"),
+					"fuel_pct": float(ce.get("fuel_pct", 1.0)),
+					"thrust_limit": float(ce.get("thrust_limit", 1.0)),
+					"variant": str(ce.get("variant", "default")),
+				})
+				bfs_q.append(cand_u)
+
 	if not duplicate_only:
-		if not _can_delete_part(uid):
-			_show_toast("Cannot detach the root Command Pod! Add another pod or delete child parts first.")
-			return
 		_delete_part_and_children(uid, true)
+
 	placing_part_id = ptype
+	held_subtree = ordered_children
 	held_rot_offset = Vector3.ZERO
 	_rebuild_open_stack_nodes()
 	_rebuild_part_grid()
 	_update_ghost_from_mouse(_last_mouse_pos)
-	_show_toast("%s %s — Snap onto a green node or hull, or press [Esc]!" % [
-		"Cloned" if duplicate_only else "Picked up", PartCatalog.get_part(ptype).get("name", "Part")
+	var tot_cnt: int = 1 + held_subtree.size()
+	_show_toast("%s %s (%d part%s) — Snap onto a node/hull, click empty air to Park, or drop on Parts panel to Scrap!" % [
+		"Cloned" if duplicate_only else "Picked up", PartCatalog.get_part(ptype).get("name", "Part"),
+		tot_cnt, "s" if tot_cnt > 1 else ""
 	])
 
 
@@ -1780,7 +1980,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				if placing_part_id != "":
 					_rotate_held_or_selected(Vector3(0, 0, deg_to_rad(5.0 if event.shift_pressed else 90.0)))
 			KEY_R:
-				_rotate_held_or_selected(Vector3(0, 0, deg_to_rad(5.0 if event.shift_pressed else 45.0)))
+				SoundManager.play_sfx("click", -10.0)
+				mirror_symmetry = not mirror_symmetry
+				_refresh_all_ui()
+				if placing_part_id != "":
+					_update_ghost_from_mouse(_last_mouse_pos)
+				_show_toast("Symmetry Mode: %s" % ("Mirror (Bilateral)" if mirror_symmetry else "Radial (VAB)"))
+			KEY_HOME:
+				var by_top := _get_rocket_y_bounds()
+				_cam_target_goal.y = clampf(by_top.y, 1.5, 42.0)
+			KEY_END:
+				var by_bot := _get_rocket_y_bounds()
+				_cam_target_goal.y = clampf(by_bot.x + 1.5, 1.0, 42.0)
 			KEY_SPACE:
 				if placing_part_id != "":
 					held_rot_offset = Vector3.ZERO
@@ -1805,9 +2016,15 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton:
 		_last_mouse_pos = event.position
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed and not _is_over_dock(event.position):
-			_cam_dist_goal = clampf(_cam_dist_goal * 0.89, 2.8, 44.0)
+			if event.shift_pressed:
+				_cam_target_goal.y = clampf(_cam_target_goal.y + 1.6, 0.8, 42.0)
+			else:
+				_cam_dist_goal = clampf(_cam_dist_goal * 0.89, 2.8, 44.0)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed and not _is_over_dock(event.position):
-			_cam_dist_goal = clampf(_cam_dist_goal * 1.12, 2.8, 44.0)
+			if event.shift_pressed:
+				_cam_target_goal.y = clampf(_cam_target_goal.y - 1.6, 0.8, 42.0)
+			else:
+				_cam_dist_goal = clampf(_cam_dist_goal * 1.12, 2.8, 44.0)
 
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			if event.pressed:
@@ -1853,6 +2070,10 @@ func _unhandled_input(event: InputEvent) -> void:
 						var se := _find_part_entry(selected_uid)
 						_gizmo_drag_start_pos = Vector3(float(se["pos"][0]), float(se["pos"][1]), float(se["pos"][2]))
 						return
+
+				# Check if clicking a Parked Subassembly in empty hangar air first!
+				if _try_pickup_parked_subassembly(event.position):
+					return
 
 				# Pick a part on the rocket (True KSP Ergonomics!)
 				var uid := _raycast_part_uid(event.position)
@@ -2035,9 +2256,10 @@ func _refresh_all_ui() -> void:
 			tip_lines.append("✓ All pre-flight checks nominal! Capability: %s" % stats.get("capability", "Ready"))
 		eng_report_btn.tooltip_text = "\n".join(tip_lines)
 
-	# Symmetry & Angle Snap buttons
+	# Symmetry & Angle Snap buttons (shows Radial vs Mirror [R]!)
 	var sym_n: int = SYM_MODES[sym_index]
-	sym_btn.text = "%dx Sym" % sym_n
+	var sym_tag := "Mir" if (mirror_symmetry and sym_n >= 2) else "Rad"
+	sym_btn.text = "%dx %s" % [sym_n, sym_tag]
 	UITheme.style_button(sym_btn, Color(0.16, 0.36, 0.24) if sym_n > 1 else Color(0.14, 0.18, 0.25),
 		Color(0.42, 0.86, 0.52) if sym_n > 1 else Color(0.28, 0.38, 0.52), Color.WHITE, 14, 8, 4)
 
