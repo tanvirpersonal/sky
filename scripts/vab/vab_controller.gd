@@ -7,7 +7,8 @@ extends Node3D
 const SYM_MODES: Array[int] = [1, 2, 3, 4, 6, 8]
 const ENV_NAMES: Array[String] = ["Terra", "Vacuum", "Luna", "Ares", "Veridia", "Cryon"]
 
-enum BuildTool { PLACE = 1, MOVE = 2, ROTATE = 3, FOCUS = 4 }
+enum BuildTool { PLACE = 1, MOVE = 2, ROTATE = 3, REROOT = 4 }
+enum EditorTab { PARTS = 0, ACTIONS = 1, CREW = 2 }
 
 var blueprint: Dictionary = {}
 var undo_stack: Array[Dictionary] = []
@@ -43,11 +44,15 @@ var _rmb_down_pos := Vector2.ZERO
 
 # KSP Build State
 var current_tool: BuildTool = BuildTool.PLACE
+var current_tab: EditorTab = EditorTab.PARTS
 var active_category: String = "All"
+var active_size_profile: String = "All"
 var search_text: String = ""
 var sym_index: int = 1            # Default 2x symmetry (cycles 1,2,3,4,6,8)
 var angle_snap: bool = true       # 15-degree KSP angle snap [C]
 var ref_env_index: int = 0        # Terra default
+var _hovered_stage_uids: Array[int] = []
+var crew_roster: Array[String] = ["Cmdr. Nova", "Eng. Vega", "Sci. Orion", "Pil. Lyra", "Eng. Atlas", "Sci. Rhea"]
 
 # Held / Placing Part State
 var placing_part_id: String = ""
@@ -84,8 +89,13 @@ var ui_root: Control
 var left_dock_rect: PanelContainer
 var right_dock_rect: PanelContainer
 var cat_buttons: Dictionary = {}
+var profile_buttons: Dictionary = {}
+var tab_buttons: Dictionary = {}
 var tool_buttons: Dictionary = {}
 var part_grid: GridContainer
+var parts_panel_vbox: VBoxContainer
+var crew_panel_vbox: VBoxContainer
+var actions_panel_vbox: VBoxContainer
 var search_edit: LineEdit
 var tooltip_panel: PanelContainer
 var tooltip_rtl: RichTextLabel
@@ -285,7 +295,7 @@ func _rebuild_3d_gizmo() -> void:
 	var pa: Array = entry["pos"]
 	gizmo_root.position = Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
 
-	# Build Red (+X), Green (+Y), Blue (+Z) interactive 3D gizmo handles!
+	# Build Red (+X), Green (+Y), Blue (+Z) interactive 3D gizmo handles (Arrows for Offset, Torus Rings for Rotate!)
 	var axes := [
 		{"axis": 0, "dir": Vector3.RIGHT, "rot": Vector3(0, 0, -PI * 0.5), "col": Color(1.0, 0.25, 0.25)},
 		{"axis": 1, "dir": Vector3.UP,    "rot": Vector3.ZERO,             "col": Color(0.28, 0.96, 0.38)},
@@ -301,31 +311,51 @@ func _rebuild_3d_gizmo() -> void:
 		mat.no_depth_test = true
 		mat.albedo_color = ad["col"]
 
-		var shaft := MeshInstance3D.new()
-		var cm := CylinderMesh.new()
-		cm.top_radius = 0.035; cm.bottom_radius = 0.035; cm.height = 1.15
-		shaft.mesh = cm
-		shaft.position.y = 0.58
-		shaft.material_override = mat
-		arm.add_child(shaft)
+		if current_tool == BuildTool.ROTATE:
+			var ring := MeshInstance3D.new()
+			var tm := TorusMesh.new()
+			tm.inner_radius = 1.02
+			tm.outer_radius = 1.12
+			tm.rings = 32
+			tm.ring_segments = 12
+			ring.mesh = tm
+			ring.material_override = mat
+			arm.add_child(ring)
 
-		var tip := MeshInstance3D.new()
-		var cone := CylinderMesh.new()
-		cone.top_radius = 0.0; cone.bottom_radius = 0.11; cone.height = 0.28
-		tip.mesh = cone
-		tip.position.y = 1.25
-		tip.material_override = mat
-		arm.add_child(tip)
+			var sb_r := StaticBody3D.new()
+			sb_r.set_meta("gizmo_axis", int(ad["axis"]))
+			var cs_r := CollisionShape3D.new()
+			var cyl_r := CylinderShape3D.new()
+			cyl_r.radius = 1.16; cyl_r.height = 0.22
+			cs_r.shape = cyl_r
+			sb_r.add_child(cs_r)
+			arm.add_child(sb_r)
+		else:
+			var shaft := MeshInstance3D.new()
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.035; cm.bottom_radius = 0.035; cm.height = 1.15
+			shaft.mesh = cm
+			shaft.position.y = 0.58
+			shaft.material_override = mat
+			arm.add_child(shaft)
 
-		var sb := StaticBody3D.new()
-		sb.set_meta("gizmo_axis", int(ad["axis"]))
-		var cs := CollisionShape3D.new()
-		var cyl := CylinderShape3D.new()
-		cyl.radius = 0.16; cyl.height = 1.4
-		cs.shape = cyl
-		cs.position.y = 0.7
-		sb.add_child(cs)
-		arm.add_child(sb)
+			var tip := MeshInstance3D.new()
+			var cone := CylinderMesh.new()
+			cone.top_radius = 0.0; cone.bottom_radius = 0.11; cone.height = 0.28
+			tip.mesh = cone
+			tip.position.y = 1.25
+			tip.material_override = mat
+			arm.add_child(tip)
+
+			var sb := StaticBody3D.new()
+			sb.set_meta("gizmo_axis", int(ad["axis"]))
+			var cs := CollisionShape3D.new()
+			var cyl := CylinderShape3D.new()
+			cyl.radius = 0.16; cyl.height = 1.4
+			cs.shape = cyl
+			cs.position.y = 0.7
+			sb.add_child(cs)
+			arm.add_child(sb)
 
 
 # ---------------------------------------------------------------------------
@@ -352,19 +382,28 @@ func _setup_ui() -> void:
 	top_h.add_theme_constant_override("separation", 6)
 	top_bar.add_child(top_h)
 
-	# Active Warm-Amber Aerospace Build Mode Badge
-	var wrench_badge := Button.new()
-	wrench_badge.text = "🔧 Build"
-	UITheme.style_button(wrench_badge, Color(0.76, 0.50, 0.08), Color(1.0, 0.78, 0.28), Color(0.08, 0.08, 0.10), 6, 11, 5)
-	wrench_badge.pressed.connect(_set_build_tool.bind(BuildTool.PLACE))
-	top_h.add_child(wrench_badge)
+	# KSP Top-Left Editor Mode Tabs: Parts | Actions | Crew
+	var tab_defs := [
+		[EditorTab.PARTS,   "🔧 Parts"],
+		[EditorTab.ACTIONS, "⚡ Actions"],
+		[EditorTab.CREW,    "👨‍🚀 Crew"],
+	]
+	for td_m in tab_defs:
+		var mtb := Button.new()
+		mtb.text = td_m[1]
+		mtb.add_theme_font_size_override("font_size", 11)
+		mtb.pressed.connect(_set_editor_tab.bind(td_m[0]))
+		top_h.add_child(mtb)
+		tab_buttons[td_m[0]] = mtb
 
-	# 4 KSP Gizmo Tool Pills ([1] Place, [2] Offset, [3] Rotate, [4] Focus)
+	top_h.add_child(VSeparator.new())
+
+	# 4 True KSP Gizmo Tool Pills ([1] Place, [2] Offset, [3] Rotate, [4] Re-Root)
 	var tool_defs := [
 		[BuildTool.PLACE,  "1: Place"],
 		[BuildTool.MOVE,   "2: Offset"],
 		[BuildTool.ROTATE, "3: Rotate"],
-		[BuildTool.FOCUS,  "4: Focus"],
+		[BuildTool.REROOT, "4: Re-Root"],
 	]
 	for td in tool_defs:
 		var tb := Button.new()
@@ -459,12 +498,17 @@ func _setup_ui() -> void:
 	lv.add_theme_constant_override("separation", 6)
 	left_dock_rect.add_child(lv)
 
-	# Category Filter Icon Strip (9 tabs in 3x3 or compact 9-pill row)
+	parts_panel_vbox = VBoxContainer.new()
+	parts_panel_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	parts_panel_vbox.add_theme_constant_override("separation", 5)
+	lv.add_child(parts_panel_vbox)
+
+	# Category Filter Icon Strip (9 tabs in 3x3)
 	var cat_grid := GridContainer.new()
 	cat_grid.columns = 3
 	cat_grid.add_theme_constant_override("h_separation", 4)
 	cat_grid.add_theme_constant_override("v_separation", 4)
-	lv.add_child(cat_grid)
+	parts_panel_vbox.add_child(cat_grid)
 	for cdef in PartCatalog.CATEGORIES:
 		var cid: String = cdef["id"]
 		var cb := Button.new()
@@ -478,17 +522,34 @@ func _setup_ui() -> void:
 
 	# Instant Search Filter
 	search_edit = LineEdit.new()
-	search_edit.placeholder_text = "🔍 Search 27 parts (tank, engine, leg, heavy...)"
+	search_edit.placeholder_text = "🔍 Search 48 parts (tank, nuclear, cupola, srb...)"
 	search_edit.clear_button_enabled = true
-	search_edit.add_theme_font_size_override("font_size", 12)
+	search_edit.add_theme_font_size_override("font_size", 11)
 	search_edit.text_changed.connect(func(q: String): search_text = q; _rebuild_part_grid())
-	lv.add_child(search_edit)
+	parts_panel_vbox.add_child(search_edit)
 
-	# 4-Column 3D Icon Grid Scroll Area (Matches Reference Image!)
+	# KSP Bulkhead Cross-Section Diameter Profile Filter Row (All | 0.6m | 1.25m | 1.88m | 2.6m | Radial)
+	var prof_h := HBoxContainer.new()
+	prof_h.add_theme_constant_override("separation", 3)
+	parts_panel_vbox.add_child(prof_h)
+	for sp in PartCatalog.SIZE_PROFILES:
+		var pb := Button.new()
+		pb.text = sp
+		pb.add_theme_font_size_override("font_size", 10)
+		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		pb.pressed.connect(func():
+			SoundManager.play_sfx("click", -12.0)
+			active_size_profile = sp
+			_rebuild_part_grid()
+		)
+		prof_h.add_child(pb)
+		profile_buttons[sp] = pb
+
+	# 4-Column 3D Icon Grid Scroll Area
 	var p_scroll := ScrollContainer.new()
 	p_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	p_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	lv.add_child(p_scroll)
+	parts_panel_vbox.add_child(p_scroll)
 
 	part_grid = GridContainer.new()
 	part_grid.columns = 4
@@ -496,6 +557,20 @@ func _setup_ui() -> void:
 	part_grid.add_theme_constant_override("v_separation", 6)
 	part_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p_scroll.add_child(part_grid)
+
+	# KSP Action Groups Tab Panel (hidden when Parts tab is active)
+	actions_panel_vbox = VBoxContainer.new()
+	actions_panel_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	actions_panel_vbox.add_theme_constant_override("separation", 6)
+	actions_panel_vbox.visible = false
+	lv.add_child(actions_panel_vbox)
+
+	# KSP Crew Roster Tab Panel (hidden when Parts tab is active)
+	crew_panel_vbox = VBoxContainer.new()
+	crew_panel_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	crew_panel_vbox.add_theme_constant_override("separation", 6)
+	crew_panel_vbox.visible = false
+	lv.add_child(crew_panel_vbox)
 
 	# Bottom Left KSP Engineering Footer: Funds Box + Symmetry [X] + Angle Snap [C] + CoM/CoT/CoL!
 	lv.add_child(HSeparator.new())
@@ -784,10 +859,17 @@ func _rebuild_part_grid() -> void:
 		else:
 			UITheme.style_button(cb, Color(0.11, 0.15, 0.21), Color(0.22, 0.31, 0.44), Color(0.78, 0.85, 0.94), 5, 5, 4)
 
+	for sp in profile_buttons:
+		var pb: Button = profile_buttons[sp]
+		if sp == active_size_profile:
+			UITheme.style_button(pb, Color(0.16, 0.36, 0.56), Color(0.45, 0.85, 1.0), Color.WHITE, 4, 3, 2)
+		else:
+			UITheme.style_button(pb, Color(0.09, 0.12, 0.18), Color(0.20, 0.28, 0.40), Color(0.70, 0.78, 0.88), 4, 3, 2)
+
 	for c in part_grid.get_children():
 		c.queue_free()
 
-	var filtered := PartCatalog.get_parts_filtered(active_category, search_text)
+	var filtered := PartCatalog.get_parts_filtered(active_category, search_text, active_size_profile)
 	for p in filtered:
 		var pid: String = p["id"]
 		var is_held: bool = (placing_part_id == pid)
@@ -1609,8 +1691,8 @@ func _process(delta: float) -> void:
 	if toast_lbl != null and toast_lbl.get_parent() is Control:
 		(toast_lbl.get_parent() as Control).visible = (toast_lbl.text != "")
 
-	# Keyboard vertical pan along rocket stack when not typing in LineEdit
-	if not _is_typing_text():
+	# Keyboard vertical pan along rocket stack when not typing in LineEdit AND not holding a part (W/S rotates held part!)
+	if not _is_typing_text() and placing_part_id == "":
 		var vpan: float = 0.0
 		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 			vpan += 1.0
@@ -1665,7 +1747,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_1: _set_build_tool(BuildTool.PLACE)
 			KEY_2: _set_build_tool(BuildTool.MOVE)
 			KEY_3: _set_build_tool(BuildTool.ROTATE)
-			KEY_4: _set_build_tool(BuildTool.FOCUS)
+			KEY_4: _set_build_tool(BuildTool.REROOT)
 			KEY_X:
 				if event.shift_pressed:
 					_cycle_symmetry(-1)
@@ -1674,13 +1756,31 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_C:
 				_toggle_angle_snap()
 			KEY_F:
-				_frame_rocket(false)
+				if selected_uid >= 0:
+					var fe := _find_part_entry(selected_uid)
+					if not fe.is_empty():
+						_cam_target_goal = Vector3(float(fe["pos"][0]), float(fe["pos"][1]), float(fe["pos"][2]))
+						_cam_dist_goal = 6.8
+				else:
+					_frame_rocket(false)
 			KEY_Q:
-				_rotate_held_or_selected(Vector3(0, deg_to_rad(-15.0 if event.shift_pressed else -45.0), 0))
+				_rotate_held_or_selected(Vector3(0, deg_to_rad(-5.0 if event.shift_pressed else -90.0), 0))
 			KEY_E:
-				_rotate_held_or_selected(Vector3(0, deg_to_rad(15.0 if event.shift_pressed else 45.0), 0))
+				_rotate_held_or_selected(Vector3(0, deg_to_rad(5.0 if event.shift_pressed else 90.0), 0))
+			KEY_W:
+				if placing_part_id != "":
+					_rotate_held_or_selected(Vector3(deg_to_rad(-5.0 if event.shift_pressed else -90.0), 0, 0))
+			KEY_S:
+				if placing_part_id != "":
+					_rotate_held_or_selected(Vector3(deg_to_rad(5.0 if event.shift_pressed else 90.0), 0, 0))
+			KEY_A:
+				if placing_part_id != "":
+					_rotate_held_or_selected(Vector3(0, 0, deg_to_rad(-5.0 if event.shift_pressed else -90.0)))
+			KEY_D:
+				if placing_part_id != "":
+					_rotate_held_or_selected(Vector3(0, 0, deg_to_rad(5.0 if event.shift_pressed else 90.0)))
 			KEY_R:
-				_rotate_held_or_selected(Vector3(0, 0, deg_to_rad(15.0 if event.shift_pressed else 45.0)))
+				_rotate_held_or_selected(Vector3(0, 0, deg_to_rad(5.0 if event.shift_pressed else 45.0)))
 			KEY_SPACE:
 				if placing_part_id != "":
 					held_rot_offset = Vector3.ZERO
@@ -1754,7 +1854,7 @@ func _unhandled_input(event: InputEvent) -> void:
 						_gizmo_drag_start_pos = Vector3(float(se["pos"][0]), float(se["pos"][1]), float(se["pos"][2]))
 						return
 
-				# Pick a part on the rocket
+				# Pick a part on the rocket (True KSP Ergonomics!)
 				var uid := _raycast_part_uid(event.position)
 				if uid >= 0:
 					SoundManager.play_sfx("click", -9.0)
@@ -1762,14 +1862,19 @@ func _unhandled_input(event: InputEvent) -> void:
 						# KSP Alt+Click Subtree Duplicate!
 						_pickup_existing_part(uid, true)
 						return
+					if current_tool == BuildTool.REROOT:
+						_reroot_vessel(uid)
+						return
+					if current_tool == BuildTool.PLACE:
+						var fe_p := _find_part_entry(uid)
+						if not fe_p.is_empty() and int(fe_p.get("parent_uid", -1)) >= 0:
+							# True KSP Place Mode: Left-Click any non-root part picks it up immediately!
+							_pickup_existing_part(uid, false)
+							return
 					selected_uid = uid
 					paw_panel.visible = false
 					_update_selection_highlight()
 					_rebuild_3d_gizmo()
-					if current_tool == BuildTool.FOCUS:
-						var fe := _find_part_entry(uid)
-						_cam_target_goal = Vector3(float(fe["pos"][0]), float(fe["pos"][1]), float(fe["pos"][2]))
-						_cam_dist_goal = 6.2
 				else:
 					selected_uid = -1
 					paw_panel.visible = false
@@ -1944,8 +2049,13 @@ func _refresh_all_ui() -> void:
 	redo_btn.disabled = redo_stack.is_empty()
 
 	_refresh_tool_buttons()
+	_refresh_tab_buttons()
 	_refresh_overlays(stats)
 	_rebuild_staging_ui()
+	if current_tab == EditorTab.ACTIONS:
+		_rebuild_actions_tab()
+	elif current_tab == EditorTab.CREW:
+		_rebuild_crew_tab()
 
 
 func _refresh_overlays(precomputed_stats: Dictionary = {}) -> void:
@@ -2022,6 +2132,21 @@ func _rebuild_staging_ui() -> void:
 			var def := PartCatalog.get_part(item["type"])
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 4)
+			row.mouse_filter = Control.MOUSE_FILTER_PASS
+			var item_uid: int = int(item["uid"])
+			var item_sg: int = int(item["sym_group"])
+			row.mouse_entered.connect(func():
+				_hovered_stage_uids.clear()
+				for bp_e in blueprint.get("parts", []):
+					var buid: int = int(bp_e["uid"])
+					if buid == item_uid or (item_sg >= 0 and int(bp_e.get("sym_group", -1)) == item_sg):
+						_hovered_stage_uids.append(buid)
+				_update_selection_highlight()
+			)
+			row.mouse_exited.connect(func():
+				_hovered_stage_uids.clear()
+				_update_selection_highlight()
+			)
 			cv.add_child(row)
 
 			var ltxt := "%s%s" % [def["short_name"], (" ×%d" % item["count"]) if item["count"] > 1 else ""]
@@ -2353,13 +2478,137 @@ func _instantiate_glb(path: String) -> Node3D:
 	return sc.instantiate() as Node3D if (sc is PackedScene) else null
 
 
+func _set_editor_tab(tab: EditorTab) -> void:
+	SoundManager.play_sfx("click", -10.0)
+	current_tab = tab
+	if tab != EditorTab.PARTS and placing_part_id != "":
+		_cancel_placing()
+	parts_panel_vbox.visible = (tab == EditorTab.PARTS)
+	actions_panel_vbox.visible = (tab == EditorTab.ACTIONS)
+	crew_panel_vbox.visible = (tab == EditorTab.CREW)
+	_refresh_tab_buttons()
+	if tab == EditorTab.ACTIONS:
+		_rebuild_actions_tab()
+	elif tab == EditorTab.CREW:
+		_rebuild_crew_tab()
+
+
+func _refresh_tab_buttons() -> void:
+	for tid in tab_buttons:
+		var tb: Button = tab_buttons[tid]
+		if tid == current_tab:
+			UITheme.style_button(tb, Color(0.76, 0.50, 0.08), Color(1.0, 0.78, 0.28), Color(0.08, 0.08, 0.10), 6, 8, 4)
+		else:
+			UITheme.style_button(tb, Color(0.11, 0.15, 0.21), Color(0.24, 0.34, 0.48), Color(0.78, 0.86, 0.96), 6, 8, 4)
+
+
+func _rebuild_actions_tab() -> void:
+	_clear_children(actions_panel_vbox)
+	actions_panel_vbox.add_child(UITheme.make_label("⚡ Vessel Action Groups", 14, Color(1.0, 0.82, 0.32)))
+	actions_panel_vbox.add_child(UITheme.make_label("Automatic flight keybinds for installed hardware:", 11, Color(0.70, 0.80, 0.92)))
+	actions_panel_vbox.add_child(HSeparator.new())
+	var groups := [
+		{"key": "[Space]", "name": "Stage Sequence", "roles": ["liquid_engine", "srb", "decoupler", "radial_decoupler"]},
+		{"key": "[G]",     "name": "Landing Gear",   "roles": ["landing_leg"]},
+		{"key": "[U]",     "name": "Solar & Science","roles": ["solar_panel", "science_dish"]},
+		{"key": "[P]",     "name": "Recovery Chutes","roles": ["parachute"]},
+	]
+	for g in groups:
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.06, 0.085, 0.13, 0.95), Color(0.24, 0.36, 0.52, 0.8), 6, 1, 8))
+		actions_panel_vbox.add_child(card)
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 3)
+		card.add_child(cv)
+		cv.add_child(UITheme.make_label("%s  %s" % [g["key"], g["name"]], 12, Color(0.54, 0.88, 1.0)))
+		var bound: Dictionary = {}
+		for e in blueprint.get("parts", []):
+			var d := PartCatalog.get_part(e.get("type", ""))
+			if g["roles"].has(d.get("part_role", "")):
+				var nm: String = d["short_name"]
+				bound[nm] = int(bound.get(nm, 0)) + 1
+		if bound.is_empty():
+			cv.add_child(UITheme.make_label("  • No parts installed", 10, Color(0.55, 0.62, 0.72)))
+		else:
+			for nm in bound:
+				cv.add_child(UITheme.make_label("  • %s ×%d" % [nm, int(bound[nm])], 11, Color(0.84, 0.92, 0.98)))
+
+
+func _rebuild_crew_tab() -> void:
+	_clear_children(crew_panel_vbox)
+	crew_panel_vbox.add_child(UITheme.make_label("👨‍🚀 Flight Crew Roster", 14, Color(0.52, 0.90, 1.0)))
+	crew_panel_vbox.add_child(UITheme.make_label("Assign astronauts to habitable pods & modules:", 11, Color(0.70, 0.80, 0.92)))
+	crew_panel_vbox.add_child(HSeparator.new())
+	var idx: int = 0
+	var found_any: bool = false
+	for e in blueprint.get("parts", []):
+		var d := PartCatalog.get_part(e.get("type", ""))
+		var cap: int = int(d.get("crew", 0))
+		if cap <= 0:
+			continue
+		found_any = true
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.06, 0.085, 0.13, 0.95), Color(0.24, 0.36, 0.52, 0.8), 6, 1, 8))
+		crew_panel_vbox.add_child(card)
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 4)
+		card.add_child(cv)
+		cv.add_child(UITheme.make_label("%s  (%d Seats)" % [d["name"], cap], 12, Color(0.96, 0.82, 0.36)))
+		for s in range(cap):
+			var member: String = crew_roster[idx % crew_roster.size()]
+			idx += 1
+			var row := HBoxContainer.new()
+			cv.add_child(row)
+			var ml := UITheme.make_label("Seat %d: %s" % [s + 1, member], 11, Color(0.76, 0.96, 0.80))
+			ml.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(ml)
+			row.add_child(UITheme.make_label("ASSIGNED", 10, Color(0.42, 0.88, 0.56)))
+	if not found_any:
+		crew_panel_vbox.add_child(UITheme.make_label("Uncrewed Autonomous Probe Vessel (0 Seats)", 12, Color(0.96, 0.78, 0.32)))
+
+
+func _reroot_vessel(new_root_uid: int) -> void:
+	var target := _find_part_entry(new_root_uid)
+	if target.is_empty():
+		return
+	_push_undo()
+	# Rebuild undirected adjacency and BFS from new_root_uid so parent_uid tree is 100% valid!
+	var adj: Dictionary = {}
+	var by_uid: Dictionary = {}
+	for e in blueprint.get("parts", []):
+		var u: int = int(e["uid"])
+		by_uid[u] = e
+		if not adj.has(u): adj[u] = []
+	for e in blueprint.get("parts", []):
+		var u: int = int(e["uid"])
+		var p: int = int(e.get("parent_uid", -1))
+		if p >= 0 and by_uid.has(p):
+			adj[u].append(p)
+			adj[p].append(u)
+	var visited: Dictionary = {new_root_uid: true}
+	var q: Array[int] = [new_root_uid]
+	by_uid[new_root_uid]["parent_uid"] = -1
+	while not q.is_empty():
+		var cur: int = q.pop_front()
+		for nb in adj.get(cur, []):
+			if not visited.has(nb):
+				visited[nb] = true
+				by_uid[nb]["parent_uid"] = cur
+				q.append(nb)
+	selected_uid = new_root_uid
+	_set_build_tool(BuildTool.PLACE)
+	_refresh_all_ui()
+	var def := PartCatalog.get_part(target["type"])
+	_show_toast("Re-Rooted vessel to: %s (#%d)!" % [def["name"], new_root_uid])
+
+
 func _update_selection_highlight() -> void:
 	var sel_entry := _find_part_entry(selected_uid)
 	var sel_sg: int = int(sel_entry.get("sym_group", -1)) if not sel_entry.is_empty() else -99
 	for uid in part_nodes:
 		var nd: Node3D = part_nodes[uid]
 		var e := _find_part_entry(uid)
-		var is_hi: bool = (uid == selected_uid) or (sel_sg >= 0 and int(e.get("sym_group", -1)) == sel_sg)
+		var is_hi: bool = (uid == selected_uid) or (sel_sg >= 0 and int(e.get("sym_group", -1)) == sel_sg) or _hovered_stage_uids.has(uid)
 		_apply_overlay_recursive(nd, _select_mat if is_hi else null)
 
 

@@ -10,7 +10,10 @@ extends Node
 const R_SM: float = 0.34
 const R_STD: float = 0.625
 const R_HVY: float = 0.94
+const R_SUP: float = 1.30
 const G0: float = 9.81
+
+const SIZE_PROFILES: Array[String] = ["All", "0.6m", "1.25m", "1.88m", "2.6m", "Radial"]
 
 # KSP VAB Left-Dock Categories (with compact icon glyphs & labels)
 const CATEGORIES: Array[Dictionary] = [
@@ -461,11 +464,310 @@ func _init_parts() -> void:
 		"desc": "Parabolic high-gain dish & optical planetary spectrometer. Multiplies Science earned on alien worlds [U]!",
 	})
 
+	# =========================================================================
+	# EXPANDED 21 ORIGINAL AEROSPACE PARTS (TOTAL: 48 PARTS ACROSS 4 PROFILES!)
+	# =========================================================================
+
+	# --- EXPANDED PODS & CREW MODULES ---
+	_reg({
+		"id": "lander_can", "name": "Mk2 Octagonal Lander Can", "short_name": "Mk2 Lander Can",
+		"category": "Pods", "mfr": "Orbital Dynamics", "cost": 2800,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": true,
+		"height": 1.40, "radius": 0.94, "top_radius": 0.94, "bottom_radius": 0.94,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 2.20, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 24.0, "drag_coeff": 0.42,
+		"stageable": false, "is_pod": true, "crew": 2, "crash_tol": 16,
+		"accent": Color(0.92, 0.74, 0.24),
+		"desc": "2-crew low-profile lunar & planetary descent cabin with wide observation windows and gold thermal skirt.",
+	})
+
+	_reg({
+		"id": "cupola_module", "name": "PPD-12 Cupola Observatory", "short_name": "PPD-12 Cupola",
+		"category": "Pods", "mfr": "Orbital Dynamics", "cost": 3200,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": true,
+		"height": 1.10, "radius": 0.94, "top_radius": 0.625, "bottom_radius": 0.94,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 1.65, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 18.0, "drag_coeff": 0.36,
+		"stageable": false, "is_pod": true, "crew": 1, "crash_tol": 12,
+		"accent": Color(0.45, 0.85, 1.0),
+		"desc": "Panoramic 7-window orbital command dome ideal for space stations and interplanetary motherships.",
+	})
+
+	_reg({
+		"id": "crew_hitchhiker", "name": "PPD-10 Crew Habitat Module", "short_name": "Crew Habitat",
+		"category": "Pods", "mfr": "Orbital Dynamics", "cost": 4000,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": true,
+		"height": 2.10, "radius": 0.94, "top_radius": 0.94, "bottom_radius": 0.94,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 2.50, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 6.0, "drag_coeff": 0.34,
+		"stageable": false, "is_pod": false, "crew": 4, "crash_tol": 10,
+		"accent": Color(0.76, 0.86, 0.96),
+		"desc": "Pressurized 4-crew deep-space living quarters with EVA handrails and observation portholes.",
+	})
+
+	# --- EXPANDED FUEL TANKS & SUPER-HEAVY PROFILES ---
+	_reg({
+		"id": "fuel_tank_oscar", "name": "Oscar-B 0.625m Micro Tank", "short_name": "Oscar-B Micro",
+		"category": "Fuel", "mfr": "Probodobodyne Inc.", "cost": 90,
+		"attach_mode": "stack", "surface_attach": true, "allow_surface_children": true,
+		"height": 0.56, "radius": 0.34, "top_radius": 0.34, "bottom_radius": 0.34,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 0.06, "fuel_mass": 0.36, "fuel_type": "liquid",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.12,
+		"stageable": false, "crash_tol": 8,
+		"accent": Color(0.95, 0.58, 0.22),
+		"desc": "Compact 0.625m micro-satellite liquid propellant tank for lightweight orbital probes.",
+	})
+
+	_reg({
+		"id": "fuel_tank_jumbo", "name": "Jumbo-64 Cryogenic Core Tank", "short_name": "Jumbo-64 Cryo",
+		"category": "Fuel", "mfr": "Rockomax Conglomerate", "cost": 4600,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": true,
+		"height": 4.80, "radius": 0.94, "top_radius": 0.94, "bottom_radius": 0.94,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 2.95, "fuel_mass": 20.50, "fuel_type": "liquid",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.38,
+		"stageable": false, "crash_tol": 10,
+		"accent": Color(0.92, 0.44, 0.14),
+		"desc": "Double-length 1.875m orange spray-foam insulated heavy booster core tank holding 20.5t of propellant.",
+	})
+
+	_reg({
+		"id": "fuel_tank_super", "name": "S3-14400 Super-Heavy Tank", "short_name": "S3-14400 Super",
+		"category": "Fuel", "mfr": "Kerbodyne Heavy", "cost": 8800,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": true,
+		"height": 4.60, "radius": 1.30, "top_radius": 1.30, "bottom_radius": 1.30,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 5.40, "fuel_mass": 38.00, "fuel_type": "liquid",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.48,
+		"stageable": false, "crash_tol": 12,
+		"accent": Color(0.90, 0.92, 0.96),
+		"desc": "Colossal 2.60m Saturn-class super-heavy first-stage propellant tank for massive interplanetary launches.",
+	})
+
+	_reg({
+		"id": "adapter_super", "name": "S3-S2 Super-Heavy Adapter", "short_name": "S3-S2 Adapter",
+		"category": "Fuel", "mfr": "Kerbodyne Heavy", "cost": 1650,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": true,
+		"height": 1.40, "radius": 1.30, "top_radius": 0.94, "bottom_radius": 1.30,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 0.95, "fuel_mass": 6.80, "fuel_type": "liquid",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.24,
+		"stageable": false, "crash_tol": 11,
+		"accent": Color(0.86, 0.90, 0.96),
+		"desc": "Tapered propellant-bearing structural adapter transitioning 2.60m Super-Heavy stages to 1.875m Heavy upper cores.",
+	})
+
+	# --- EXPANDED ENGINES & MEGA SRBs ---
+	_reg({
+		"id": "engine_spark", "name": "48-7S 'Spark' Micro Engine", "short_name": "Spark Micro",
+		"category": "Engines", "mfr": "Jebediah's Junkyard", "cost": 260,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
+		"height": 0.64, "radius": 0.34, "top_radius": 0.34, "bottom_radius": 0.34,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 0.13, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 28.0, "isp_atm": 72.0, "isp_vac": 122.0, "torque": 6.0, "drag_coeff": 0.14,
+		"stageable": true, "part_role": "liquid_engine",
+		"nozzle_offset": Vector3(0.0, -0.34, 0.0), "plume_scale": 0.48, "crash_tol": 9,
+		"accent": Color(1.0, 0.62, 0.24),
+		"desc": "Featherweight 0.625m high-TWR probe and micro-lander thruster.",
+	})
+
+	_reg({
+		"id": "engine_poodle", "name": "RE-L10 'Poodle' Twin Vacuum", "short_name": "Poodle Vacuum",
+		"category": "Engines", "mfr": "Rockomax Conglomerate", "cost": 1650,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
+		"height": 1.10, "radius": 0.94, "top_radius": 0.94, "bottom_radius": 0.94,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 1.45, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 240.0, "isp_atm": 52.0, "isp_vac": 148.0, "torque": 24.0, "drag_coeff": 0.28,
+		"stageable": true, "part_role": "liquid_engine",
+		"nozzle_offset": Vector3(0.0, -0.58, 0.0), "plume_scale": 1.15, "crash_tol": 11,
+		"accent": Color(0.96, 0.76, 0.26),
+		"desc": "High-efficiency 1.875m twin-bell orbital transfer and heavy lunar lander vacuum engine.",
+	})
+
+	_reg({
+		"id": "engine_nuclear", "name": "LV-N 'Nerv' Atomic Rocket", "short_name": "LV-N Atomic",
+		"category": "Engines", "mfr": "Orbital Dynamics", "cost": 8500,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
+		"height": 2.40, "radius": 0.625, "top_radius": 0.625, "bottom_radius": 0.625,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 2.80, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 62.0, "isp_atm": 38.0, "isp_vac": 295.0, "torque": 10.0, "drag_coeff": 0.26,
+		"stageable": true, "part_role": "liquid_engine",
+		"nozzle_offset": Vector3(0.0, -1.22, 0.0), "plume_scale": 0.85, "crash_tol": 12,
+		"accent": Color(0.54, 0.94, 0.42),
+		"desc": "Nuclear thermal deep-space thruster delivering extraordinary vacuum Isp for interplanetary voyages to Cryon & Veridia.",
+	})
+
+	_reg({
+		"id": "engine_cluster", "name": "S3 KS-25x4 'Mammoth' Cluster", "short_name": "Mammoth x4",
+		"category": "Engines", "mfr": "Kerbodyne Heavy", "cost": 16500,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
+		"height": 2.20, "radius": 1.30, "top_radius": 1.30, "bottom_radius": 1.30,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 5.80, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 1350.0, "isp_atm": 88.0, "isp_vac": 108.0, "torque": 55.0, "drag_coeff": 0.45,
+		"stageable": true, "part_role": "liquid_engine",
+		"nozzle_offset": Vector3(0.0, -1.12, 0.0), "plume_scale": 2.20, "crash_tol": 14,
+		"accent": Color(1.0, 0.34, 0.14),
+		"desc": "Monstrous 2.60m quad-nozzle super-heavy engine cluster generating 1,350 kN of raw liftoff power!",
+	})
+
+	_reg({
+		"id": "srb_kickback", "name": "S1 'Kickback' Mega SRB", "short_name": "Kickback SRB",
+		"category": "Engines", "mfr": "Kerbodyne Heavy", "cost": 2200,
+		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": true,
+		"height": 6.40, "radius": 0.44, "radial_standoff": 0.0,
+		"has_top_node": false, "has_bottom_node": false,
+		"dry_mass": 1.65, "fuel_mass": 7.80, "fuel_type": "solid",
+		"thrust_kn": 395.0, "isp_atm": 74.0, "isp_vac": 82.0, "torque": 0.0, "drag_coeff": 0.36,
+		"stageable": true, "part_role": "srb",
+		"nozzle_offset": Vector3(0.56, -3.22, 0.0), "plume_scale": 1.60, "crash_tol": 11,
+		"accent": Color(0.98, 0.42, 0.14),
+		"desc": "Shuttle-class 6.4m mega Solid Rocket Booster providing massive sustained launch thrust.",
+	})
+
+	# --- EXPANDED COUPLING, FAIRINGS & STRUCTURAL ---
+	_reg({
+		"id": "docking_port", "name": "Clamp-O-Tron Docking Port", "short_name": "Docking Port",
+		"category": "Structural", "mfr": "Orbital Dynamics", "cost": 520,
+		"attach_mode": "stack", "surface_attach": true, "allow_surface_children": false,
+		"height": 0.34, "radius": 0.625, "top_radius": 0.625, "bottom_radius": 0.625,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 0.10, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.14,
+		"stageable": false, "crash_tol": 10,
+		"accent": Color(0.84, 0.90, 0.96),
+		"desc": "Standard 1.25m magnetic orbital docking ring for assembling multi-module space stations.",
+	})
+
+	_reg({
+		"id": "fairing_base", "name": "AE-FF2 Payload Fairing Base", "short_name": "Fairing Base",
+		"category": "Structural", "mfr": "Goliath National Products", "cost": 680,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": true,
+		"height": 0.46, "radius": 0.94, "top_radius": 0.94, "bottom_radius": 0.94,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 0.22, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.16,
+		"stageable": true, "part_role": "decoupler", "crash_tol": 10,
+		"accent": Color(0.95, 0.78, 0.22),
+		"desc": "1.875m aerodynamic payload fairing separator base protecting upper satellites during ascent.",
+	})
+
+	_reg({
+		"id": "girder_truss", "name": "Modular Octagonal Girder", "short_name": "Girder Truss",
+		"category": "Structural", "mfr": "StrutCo", "cost": 180,
+		"attach_mode": "stack", "surface_attach": true, "allow_surface_children": true,
+		"height": 1.80, "radius": 0.625, "top_radius": 0.625, "bottom_radius": 0.625,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 0.20, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.22,
+		"stageable": false, "crash_tol": 18,
+		"accent": Color(0.68, 0.74, 0.82),
+		"desc": "Lightweight open-lattice steel truss segment for orbital stations, solar booms, and rover frames.",
+	})
+
+	_reg({
+		"id": "launch_clamp", "name": "TT18-A Launch Stability Clamp", "short_name": "Launch Clamp",
+		"category": "Structural", "mfr": "OMBD Demolition", "cost": 200,
+		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": false,
+		"height": 3.20, "radius": 0.24, "outboard_x": 0.55,
+		"has_top_node": false, "has_bottom_node": false,
+		"dry_mass": 0.10, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.04,
+		"stageable": true, "part_role": "radial_decoupler", "crash_tol": 20,
+		"accent": Color(0.92, 0.24, 0.18),
+		"desc": "Heavy red umbilical gantry hold-down clamp stabilizing tall rockets on the pad until Stage 0 release!",
+	})
+
+	# --- EXPANDED AERO, ELECTRICAL & SCIENCE ---
+	_reg({
+		"id": "tail_fin_delta", "name": "Delta-Deluxe Aero Winglet", "short_name": "Delta Winglet",
+		"category": "Aero", "mfr": "WinterOwl Aircraft", "cost": 650,
+		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": false,
+		"height": 1.35, "radius": 0.14,
+		"has_top_node": false, "has_bottom_node": false,
+		"dry_mass": 0.09, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 9.0, "drag_coeff": 0.09,
+		"aero_stability": 1.9, "lift_power": 2.4, "stageable": false, "crash_tol": 13,
+		"accent": Color(0.96, 0.34, 0.22),
+		"desc": "Large swept aerodynamic control winglet providing strong pitch/yaw authority on heavy boosters.",
+	})
+
+	_reg({
+		"id": "nose_cone_heavy", "name": "Protective Heavy Nose Cone", "short_name": "Heavy Nose Cone",
+		"category": "Aero", "mfr": "Goliath National Products", "cost": 480,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
+		"height": 1.50, "radius": 0.94, "top_radius": 0.10, "bottom_radius": 0.94,
+		"has_top_node": false, "has_bottom_node": true, "prefer_top": true,
+		"dry_mass": 0.26, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": -0.36,
+		"stageable": false, "crash_tol": 12,
+		"accent": Color(0.88, 0.90, 0.96),
+		"desc": "Streamlined 1.875m ogive aerodynamic cap reducing supersonic wave drag on heavy side cores.",
+	})
+
+	_reg({
+		"id": "rtg_generator", "name": "PB-NUK Radioisotope RTG", "short_name": "PB-NUK RTG",
+		"category": "Utility", "mfr": "Ionic Symphonic", "cost": 2800,
+		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": false,
+		"height": 0.82, "radius": 0.16,
+		"has_top_node": false, "has_bottom_node": false,
+		"dry_mass": 0.08, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 3.0, "drag_coeff": 0.04,
+		"stageable": false, "elec_charge": 500.0, "crash_tol": 14,
+		"accent": Color(0.95, 0.78, 0.22),
+		"desc": "Continuous nuclear radioisotope generator powering outer-planet missions far from Solis.",
+	})
+
+	_reg({
+		"id": "solar_gigantor", "name": "Gigantor XL Solar Array", "short_name": "Gigantor XL",
+		"category": "Utility", "mfr": "Ionic Symphonic", "cost": 1800,
+		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": false,
+		"height": 1.35, "radius": 0.20,
+		"has_top_node": false, "has_bottom_node": false,
+		"dry_mass": 0.28, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.09,
+		"stageable": false, "part_role": "solar_panel", "elec_charge": 1200.0, "crash_tol": 6,
+		"accent": Color(0.24, 0.62, 1.0),
+		"desc": "Colossal 4.5m unfolding photovoltaic wing generating massive electrical power for space stations [U].",
+	})
+
+	_reg({
+		"id": "science_lab", "name": "SC-9001 Science Jr. Bay", "short_name": "Science Jr.",
+		"category": "Utility", "mfr": "Orbital Dynamics", "cost": 1250,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": true,
+		"height": 1.10, "radius": 0.625, "top_radius": 0.625, "bottom_radius": 0.625,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 0.24, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.18,
+		"stageable": false, "part_role": "science_dish", "science_bonus": 2.2, "crash_tol": 9,
+		"accent": Color(0.22, 0.84, 0.86),
+		"desc": "Inline 1.25m orbital materials & microgravity experiment bay multiplying mission Science yield [U]!",
+	})
+
 
 func _reg(def: Dictionary) -> void:
 	var pid: String = def["id"]
 	def["model"] = "res://assets/models/parts/part_%s.glb" % pid
 	def["icon"] = "res://assets/icons/parts/icon_%s.png" % pid
+	if def.get("attach_mode", "stack") == "radial":
+		def["size_profile"] = "Radial"
+	else:
+		var r: float = float(def.get("radius", 0.625))
+		if r >= 1.15:
+			def["size_profile"] = "2.6m"
+		elif r >= 0.80:
+			def["size_profile"] = "1.88m"
+		elif r <= 0.45:
+			def["size_profile"] = "0.6m"
+		else:
+			def["size_profile"] = "1.25m"
 	parts[pid] = def
 	part_order.append(pid)
 
@@ -474,14 +776,16 @@ func get_part(part_id: String) -> Dictionary:
 	return parts.get(part_id, {})
 
 
-func get_parts_filtered(category: String, search_query: String = "") -> Array[Dictionary]:
+func get_parts_filtered(category: String, search_query: String = "", size_profile: String = "All") -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	var q := search_query.strip_edges().to_lower()
 	for pid in part_order:
 		var p: Dictionary = parts[pid]
 		if category != "All" and p["category"] != category:
 			continue
-		if q != "" and not (p["name"].to_lower().contains(q) or p["desc"].to_lower().contains(q) or p["category"].to_lower().contains(q)):
+		if size_profile != "All" and p.get("size_profile", "1.25m") != size_profile:
+			continue
+		if q != "" and not (p["name"].to_lower().contains(q) or p["desc"].to_lower().contains(q) or p["category"].to_lower().contains(q) or p.get("mfr", "").to_lower().contains(q)):
 			continue
 		result.append(p)
 	return result
