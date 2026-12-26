@@ -84,6 +84,12 @@ func get_terrain_height(n: Vector3) -> float:
 		h = (h_raw + 0.06) * terrain_amp
 		if h > 35.0:
 			h += (h - 35.0) * 0.55
+		if h > 8.0:
+			# ridged mountain chains inland, then small bumps that show up close to the ground
+			var ridge: float = 1.0 - absf(_noise.get_noise_3d(u.x * 6.0 + 9.0, u.y * 6.0, u.z * 6.0))
+			var inland: float = clampf((h - 8.0) / 50.0, 0.0, 1.0)
+			h += pow(ridge, 4.0) * 140.0 * inland * clampf(_noise.get_noise_3d(u.x * 1.7, u.y * 1.7 + 4.0, u.z * 1.7) * 3.0, 0.0, 1.0)
+			h += _noise.get_noise_3d(u.x * 28.0, u.y * 28.0, u.z * 28.0) * 14.0 * inland
 		# Smooth Space Center plateau around +Y pole (cos(angle) > 0.9992 -> ~480m radius)
 		var dot_pad: float = u.dot(LAUNCHPAD_NORMAL)
 		if dot_pad > 0.9965:
@@ -143,18 +149,27 @@ func get_surface_color(n: Vector3, h: float) -> Color:
 		return color_peak
 	if id == "terra":
 		var dot_pad: float = n.normalized().dot(LAUNCHPAD_NORMAL)
-		if dot_pad > 0.9985:
-			return Color(0.24, 0.48, 0.22) # Space center green lawn
+		if dot_pad > 0.99975:
+			return Color(0.20, 0.34, 0.14) # mown grass around the launch pad
+		var u := n.normalized()
+		var latitude: float = absf(u.z) # the poles are on Z, so the launch site is on the equator
+		var patch: float = _noise.get_noise_3d(u.x * 9.0, u.y * 9.0, u.z * 9.0)
+		if latitude + patch * 0.12 > 0.86:
+			return Color(0.90, 0.93, 0.96) # polar ice
 		if has_ocean and h <= 0.6:
-			return color_low
-		var t: float = clampf(h / maxf(terrain_amp * 1.15, 1.0), 0.0, 1.0)
-		if t < 0.06:
-			return Color(0.76, 0.70, 0.52) # Coastal beach
-		elif t < 0.45:
-			return color_mid.lerp(color_high, (t - 0.06) / 0.39)
-		elif t < 0.78:
-			return color_high.lerp(color_peak, (t - 0.45) / 0.33)
-		return color_peak
+			var depth: float = clampf(-(_noise.get_noise_3d(u.x, u.y, u.z) + 0.06) * 3.5, 0.0, 1.0)
+			return Color(0.10, 0.36, 0.52).lerp(Color(0.015, 0.07, 0.20), depth)
+		if h < 4.0:
+			return Color(0.70, 0.63, 0.44) # beach
+		var forest := Color(0.07, 0.20, 0.07)
+		var grass := Color(0.23, 0.36, 0.11)
+		var desert := Color(0.66, 0.50, 0.28)
+		var land := grass.lerp(forest, clampf(patch * 4.0, 0.0, 1.0))
+		var dry: float = clampf((_noise.get_noise_3d(u.x * 2.3 + 5.0, u.y * 2.3, u.z * 2.3) - 0.05) * 5.0, 0.0, 1.0)
+		land = land.lerp(desert, dry * (1.0 - clampf((latitude - 0.3) * 4.0, 0.0, 1.0)))
+		var rock: float = clampf((h - 70.0) / 70.0, 0.0, 1.0)
+		land = land.lerp(Color(0.34, 0.30, 0.26), rock)
+		return land.lerp(Color(0.93, 0.95, 0.97), clampf((h - 185.0) / 45.0, 0.0, 1.0))
 	else:
 		var t2: float = clampf((h + terrain_amp * 0.6) / maxf(terrain_amp * 1.4, 1.0), 0.0, 1.0)
 		if t2 < 0.35:
