@@ -9,6 +9,7 @@ const PROGRESS_PATH: String = "user://space_program_progress.json"
 
 var active_blueprint: Dictionary = {}
 var quality_preset_index: int = 2 # 0=Low, 1=Medium, 2=High, 3=Ultra
+const GFX_PATH: String = "user://graphics.cfg"
 var science_points: float = 0.0
 var milestones: Dictionary = {} # key -> true (e.g. "orbit_terra", "land_luna", "land_ares")
 var completed_scans: Dictionary = {} # key -> true
@@ -19,10 +20,36 @@ func _ready() -> void:
 	DirAccess.make_dir_recursive_absolute(SAVE_DIR)
 	DirAccess.make_dir_recursive_absolute(SUBASSEMBLY_DIR)
 	_load_progress()
+	_load_quality()
 	if active_blueprint.is_empty():
 		var presets := PartCatalog.get_presets()
 		# Start with Kerbal-X Explorer (matches the twin-booster rocket in the Reference Image!)
 		active_blueprint = presets[0].duplicate(true)
+
+
+# The player's choice is remembered; a first run on a built-in GPU starts at Medium
+func _load_quality() -> void:
+	var cfg := ConfigFile.new()
+	var fallback := 1 if RenderingServer.get_video_adapter_type() == RenderingDevice.DEVICE_TYPE_INTEGRATED_GPU else 2
+	quality_preset_index = fallback
+	if cfg.load(GFX_PATH) == OK:
+		quality_preset_index = clampi(int(cfg.get_value("graphics", "preset", fallback)), 0, 3)
+
+
+func set_quality(index: int) -> void:
+	quality_preset_index = clampi(index, 0, 3)
+	var cfg := ConfigFile.new()
+	cfg.set_value("graphics", "preset", quality_preset_index)
+	cfg.save(GFX_PATH)
+
+
+# Anti-aliasing and 3D resolution, shared by every scene
+func apply_render_scale(vp: Viewport, preset: int) -> void:
+	if vp == null:
+		return
+	vp.msaa_3d = [Viewport.MSAA_DISABLED, Viewport.MSAA_2X, Viewport.MSAA_2X, Viewport.MSAA_4X][preset]
+	vp.scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR if preset == 0 else Viewport.SCALING_3D_MODE_BILINEAR
+	vp.scaling_3d_scale = 0.77 if preset == 0 else 1.0
 
 
 func launch_rocket(blueprint: Dictionary) -> void:

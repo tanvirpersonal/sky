@@ -101,7 +101,7 @@ func _setup_ui() -> void:
 	UITheme.style_button(quality_btn, Color(0.11, 0.16, 0.23), Color(0.28, 0.40, 0.56), Color.WHITE, 8, 12, 8)
 	quality_btn.pressed.connect(func():
 		SoundManager.play_sfx("click", -9.0)
-		GameState.quality_preset_index = (GameState.quality_preset_index + 1) % 4
+		GameState.set_quality((GameState.quality_preset_index + 1) % 4)
 		quality_btn.text = "⚙  Graphics Preset: %s" % QUALITY_NAMES[GameState.quality_preset_index]
 	)
 	vb.add_child(quality_btn)

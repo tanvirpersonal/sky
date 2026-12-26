@@ -28,7 +28,8 @@ func _ready() -> void:
 	_build_custom_pbr_materials()
 	_setup_lighting_and_atmosphere()
 	_assemble_modular_facility()
-	apply_quality_preset(current_quality)
+	_bake_static_geometry()
+	apply_quality_preset(GameState.quality_preset_index as QualityPreset)
 
 
 # ---------------------------------------------------------------------------
@@ -461,6 +462,48 @@ func _assemble_modular_facility() -> void:
 
 
 # ---------------------------------------------------------------------------
+# Performance: the hangar never moves, so weld it into one mesh per material
+# (hundreds of draw calls become a few dozen) and keep it out of the shadow pass.
+# Only the rocket casts shadows; the closed roof would otherwise black out the bay.
+# ---------------------------------------------------------------------------
+
+func _bake_static_geometry() -> void:
+	for group in get_children():
+		if group is Node3D and String(group.name).ends_with("Group"):
+			_weld_group(group)
+
+func _weld_group(group: Node3D) -> void:
+	var tools := {}      # [material, vertex layout] -> SurfaceTool
+	var materials := {}
+	var sources := group.find_children("*", "MeshInstance3D", true, false)
+	for node in sources:
+		var mi := node as MeshInstance3D
+		if mi.mesh == null:
+			continue
+		for si in mi.mesh.get_surface_count():
+			var mat: Material = mi.get_active_material(si)
+			var arrays := mi.mesh.surface_get_arrays(si)
+			var layout := 0
+			for a in [Mesh.ARRAY_NORMAL, Mesh.ARRAY_TANGENT, Mesh.ARRAY_COLOR, Mesh.ARRAY_TEX_UV, Mesh.ARRAY_TEX_UV2, Mesh.ARRAY_INDEX]:
+				if arrays[a] != null:
+					layout |= 1 << a
+			var key := [mat, layout]
+			if not tools.has(key):
+				tools[key] = SurfaceTool.new()
+				materials[key] = mat
+			(tools[key] as SurfaceTool).append_from(mi.mesh, si, mi.global_transform)
+	for child in group.get_children():
+		group.remove_child(child)
+		child.queue_free()
+	for key in tools:
+		var welded := MeshInstance3D.new()
+		welded.mesh = (tools[key] as SurfaceTool).commit()
+		welded.material_override = materials[key]
+		welded.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		group.add_child(welded)
+
+
+# ---------------------------------------------------------------------------
 # Phase 9: Real-Time Graphics Quality Presets (Low / Medium / High / Ultra)
 # ---------------------------------------------------------------------------
 
@@ -470,6 +513,7 @@ func apply_quality_preset(preset: QualityPreset) -> void:
 		return
 
 	var vp := get_viewport()
+	GameState.apply_render_scale(vp, int(preset))
 	match preset:
 		QualityPreset.LOW:
 			env_res.ssao_enabled = false
@@ -479,25 +523,19 @@ func apply_quality_preset(preset: QualityPreset) -> void:
 			env_res.glow_enabled = false
 			sun_light.shadow_enabled = true
 			RenderingServer.directional_shadow_atlas_set_size(1024, true)
-			if vp != null:
-				vp.msaa_3d = Viewport.MSAA_DISABLED
 			if secondary_props_root != null:
 				secondary_props_root.visible = false
 			if portal_probe != null:
 				portal_probe.visible = false
 
 		QualityPreset.MEDIUM:
-			env_res.ssao_enabled = true
-			env_res.ssao_radius = 1.0
-			env_res.ssao_intensity = 1.25
+			env_res.ssao_enabled = false
 			env_res.ssil_enabled = false
 			env_res.ssr_enabled = false
 			env_res.volumetric_fog_enabled = false
 			env_res.glow_enabled = true
 			env_res.glow_intensity = 0.24
 			RenderingServer.directional_shadow_atlas_set_size(2048, true)
-			if vp != null:
-				vp.msaa_3d = Viewport.MSAA_2X
 			if secondary_props_root != null:
 				secondary_props_root.visible = true
 			if portal_probe != null:
@@ -517,8 +555,6 @@ func apply_quality_preset(preset: QualityPreset) -> void:
 			env_res.glow_intensity = 0.30
 			env_res.glow_bloom = 0.05
 			RenderingServer.directional_shadow_atlas_set_size(4096, true)
-			if vp != null:
-				vp.msaa_3d = Viewport.MSAA_2X
 			if secondary_props_root != null:
 				secondary_props_root.visible = true
 			if portal_probe != null:
@@ -543,8 +579,6 @@ func apply_quality_preset(preset: QualityPreset) -> void:
 			env_res.glow_intensity = 0.34
 			env_res.glow_bloom = 0.06
 			RenderingServer.directional_shadow_atlas_set_size(4096, true)
-			if vp != null:
-				vp.msaa_3d = Viewport.MSAA_4X
 			if secondary_props_root != null:
 				secondary_props_root.visible = true
 			if portal_probe != null:
@@ -554,4 +588,5 @@ func apply_quality_preset(preset: QualityPreset) -> void:
 func cycle_quality() -> String:
 	var nxt := ((int(current_quality) + 1) % 4) as QualityPreset
 	apply_quality_preset(nxt)
+	GameState.set_quality(int(nxt))
 	return QUALITY_NAMES[int(current_quality)]
