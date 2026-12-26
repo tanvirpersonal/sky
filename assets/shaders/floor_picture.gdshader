@@ -16,7 +16,14 @@ void fragment() {
 	if (length(world.xz) < hole_radius) {
 		discard;
 	}
-	ALBEDO = texture(picture, UV).rgb * tint;
+	vec3 col = texture(picture, UV).rgb;
+	// Painted guide arcs round the pad and green walkways along the walls
+	float r = length(world.xz);
+	float arc = step(11.6, r) * step(r, 12.3) * step(abs(world.x), r * 0.96);
+	float walk = step(18.6, abs(world.x)) * step(abs(world.x), 19.8);
+	col = mix(col, vec3(0.85, 0.62, 0.05) * (0.6 + col.g), arc * 0.85);
+	col = mix(col, vec3(0.05, 0.42, 0.22) * (0.6 + col.g), walk * 0.8);
+	ALBEDO = col * tint;
 	ROUGHNESS = 0.82;
 	SPECULAR = 0.3;
 }
