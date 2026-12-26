@@ -124,6 +124,11 @@ func _setup_lighting_and_sky() -> void:
 	sun_light.directional_shadow_max_distance = 220.0
 	add_child(sun_light)
 
+	var preset: int = GameState.quality_preset_index
+	GameState.apply_render_scale(get_viewport(), preset)
+	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096, 4096][preset], true)
+	env.glow_enabled = preset > 0
+
 
 func _setup_world_nodes() -> void:
 	fx_world_root = Node3D.new()
