@@ -49,9 +49,8 @@ func _setup_3d_backdrop() -> void:
 
 	camera = Camera3D.new()
 	camera.fov = 48.0
-	camera.position = Vector3(0.0, 1.5, 8.0)
-	camera.look_at(Vector3(1.2, -0.8, -8.0), Vector3.UP)
 	add_child(camera)
+	camera.look_at_from_position(Vector3(0.0, 1.5, 8.0), Vector3(1.2, -0.8, -8.0), Vector3.UP)
 
 func _process(delta: float) -> void:
 	if planet_mesh != null:
