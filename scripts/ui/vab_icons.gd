@@ -75,5 +75,39 @@ static func _svg_body(id: String, hex: String) -> String:
 			return '<line x1="4" y1="7" x2="20" y2="7"/><circle cx="9" cy="7" r="2"/><line x1="4" y1="12" x2="20" y2="12"/><circle cx="16" cy="12" r="2"/><line x1="4" y1="17" x2="20" y2="17"/><circle cx="11" cy="17" r="2"/>'
 		"launch":
 			return '<path d="M12 3c3 2.5 4.5 6 4.5 10.5L12 16l-4.5-2.5C7.5 9 9 5.5 12 3z"/><path d="M7.5 13.5L4 17h4"/><path d="M16.5 13.5L20 17h-4"/><line x1="12" y1="17" x2="12" y2="21"/>'
+		"tool_place":
+			return '<polygon points="5 3 19 11 12 13 9 20 5 3"/>'
+		"tool_offset":
+			return '<line x1="12" y1="3" x2="12" y2="21"/><line x1="3" y1="12" x2="21" y2="12"/><polyline points="9 6 12 3 15 6"/><polyline points="9 18 12 21 15 18"/><polyline points="6 9 3 12 6 15"/><polyline points="18 9 21 12 18 15"/>'
+		"tool_rotate":
+			return '<path d="M20 12a8 8 0 1 1-2.5-5.8"/><polyline points="20 4 20 9 15 9"/>'
+		"tool_reroot":
+			return '<circle cx="12" cy="5" r="2.5"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="18" r="2.5"/><line x1="12" y1="7.5" x2="7.2" y2="15.8"/><line x1="12" y1="7.5" x2="16.8" y2="15.8"/>'
+		"sym_radial":
+			return '<circle cx="12" cy="12" r="2.2"/><circle cx="12" cy="4.5" r="1.8"/><circle cx="12" cy="19.5" r="1.8"/><circle cx="4.5" cy="12" r="1.8"/><circle cx="19.5" cy="12" r="1.8"/>'
+		"sym_mirror":
+			return '<line x1="12" y1="3" x2="12" y2="21" stroke-dasharray="2 2"/><polygon points="9 7 4 12 9 17"/><polygon points="15 7 20 12 15 17"/>'
+		"snap_angle":
+			return '<polygon points="12 3 19.5 7.5 19.5 16.5 12 21 4.5 16.5 4.5 7.5"/><circle cx="12" cy="12" r="2"/>'
+		"snap_free":
+			return '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/>'
+		"overlay_com":
+			return '<circle cx="12" cy="12" r="7"/><line x1="12" y1="2" x2="12" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/>'
+		"overlay_cot":
+			return '<circle cx="12" cy="8" r="4"/><line x1="12" y1="12" x2="12" y2="21"/><polyline points="8.5 17.5 12 21 15.5 17.5"/>'
+		"overlay_col":
+			return '<circle cx="12" cy="16" r="4"/><line x1="12" y1="12" x2="12" y2="3"/><polyline points="8.5 6.5 12 3 15.5 6.5"/>'
+		"deploy_preview":
+			return '<rect x="9" y="5" width="6" height="14" rx="1"/><line x1="9" y1="15" x2="3.5" y2="20"/><line x1="15" y1="15" x2="20.5" y2="20"/><line x1="9" y1="9" x2="3.5" y2="9"/><line x1="15" y1="9" x2="20.5" y2="9"/>'
+		"summary_report":
+			return '<rect x="4" y="3" width="16" height="18" rx="2"/><line x1="8" y1="8" x2="16" y2="8"/><line x1="8" y1="12.5" x2="16" y2="12.5"/><line x1="8" y1="17" x2="13" y2="17"/>'
+		"help_question":
+			return '<path d="M9.5 9a2.8 2.8 0 0 1 5.3 1c0 1.8-2.8 2.2-2.8 4"/><circle cx="12" cy="17.8" r="0.9" fill="%s"/>' % hex
+		"arrow_up":
+			return '<polyline points="6 15 12 9 18 15"/>'
+		"arrow_down":
+			return '<polyline points="6 9 12 15 18 9"/>'
+		"close_x":
+			return '<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>'
 		_:
 			return '<circle cx="12" cy="12" r="7" fill="none" stroke="%s"/>' % hex

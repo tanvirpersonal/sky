@@ -102,6 +102,12 @@ var left_collapse_btn: Button
 var left_cat_title_lbl: Label
 var left_panel_collapsed: bool = false
 var right_dock_rect: PanelContainer
+var bottom_tools_panel: PanelContainer
+var bottom_right_bar: PanelContainer
+var summary_popup: PanelContainer
+var summary_toggle_btn: Button
+var help_popup: PanelContainer
+var help_btn: Button
 var cat_buttons: Dictionary = {}
 var profile_buttons: Dictionary = {}
 var tab_buttons: Dictionary = {}
@@ -167,7 +173,7 @@ func _ready() -> void:
 	_rebuild_part_grid()
 	_frame_rocket(true)
 	_refresh_all_ui()
-	_show_toast("Vehicle Assembly Ready! Click any 3D part icon to snap onto green nodes or hull. Right-Click parts to tweak fuel/thrust!")
+	_show_toast("Click any part to attach. Right-click a part to tweak.")
 
 
 # ---------------------------------------------------------------------------
@@ -519,9 +525,9 @@ func _setup_ui() -> void:
 	left_dock_rect.anchor_top = 0.0
 	left_dock_rect.anchor_bottom = 1.0
 	left_dock_rect.offset_left = 6
-	left_dock_rect.offset_top = 56
+	left_dock_rect.offset_top = 52
 	left_dock_rect.offset_right = 312
-	left_dock_rect.offset_bottom = -38
+	left_dock_rect.offset_bottom = -8
 	left_dock_rect.mouse_filter = Control.MOUSE_FILTER_STOP
 	left_dock_rect.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.07, 0.095, 0.135, 0.94), Color(0.24, 0.34, 0.46, 0.88), 7, 1, 5))
 	ui_root.add_child(left_dock_rect)
@@ -642,64 +648,18 @@ func _setup_ui() -> void:
 	crew_panel_vbox.visible = false
 	left_drawer_vbox.add_child(crew_panel_vbox)
 
-	# Bottom Left Engineering Footer (to be moved to round bottom toolbars in Steps 3 & 4)
-	left_drawer_vbox.add_child(HSeparator.new())
-
-	var foot_row1 := HBoxContainer.new()
-	foot_row1.add_theme_constant_override("separation", 5)
-	left_drawer_vbox.add_child(foot_row1)
-
+	# Compact Funds footer at bottom of Left Drawer (all tool/overlay toggles moved to round bottom bars!)
 	var cost_box := PanelContainer.new()
-	cost_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cost_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.04, 0.06, 0.09, 0.96), Color(0.32, 0.56, 0.30, 0.85), 5, 1, 4))
-	foot_row1.add_child(cost_box)
-	cost_lbl = UITheme.make_label("0", 13, Color(0.72, 0.98, 0.56), HORIZONTAL_ALIGNMENT_RIGHT)
+	cost_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.04, 0.06, 0.09, 0.96), Color(0.28, 0.48, 0.30, 0.85), 5, 1, 5))
+	left_drawer_vbox.add_child(cost_box)
+	cost_lbl = UITheme.make_label("Funds: 0", 13, Color(0.72, 0.98, 0.56), HORIZONTAL_ALIGNMENT_RIGHT)
 	cost_box.add_child(cost_lbl)
-
-	sym_btn = Button.new()
-	sym_btn.custom_minimum_size = Vector2(64, 30)
-	sym_btn.add_theme_font_size_override("font_size", 13)
-	sym_btn.tooltip_text = "Cycle Radial Symmetry [X]"
-	sym_btn.pressed.connect(_cycle_symmetry)
-	foot_row1.add_child(sym_btn)
-
-	snap_btn = Button.new()
-	snap_btn.custom_minimum_size = Vector2(64, 30)
-	snap_btn.add_theme_font_size_override("font_size", 13)
-	snap_btn.tooltip_text = "Toggle 15-degree Angle Snap [C]"
-	snap_btn.pressed.connect(_toggle_angle_snap)
-	foot_row1.add_child(snap_btn)
-
-	# CoM / CoT / CoL + Preview Gear/Solar Row
-	var foot_row2 := HBoxContainer.new()
-	foot_row2.add_theme_constant_override("separation", 4)
-	left_drawer_vbox.add_child(foot_row2)
-
-	com_btn = Button.new(); com_btn.text = "● CoM"; com_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	com_btn.add_theme_font_size_override("font_size", 11)
-	com_btn.pressed.connect(func(): show_com = not show_com; _refresh_overlays())
-	foot_row2.add_child(com_btn)
-
-	cot_btn = Button.new(); cot_btn.text = "▼ CoT"; cot_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cot_btn.add_theme_font_size_override("font_size", 11)
-	cot_btn.pressed.connect(func(): show_cot = not show_cot; _refresh_overlays())
-	foot_row2.add_child(cot_btn)
-
-	col_btn = Button.new(); col_btn.text = "▲ CoL"; col_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	col_btn.add_theme_font_size_override("font_size", 11)
-	col_btn.pressed.connect(func(): show_col = not show_col; _refresh_overlays())
-	foot_row2.add_child(col_btn)
-
-	var gear_prev_btn := Button.new(); gear_prev_btn.text = "Gear/Solar"; gear_prev_btn.add_theme_font_size_override("font_size", 11)
-	UITheme.style_button(gear_prev_btn, Color(0.13, 0.20, 0.28), Color(0.28, 0.45, 0.65), Color(0.88, 0.94, 1.0), 5, 6, 4)
-	gear_prev_btn.pressed.connect(_toggle_deploy_preview)
-	foot_row2.add_child(gear_prev_btn)
 
 	# Floating Hover Part Specs Tooltip (appears right next to left toolbox when hovering any part icon!)
 	tooltip_panel = PanelContainer.new()
-	tooltip_panel.offset_left = 332
+	tooltip_panel.offset_left = 320
 	tooltip_panel.offset_top = 120
-	tooltip_panel.offset_right = 615
+	tooltip_panel.offset_right = 605
 	tooltip_panel.offset_bottom = 325
 	tooltip_panel.visible = false
 	tooltip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -715,31 +675,238 @@ func _setup_ui() -> void:
 	tooltip_rtl.add_theme_font_size_override("bold_font_size", 14)
 	tooltip_panel.add_child(tooltip_rtl)
 
-	# ===================== 3. RIGHT DOCK: VESSEL STATS + STAGING + GOLDEN LAUNCH ▶ =====================
+	# ===================== 3. RIGHT EDGE: NARROW STAGING STACK =====================
 	right_dock_rect = PanelContainer.new()
 	right_dock_rect.anchor_left = 1.0
 	right_dock_rect.anchor_right = 1.0
 	right_dock_rect.anchor_top = 0.0
 	right_dock_rect.anchor_bottom = 1.0
-	right_dock_rect.offset_left = -292
-	right_dock_rect.offset_top = 56
+	right_dock_rect.offset_left = -168
+	right_dock_rect.offset_top = 52
 	right_dock_rect.offset_right = -6
-	right_dock_rect.offset_bottom = -38
-	right_dock_rect.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.085, 0.11, 0.155, 0.95), Color(0.25, 0.35, 0.48, 0.9), 8, 1, 10))
+	right_dock_rect.offset_bottom = -62
+	right_dock_rect.mouse_filter = Control.MOUSE_FILTER_STOP
+	right_dock_rect.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.07, 0.095, 0.135, 0.92), Color(0.24, 0.34, 0.46, 0.85), 7, 1, 6))
 	ui_root.add_child(right_dock_rect)
 
 	var rv := VBoxContainer.new()
-	rv.add_theme_constant_override("separation", 8)
+	rv.add_theme_constant_override("separation", 6)
 	right_dock_rect.add_child(rv)
 
-	# --- VESSEL STATS CARD (Exact layout match to Reference Image!) ---
-	var stats_card := PanelContainer.new()
-	stats_card.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.06, 0.08, 0.12, 0.94), Color(0.24, 0.36, 0.52, 0.8), 7, 1, 10))
-	rv.add_child(stats_card)
+	var stg_hdr := HBoxContainer.new()
+	rv.add_child(stg_hdr)
+	var stg_lbl := UITheme.make_label("Staging", 13, Color(0.92, 0.95, 1.0))
+	stg_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stg_hdr.add_child(stg_lbl)
+
+	var auto_b := Button.new()
+	auto_b.text = "Auto"
+	auto_b.tooltip_text = "Auto-sort staging sequence"
+	auto_b.add_theme_font_size_override("font_size", 13)
+	UITheme.style_button(auto_b, Color(0.14, 0.24, 0.36), Color(0.36, 0.62, 0.90), Color.WHITE, 4, 7, 2)
+	auto_b.pressed.connect(_auto_stage_rocket.bind(false))
+	stg_hdr.add_child(auto_b)
+
+	var stg_scroll := ScrollContainer.new()
+	stg_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	stg_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rv.add_child(stg_scroll)
+
+	staging_list_box = VBoxContainer.new()
+	staging_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	staging_list_box.add_theme_constant_override("separation", 5)
+	stg_scroll.add_child(staging_list_box)
+
+	# ===================== 4. BOTTOM-LEFT ROUND TOOLS BAR (BESIDE LEFT PANEL!) =====================
+	bottom_tools_panel = PanelContainer.new()
+	bottom_tools_panel.anchor_left = 0.0
+	bottom_tools_panel.anchor_right = 0.0
+	bottom_tools_panel.anchor_top = 1.0
+	bottom_tools_panel.anchor_bottom = 1.0
+	bottom_tools_panel.offset_left = 320
+	bottom_tools_panel.offset_right = 648
+	bottom_tools_panel.offset_top = -56
+	bottom_tools_panel.offset_bottom = -8
+	bottom_tools_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	bottom_tools_panel.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.065, 0.09, 0.13, 0.92), Color(0.24, 0.34, 0.46, 0.85), 24, 1, 4))
+	ui_root.add_child(bottom_tools_panel)
+
+	var bt_h := HBoxContainer.new()
+	bt_h.alignment = BoxContainer.ALIGNMENT_CENTER
+	bt_h.add_theme_constant_override("separation", 6)
+	bottom_tools_panel.add_child(bt_h)
+
+	sym_btn = Button.new()
+	sym_btn.custom_minimum_size = Vector2(46, 38)
+	sym_btn.add_theme_font_size_override("font_size", 13)
+	sym_btn.tooltip_text = "Cycle Symmetry [X] / Toggle Radial or Mirror [R]"
+	sym_btn.pressed.connect(_cycle_symmetry)
+	bt_h.add_child(sym_btn)
+
+	snap_btn = Button.new()
+	snap_btn.custom_minimum_size = Vector2(38, 38)
+	snap_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	snap_btn.tooltip_text = "Toggle 15-degree Angle Snap [C]"
+	snap_btn.pressed.connect(_toggle_angle_snap)
+	bt_h.add_child(snap_btn)
+
+	bt_h.add_child(VSeparator.new())
+
+	var round_tools := [
+		[BuildTool.PLACE,  "tool_place",  "Place Tool [1]"],
+		[BuildTool.MOVE,   "tool_offset", "Offset Gizmo Tool [2]"],
+		[BuildTool.ROTATE, "tool_rotate", "Rotate Gizmo Tool [3]"],
+		[BuildTool.REROOT, "tool_reroot", "Re-Root Vessel Tool [4]"],
+	]
+	for rt in round_tools:
+		var rtb := Button.new()
+		rtb.custom_minimum_size = Vector2(38, 38)
+		rtb.icon = VABIcons.get_icon(rt[1], Color(0.88, 0.94, 1.0), 20)
+		rtb.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		rtb.tooltip_text = rt[2]
+		rtb.pressed.connect(_set_build_tool.bind(rt[0]))
+		bt_h.add_child(rtb)
+		tool_buttons[rt[0]] = rtb
+
+	bt_h.add_child(VSeparator.new())
+
+	help_btn = Button.new()
+	help_btn.custom_minimum_size = Vector2(38, 38)
+	help_btn.icon = VABIcons.get_icon("help_question", Color(0.88, 0.94, 1.0), 20)
+	help_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	help_btn.tooltip_text = "Show Controls & Hotkeys"
+	UITheme.style_button(help_btn, Color(0.11, 0.16, 0.23), Color(0.28, 0.40, 0.56), Color.WHITE, 19, 4, 4)
+	help_btn.pressed.connect(func():
+		SoundManager.play_sfx("click", -10.0)
+		help_popup.visible = not help_popup.visible
+	)
+	bt_h.add_child(help_btn)
+
+	# On-Demand Controls & Key-Hints Popup (hidden by default!)
+	help_popup = PanelContainer.new()
+	help_popup.anchor_left = 0.0
+	help_popup.anchor_top = 1.0
+	help_popup.anchor_bottom = 1.0
+	help_popup.offset_left = 320
+	help_popup.offset_right = 668
+	help_popup.offset_top = -318
+	help_popup.offset_bottom = -64
+	help_popup.visible = false
+	help_popup.mouse_filter = Control.MOUSE_FILTER_STOP
+	help_popup.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.06, 0.085, 0.13, 0.97), Color(0.32, 0.54, 0.78, 0.92), 8, 1, 12))
+	ui_root.add_child(help_popup)
+
+	var hp_v := VBoxContainer.new()
+	hp_v.add_theme_constant_override("separation", 5)
+	help_popup.add_child(hp_v)
+	var hp_top := HBoxContainer.new()
+	hp_v.add_child(hp_top)
+	var hp_title := UITheme.make_label("Hangar Controls & Hotkeys", 14, Color(0.95, 0.97, 1.0))
+	hp_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hp_top.add_child(hp_title)
+	var hp_close := Button.new()
+	hp_close.custom_minimum_size = Vector2(26, 26)
+	hp_close.icon = VABIcons.get_icon("close_x", Color.WHITE, 14)
+	hp_close.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	hp_close.tooltip_text = "Close Controls Help"
+	UITheme.style_button(hp_close, Color(0.24, 0.13, 0.15), Color(0.65, 0.30, 0.30), Color.WHITE, 5, 3, 3)
+	hp_close.pressed.connect(func(): help_popup.visible = false)
+	hp_top.add_child(hp_close)
+	hp_v.add_child(HSeparator.new())
+	for hl in [
+		"LMB: Pick up / Snap part  |  Alt+LMB: Clone subtree",
+		"RMB Drag: Orbit camera  |  RMB Click: Part tweakables",
+		"Scroll: Zoom  |  Shift+Scroll / MMB: Pan up/down",
+		"1 / 2 / 3 / 4: Place / Offset / Rotate / Re-Root",
+		"W/A/S/D/Q/E: Rotate held part (Shift: 5 deg, Space: Reset)",
+		"X: Symmetry count  |  R: Radial/Mirror  |  C: Angle snap",
+		"Hold Alt while placing: Node-Snap Only",
+		"Ctrl+Z / Ctrl+Y: Undo / Redo  |  Esc: Return held part",
+	]:
+		hp_v.add_child(UITheme.make_label(hl, 13, Color(0.80, 0.88, 0.96)))
+
+	# ===================== 5. BOTTOM-RIGHT OVERLAY TOGGLES + COLLAPSIBLE VESSEL SUMMARY =====================
+	bottom_right_bar = PanelContainer.new()
+	bottom_right_bar.anchor_left = 1.0
+	bottom_right_bar.anchor_right = 1.0
+	bottom_right_bar.anchor_top = 1.0
+	bottom_right_bar.anchor_bottom = 1.0
+	bottom_right_bar.offset_left = -234
+	bottom_right_bar.offset_right = -6
+	bottom_right_bar.offset_top = -56
+	bottom_right_bar.offset_bottom = -8
+	bottom_right_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	bottom_right_bar.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.065, 0.09, 0.13, 0.92), Color(0.24, 0.34, 0.46, 0.85), 24, 1, 4))
+	ui_root.add_child(bottom_right_bar)
+
+	var br_h := HBoxContainer.new()
+	br_h.alignment = BoxContainer.ALIGNMENT_CENTER
+	br_h.add_theme_constant_override("separation", 6)
+	bottom_right_bar.add_child(br_h)
+
+	com_btn = Button.new()
+	com_btn.custom_minimum_size = Vector2(38, 38)
+	com_btn.icon = VABIcons.get_icon("overlay_com", Color(0.98, 0.82, 0.24), 20)
+	com_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	com_btn.tooltip_text = "Toggle Center of Mass (CoM)"
+	com_btn.pressed.connect(func(): show_com = not show_com; _refresh_overlays())
+	br_h.add_child(com_btn)
+
+	cot_btn = Button.new()
+	cot_btn.custom_minimum_size = Vector2(38, 38)
+	cot_btn.icon = VABIcons.get_icon("overlay_cot", Color(0.96, 0.36, 0.88), 20)
+	cot_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	cot_btn.tooltip_text = "Toggle Center of Thrust (CoT)"
+	cot_btn.pressed.connect(func(): show_cot = not show_cot; _refresh_overlays())
+	br_h.add_child(cot_btn)
+
+	col_btn = Button.new()
+	col_btn.custom_minimum_size = Vector2(38, 38)
+	col_btn.icon = VABIcons.get_icon("overlay_col", Color(0.32, 0.86, 1.0), 20)
+	col_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col_btn.tooltip_text = "Toggle Center of Lift (CoL)"
+	col_btn.pressed.connect(func(): show_col = not show_col; _refresh_overlays())
+	br_h.add_child(col_btn)
+
+	var gear_prev_btn := Button.new()
+	gear_prev_btn.custom_minimum_size = Vector2(38, 38)
+	gear_prev_btn.icon = VABIcons.get_icon("deploy_preview", Color(0.84, 0.92, 1.0), 20)
+	gear_prev_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	gear_prev_btn.tooltip_text = "Toggle Landing Gear & Solar Preview"
+	UITheme.style_button(gear_prev_btn, Color(0.11, 0.16, 0.23), Color(0.28, 0.40, 0.56), Color.WHITE, 19, 4, 4)
+	gear_prev_btn.pressed.connect(_toggle_deploy_preview)
+	br_h.add_child(gear_prev_btn)
+
+	summary_toggle_btn = Button.new()
+	summary_toggle_btn.custom_minimum_size = Vector2(38, 38)
+	summary_toggle_btn.icon = VABIcons.get_icon("summary_report", Color(0.68, 0.98, 0.76), 20)
+	summary_toggle_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	summary_toggle_btn.tooltip_text = "Toggle Vessel Summary & Engineer's Report"
+	UITheme.style_button(summary_toggle_btn, Color(0.09, 0.22, 0.14), Color(0.32, 0.78, 0.46), Color.WHITE, 19, 4, 4)
+	summary_toggle_btn.pressed.connect(func():
+		SoundManager.play_sfx("click", -10.0)
+		summary_popup.visible = not summary_popup.visible
+	)
+	br_h.add_child(summary_toggle_btn)
+
+	# Collapsible Vessel Summary & Engineer's Report Popup (HIDDEN BY DEFAULT!)
+	summary_popup = PanelContainer.new()
+	summary_popup.anchor_left = 1.0
+	summary_popup.anchor_right = 1.0
+	summary_popup.anchor_top = 1.0
+	summary_popup.anchor_bottom = 1.0
+	summary_popup.offset_left = -486
+	summary_popup.offset_right = -176
+	summary_popup.offset_top = -390
+	summary_popup.offset_bottom = -64
+	summary_popup.visible = false
+	summary_popup.mouse_filter = Control.MOUSE_FILTER_STOP
+	summary_popup.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.06, 0.085, 0.13, 0.97), Color(0.28, 0.44, 0.64, 0.92), 8, 1, 12))
+	ui_root.add_child(summary_popup)
 
 	var sv := VBoxContainer.new()
 	sv.add_theme_constant_override("separation", 6)
-	stats_card.add_child(sv)
+	summary_popup.add_child(sv)
 
 	var sh_row := HBoxContainer.new()
 	sv.add_child(sh_row)
@@ -748,12 +915,21 @@ func _setup_ui() -> void:
 	sh_row.add_child(st_title)
 
 	env_btn = Button.new()
-	env_btn.text = "🌍 Terra"
-	env_btn.tooltip_text = "Click to check TWR & Isp on Luna, Ares, Veridia, Cryon, or Vacuum!"
-	env_btn.add_theme_font_size_override("font_size", 11)
-	UITheme.style_button(env_btn, Color(0.13, 0.24, 0.38), Color(0.35, 0.65, 0.95), Color(0.85, 0.95, 1.0), 4, 7, 2)
+	env_btn.text = "Terra"
+	env_btn.tooltip_text = "Cycle reference gravity & atmosphere (Terra, Vacuum, Luna, Ares, Veridia, Cryon)"
+	env_btn.add_theme_font_size_override("font_size", 13)
+	UITheme.style_button(env_btn, Color(0.13, 0.24, 0.38), Color(0.35, 0.65, 0.95), Color(0.88, 0.96, 1.0), 5, 8, 2)
 	env_btn.pressed.connect(_cycle_ref_env)
 	sh_row.add_child(env_btn)
+
+	var sum_close := Button.new()
+	sum_close.custom_minimum_size = Vector2(26, 26)
+	sum_close.icon = VABIcons.get_icon("close_x", Color.WHITE, 14)
+	sum_close.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sum_close.tooltip_text = "Close Vessel Summary"
+	UITheme.style_button(sum_close, Color(0.24, 0.13, 0.15), Color(0.65, 0.30, 0.30), Color.WHITE, 5, 3, 3)
+	sum_close.pressed.connect(func(): summary_popup.visible = false)
+	sh_row.add_child(sum_close)
 
 	sv.add_child(HSeparator.new())
 
@@ -761,58 +937,26 @@ func _setup_ui() -> void:
 	stats_mass_val  = _add_stat_row(sv, "Wet Mass",   "0.0 t")
 	stats_twr_val   = _add_stat_row(sv, "TWR (SL)",   "0.00")
 	stats_parts_val = _add_stat_row(sv, "Part Count", "0")
-	stats_size_val  = _add_stat_row(sv, "Dimensions", "0.0m × 0.0m")
+	stats_size_val  = _add_stat_row(sv, "Dimensions", "0.0m x 0.0m")
 
-	# Compact per-stage Δv + Burn Time breakdown bars
 	stage_dv_box = VBoxContainer.new()
 	stage_dv_box.add_theme_constant_override("separation", 3)
 	sv.add_child(stage_dv_box)
 
-	# KSP-Style Pre-Flight Engineer's Report Readiness Indicator
 	eng_report_btn = Button.new()
-	eng_report_btn.text = "✓ Engineer's Report: Ready"
+	eng_report_btn.text = "Engineer's Report: Flight Ready"
 	eng_report_btn.alignment = HORIZONTAL_ALIGNMENT_LEFT
 	eng_report_btn.clip_text = true
-	eng_report_btn.add_theme_font_size_override("font_size", 11)
-	UITheme.style_button(eng_report_btn, Color(0.09, 0.22, 0.14), Color(0.28, 0.72, 0.42), Color(0.68, 0.98, 0.76), 5, 7, 3)
+	eng_report_btn.tooltip_text = "Pre-flight engineering checks"
+	eng_report_btn.add_theme_font_size_override("font_size", 13)
+	UITheme.style_button(eng_report_btn, Color(0.09, 0.22, 0.14), Color(0.28, 0.72, 0.42), Color(0.68, 0.98, 0.76), 5, 8, 4)
 	sv.add_child(eng_report_btn)
 
-	# --- KSP STAGING SEQUENCE EDITOR ---
-	var stg_hdr := HBoxContainer.new()
-	rv.add_child(stg_hdr)
-	var stg_lbl := UITheme.make_label("Staging Sequence", 14, Color(0.92, 0.95, 1.0))
-	stg_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	stg_hdr.add_child(stg_lbl)
-
-	var auto_b := Button.new()
-	auto_b.text = "Auto-Stage"
-	auto_b.add_theme_font_size_override("font_size", 11)
-	UITheme.style_button(auto_b, Color(0.15, 0.26, 0.40), Color(0.38, 0.68, 0.96), Color.WHITE, 4, 7, 3)
-	auto_b.pressed.connect(_auto_stage_rocket.bind(false))
-	stg_hdr.add_child(auto_b)
-
-	var stg_scroll := ScrollContainer.new()
-	stg_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	rv.add_child(stg_scroll)
-
-	staging_list_box = VBoxContainer.new()
-	staging_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	staging_list_box.add_theme_constant_override("separation", 5)
-	stg_scroll.add_child(staging_list_box)
-
-	# --- GOLDEN-AMBER AEROSPACE `🚀 ASSEMBLE / LAUNCH ▶` BUTTON ---
-	var launch_btn := Button.new()
-	launch_btn.text = "🚀  ASSEMBLE / LAUNCH  ▶"
-	launch_btn.custom_minimum_size = Vector2(0, 46)
-	launch_btn.add_theme_font_size_override("font_size", 15)
-	UITheme.style_golden_launch_button(launch_btn)
-	launch_btn.pressed.connect(_on_launch_pressed)
-	rv.add_child(launch_btn)
-
-	# ===================== 4. PART ACTION WINDOW (PAW — RIGHT-CLICK TWEAKABLES!) =====================
+	# ===================== 6. PART ACTION WINDOW (PAW — RIGHT-CLICK TWEAKABLES!) =====================
 	paw_panel = PanelContainer.new()
-	paw_panel.custom_minimum_size = Vector2(268, 0)
+	paw_panel.custom_minimum_size = Vector2(276, 0)
 	paw_panel.visible = false
+	paw_panel.mouse_filter = Control.MOUSE_FILTER_STOP
 	paw_panel.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.065, 0.095, 0.145, 0.97), Color(0.94, 0.72, 0.20, 0.92), 8, 1, 10))
 	ui_root.add_child(paw_panel)
 
@@ -822,11 +966,15 @@ func _setup_ui() -> void:
 
 	var paw_top := HBoxContainer.new()
 	paw_v.add_child(paw_top)
-	paw_title_lbl = UITheme.make_label("Part Tweakables", 13, Color(1.0, 0.84, 0.35))
+	paw_title_lbl = UITheme.make_label("Part Tweakables", 14, Color(1.0, 0.84, 0.35))
 	paw_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	paw_top.add_child(paw_title_lbl)
-	var paw_close := Button.new(); paw_close.text = "✕"; paw_close.add_theme_font_size_override("font_size", 11)
-	UITheme.style_button(paw_close, Color(0.25, 0.14, 0.15), Color(0.65, 0.30, 0.30), Color.WHITE, 4, 6, 2)
+	var paw_close := Button.new()
+	paw_close.custom_minimum_size = Vector2(26, 26)
+	paw_close.icon = VABIcons.get_icon("close_x", Color.WHITE, 14)
+	paw_close.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	paw_close.tooltip_text = "Close Part Action Window"
+	UITheme.style_button(paw_close, Color(0.25, 0.14, 0.15), Color(0.65, 0.30, 0.30), Color.WHITE, 4, 4, 2)
 	paw_close.pressed.connect(func(): paw_panel.visible = false)
 	paw_top.add_child(paw_close)
 
@@ -835,69 +983,28 @@ func _setup_ui() -> void:
 	paw_body_box.add_theme_constant_override("separation", 6)
 	paw_v.add_child(paw_body_box)
 
-	# ===================== 5. FLOATING CoM/CoL TELEMETRY BAR + FULL-WIDTH NAVIGATION HINTS =====================
-	gizmo_bar = PanelContainer.new()
-	gizmo_bar.anchor_left = 0.5
-	gizmo_bar.anchor_right = 0.5
-	gizmo_bar.anchor_top = 1.0
-	gizmo_bar.anchor_bottom = 1.0
-	gizmo_bar.offset_left = -285
-	gizmo_bar.offset_right = 285
-	gizmo_bar.offset_top = -82
-	gizmo_bar.offset_bottom = -42
-	gizmo_bar.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.055, 0.08, 0.125, 0.92), Color(0.24, 0.36, 0.52, 0.85), 7, 1, 6))
-	ui_root.add_child(gizmo_bar)
-
-	var gb_h := HBoxContainer.new()
-	gb_h.alignment = BoxContainer.ALIGNMENT_CENTER
-	gb_h.add_theme_constant_override("separation", 14)
-	gizmo_bar.add_child(gb_h)
-
-	com_coord_lbl = UITheme.make_label("◎ Center of Mass: (0.00, 0.00, 0.00) m", 11, Color(0.55, 0.95, 0.65))
-	gb_h.add_child(com_coord_lbl)
-	gb_h.add_child(VSeparator.new())
-	col_coord_lbl = UITheme.make_label("▲ Center of Lift: (0.00, 0.00, 0.00) m", 11, Color(0.52, 0.86, 1.0))
-	gb_h.add_child(col_coord_lbl)
-	gb_h.add_child(VSeparator.new())
-	sym_status_lbl = UITheme.make_label("✦ Symmetry: 2x (OK)", 11, Color(0.62, 0.98, 0.62))
-	gb_h.add_child(sym_status_lbl)
-
-	# Bottom Full-Width Aerospace Navigation Hints Footer
-	var nav_footer := PanelContainer.new()
-	nav_footer.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-	nav_footer.offset_top = -32
-	nav_footer.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.045, 0.065, 0.095, 0.97), Color(0.20, 0.28, 0.40, 0.85), 0, 1, 4))
-	ui_root.add_child(nav_footer)
-
-	var nf_h := HBoxContainer.new()
-	nf_h.alignment = BoxContainer.ALIGNMENT_CENTER
-	nf_h.add_theme_constant_override("separation", 18)
-	nav_footer.add_child(nf_footer_label(nf_h))
+	# Unused legacy footer refs kept null cleanly (long bottom bar removed per redesign!)
+	gizmo_bar = null
+	com_coord_lbl = null
+	col_coord_lbl = null
+	sym_status_lbl = null
+	gizmo_info_lbl = null
 
 	var toast_box := PanelContainer.new()
 	toast_box.anchor_left = 0.5
 	toast_box.anchor_right = 0.5
-	toast_box.offset_left = -260
-	toast_box.offset_right = 260
+	toast_box.offset_left = -300
+	toast_box.offset_right = 300
 	toast_box.offset_top = 52
 	toast_box.offset_bottom = 80
 	toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	toast_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.05, 0.075, 0.115, 0.86), Color(0.26, 0.40, 0.58, 0.70), 6, 1, 5))
+	toast_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.05, 0.075, 0.115, 0.86), Color(0.26, 0.40, 0.58, 0.70), 6, 1, 6))
 	ui_root.add_child(toast_box)
 
 	toast_lbl = UITheme.make_label("", 13, Color(0.95, 0.94, 0.86), HORIZONTAL_ALIGNMENT_CENTER)
-	toast_lbl.clip_text = true
+	toast_lbl.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast_box.add_child(toast_lbl)
-
-
-func nf_footer_label(nf_h: HBoxContainer) -> Control:
-	gizmo_info_lbl = UITheme.make_label(
-		"🖱 [MMB / W·S] Pan View     🖱 [Scroll] Zoom     🖱 [LMB] Select / Snap Part     [2] Drag Gizmo     🖱 [RMB] Orbit View / Tweak Part     [X] Symmetry     [C] 15° Snap     [Ctrl+Z] Undo",
-		11, Color(0.74, 0.83, 0.94), HORIZONTAL_ALIGNMENT_CENTER
-	)
-	nf_h.add_child(gizmo_info_lbl)
-	return nf_h
 
 
 func _add_stat_row(parent: VBoxContainer, key_txt: String, val_txt: String) -> Label:
@@ -937,6 +1044,14 @@ func _set_left_panel_collapsed(collapsed: bool) -> void:
 		left_dock_rect.offset_right = 56 if collapsed else 312
 	if left_collapse_btn != null:
 		left_collapse_btn.icon = VABIcons.get_icon("chevron_right" if collapsed else "chevron_left", Color(0.88, 0.94, 1.0), 20)
+	if bottom_tools_panel != null:
+		var bx: float = 64.0 if collapsed else 320.0
+		bottom_tools_panel.offset_left = bx
+		bottom_tools_panel.offset_right = bx + 328.0
+	if help_popup != null:
+		var hx: float = 64.0 if collapsed else 320.0
+		help_popup.offset_left = hx
+		help_popup.offset_right = hx + 348.0
 	_hide_part_tooltip()
 
 
@@ -1828,13 +1943,13 @@ func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
 	var sym_cnt: int = _count_sym_members(sg)
 	var fpct: float = clampf(float(entry.get("fuel_pct", 1.0)), 0.0, 1.0)
 	var cur_mass: float = float(def["dry_mass"]) + float(def["fuel_mass"]) * fpct
-	paw_body_box.add_child(UITheme.make_label("Mass: %.2f t  |  Cost: ₡ %d%s" % [
+	paw_body_box.add_child(UITheme.make_label("Mass: %.2f t  |  Cost: %d Cr%s" % [
 		cur_mass, int(def.get("cost", 0)), ("  |  %dx Sym" % sym_cnt) if sym_cnt > 1 else ""
-	], 11, Color(0.76, 0.86, 0.96)))
+	], 13, Color(0.76, 0.86, 0.96)))
 
 	# Fuel Fill Tweakable Slider (0% - 100%)
 	if float(def.get("fuel_mass", 0.0)) > 0.0:
-		var f_lbl := UITheme.make_label("Propellant Fill: %d%% (%.2f t)" % [int(round(fpct * 100.0)), float(def["fuel_mass"]) * fpct], 12, Color(1.0, 0.76, 0.36))
+		var f_lbl := UITheme.make_label("Propellant Fill: %d%% (%.2f t)" % [int(round(fpct * 100.0)), float(def["fuel_mass"]) * fpct], 13, Color(1.0, 0.76, 0.36))
 		paw_body_box.add_child(f_lbl)
 		var f_sl := HSlider.new()
 		f_sl.min_value = 0.0; f_sl.max_value = 100.0; f_sl.step = 5.0
@@ -1849,7 +1964,7 @@ func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
 	# Engine Thrust Limiter Slider (5% - 100%)
 	if float(def.get("thrust_kn", 0.0)) > 0.0:
 		var tlim: float = clampf(float(entry.get("thrust_limit", 1.0)), 0.05, 1.0)
-		var t_lbl := UITheme.make_label("Thrust Limiter: %d%% (%.0f kN)" % [int(round(tlim * 100.0)), float(def["thrust_kn"]) * tlim], 12, Color(1.0, 0.56, 0.32))
+		var t_lbl := UITheme.make_label("Thrust Limiter: %d%% (%.0f kN)" % [int(round(tlim * 100.0)), float(def["thrust_kn"]) * tlim], 13, Color(1.0, 0.56, 0.32))
 		paw_body_box.add_child(t_lbl)
 		var t_sl := HSlider.new()
 		t_sl.min_value = 5.0; t_sl.max_value = 100.0; t_sl.step = 5.0
@@ -1865,7 +1980,7 @@ func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
 	if def.get("stageable", false):
 		var s_row := HBoxContainer.new()
 		paw_body_box.add_child(s_row)
-		var s_lbl := UITheme.make_label("Firing Stage: %d" % int(entry.get("stage", 0)), 12, Color(0.56, 0.88, 1.0))
+		var s_lbl := UITheme.make_label("Firing Stage: %d" % int(entry.get("stage", 0)), 13, Color(0.56, 0.88, 1.0))
 		s_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		s_row.add_child(s_lbl)
 		var sm_b := Button.new(); sm_b.text = " - "; UITheme.style_button(sm_b)
@@ -1887,7 +2002,7 @@ func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
 
 	# KSP-Style Part Variant / Paint Theme Swatches (preserved in Blueprint & Flight!)
 	var cur_var: String = str(entry.get("variant", "default"))
-	paw_body_box.add_child(UITheme.make_label("Paint Variant Theme:", 11, Color(0.78, 0.88, 0.98)))
+	paw_body_box.add_child(UITheme.make_label("Paint Variant Theme:", 13, Color(0.78, 0.88, 0.98)))
 	var var_grid := GridContainer.new()
 	var_grid.columns = 3
 	var_grid.add_theme_constant_override("h_separation", 4)
@@ -1897,7 +2012,7 @@ func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
 		var vid: String = vt["id"]
 		var vb := Button.new()
 		vb.text = vt["label"]
-		vb.add_theme_font_size_override("font_size", 10)
+		vb.add_theme_font_size_override("font_size", 13)
 		vb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var active_v: bool = (vid == cur_var)
 		var sw_c: Color = vt["color"]
@@ -1957,8 +2072,10 @@ func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
 
 	# Save Subtree as Reusable Subassembly Button!
 	var sub_b := Button.new()
-	sub_b.text = "📦 Save Subtree as Subassembly"
-	sub_b.add_theme_font_size_override("font_size", 11)
+	sub_b.text = "Save Subtree as Subassembly"
+	sub_b.icon = VABIcons.get_icon("tab_subasm", Color(0.86, 0.94, 1.0), 16)
+	sub_b.tooltip_text = "Save this part and its attached children as a reusable subassembly"
+	sub_b.add_theme_font_size_override("font_size", 13)
 	UITheme.style_button(sub_b, Color(0.14, 0.24, 0.34), Color(0.38, 0.72, 0.96))
 	sub_b.pressed.connect(func():
 		_save_part_subtree_as_subassembly(uid)
@@ -2196,10 +2313,17 @@ func _is_over_dock(pos: Vector2) -> bool:
 		return true
 	if right_dock_rect != null and right_dock_rect.get_global_rect().has_point(pos):
 		return true
+	if bottom_tools_panel != null and bottom_tools_panel.get_global_rect().has_point(pos):
+		return true
+	if bottom_right_bar != null and bottom_right_bar.get_global_rect().has_point(pos):
+		return true
+	if summary_popup != null and summary_popup.visible and summary_popup.get_global_rect().has_point(pos):
+		return true
+	if help_popup != null and help_popup.visible and help_popup.get_global_rect().has_point(pos):
+		return true
 	if paw_panel != null and paw_panel.visible and paw_panel.get_global_rect().has_point(pos):
 		return true
-	var vp_h: float = get_viewport().get_visible_rect().size.y
-	return pos.y < 52.0 or pos.y > (vp_h - 34.0)
+	return pos.y < 48.0
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -2475,8 +2599,8 @@ func _refresh_all_ui() -> void:
 	var env_name: String = ENV_NAMES[ref_env_index]
 	var stats := PartCatalog.analyze_blueprint(blueprint, env_name)
 
-	cost_lbl.text = "₡ %s" % _fmt_thousands(int(stats["cost"]))
-	env_btn.text = "🌍 %s" % env_name
+	cost_lbl.text = "Funds: %s" % _fmt_thousands(int(stats["cost"]))
+	env_btn.text = env_name
 
 	stats_dv_val.text = "%s m/s" % _fmt_thousands(int(round(float(stats["total_dv"]))))
 	stats_dv_val.add_theme_color_override("font_color", Color(0.46, 0.96, 0.54))
@@ -2490,22 +2614,22 @@ func _refresh_all_ui() -> void:
 
 	stats_parts_val.text = "%d" % int(stats["part_count"])
 	var dims: Vector3 = stats["dims"]
-	stats_size_val.text = "%.1fm × %.1fm" % [dims.y, maxf(dims.x, dims.z)]
+	stats_size_val.text = "%.1fm x %.1fm" % [dims.y, maxf(dims.x, dims.z)]
 
-	# Per-stage Δv + TWR + Burn Time mini-rows
+	# Per-stage Delta-v + TWR + Burn Time rows (13px readable text!)
 	_clear_children(stage_dv_box)
 	var sbd: Array = stats.get("stage_breakdown", [])
 	for item in sbd:
 		var row := HBoxContainer.new()
 		stage_dv_box.add_child(row)
-		var sl := UITheme.make_label("Stage %d" % int(item["index"]), 11, Color(0.94, 0.72, 0.28))
+		var sl := UITheme.make_label("Stage %d" % int(item["index"]), 13, Color(0.94, 0.76, 0.32))
 		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(sl)
 		var bt: int = int(round(float(item.get("burn_time", 0.0))))
 		var bt_str := "%dm%02ds" % [bt / 60, bt % 60] if bt >= 60 else "%ds" % bt
-		row.add_child(UITheme.make_label("%.0f m/s · TWR %.2f · %s" % [float(item["dv"]), float(item["twr"]), bt_str], 10, Color(0.76, 0.88, 0.98)))
+		row.add_child(UITheme.make_label("%.0f m/s | TWR %.2f | %s" % [float(item["dv"]), float(item["twr"]), bt_str], 13, Color(0.78, 0.88, 0.98)))
 
-	# Update Pre-Flight Engineer's Report Readiness Pill
+	# Update Pre-Flight Engineer's Report Readiness Pill & Bottom-Right Summary Toggle Border
 	if eng_report_btn != null:
 		var checks: Array = stats.get("engineer_checks", [])
 		var errs: int = 0
@@ -2515,34 +2639,47 @@ func _refresh_all_ui() -> void:
 			var lv: String = ch.get("level", "info")
 			if lv == "error":
 				errs += 1
-				tip_lines.append("✖ [CRITICAL] " + ch["msg"])
+				tip_lines.append("[CRITICAL] " + ch["msg"])
 			elif lv == "warn":
 				warns += 1
-				tip_lines.append("⚠ [ADVISORY] " + ch["msg"])
+				tip_lines.append("[ADVISORY] " + ch["msg"])
 			else:
-				tip_lines.append("ℹ [TIP] " + ch["msg"])
+				tip_lines.append("[TIP] " + ch["msg"])
 		if errs > 0:
-			eng_report_btn.text = "✖ Engineer's Report: %d Critical Issue(s)" % errs
-			UITheme.style_button(eng_report_btn, Color(0.32, 0.10, 0.12), Color(0.96, 0.34, 0.34), Color(1.0, 0.82, 0.82), 5, 7, 3)
+			eng_report_btn.text = "Engineer's Report: %d Critical" % errs
+			UITheme.style_button(eng_report_btn, Color(0.32, 0.10, 0.12), Color(0.96, 0.34, 0.34), Color(1.0, 0.82, 0.82), 5, 8, 4)
+			if summary_toggle_btn != null:
+				UITheme.style_button(summary_toggle_btn, Color(0.32, 0.10, 0.12), Color(0.96, 0.34, 0.34), Color.WHITE, 19, 4, 4)
+				summary_toggle_btn.icon = VABIcons.get_icon("summary_report", Color(1.0, 0.72, 0.72), 20)
 		elif warns > 0:
-			eng_report_btn.text = "⚠ Engineer's Report: %d Advisory" % warns
-			UITheme.style_button(eng_report_btn, Color(0.30, 0.22, 0.07), Color(0.96, 0.74, 0.24), Color(1.0, 0.92, 0.68), 5, 7, 3)
+			eng_report_btn.text = "Engineer's Report: %d Advisory" % warns
+			UITheme.style_button(eng_report_btn, Color(0.30, 0.22, 0.07), Color(0.96, 0.74, 0.24), Color(1.0, 0.92, 0.68), 5, 8, 4)
+			if summary_toggle_btn != null:
+				UITheme.style_button(summary_toggle_btn, Color(0.28, 0.20, 0.06), Color(0.96, 0.74, 0.24), Color.WHITE, 19, 4, 4)
+				summary_toggle_btn.icon = VABIcons.get_icon("summary_report", Color(1.0, 0.88, 0.56), 20)
 		else:
-			eng_report_btn.text = "✓ Engineer's Report: Flight Ready"
-			UITheme.style_button(eng_report_btn, Color(0.09, 0.22, 0.14), Color(0.28, 0.72, 0.42), Color(0.68, 0.98, 0.76), 5, 7, 3)
-			tip_lines.append("✓ All pre-flight checks nominal! Capability: %s" % stats.get("capability", "Ready"))
+			eng_report_btn.text = "Engineer's Report: Flight Ready"
+			UITheme.style_button(eng_report_btn, Color(0.09, 0.22, 0.14), Color(0.28, 0.72, 0.42), Color(0.68, 0.98, 0.76), 5, 8, 4)
+			tip_lines.append("All pre-flight checks nominal. Capability: %s" % stats.get("capability", "Ready"))
+			if summary_toggle_btn != null:
+				UITheme.style_button(summary_toggle_btn, Color(0.09, 0.22, 0.14), Color(0.32, 0.78, 0.46), Color.WHITE, 19, 4, 4)
+				summary_toggle_btn.icon = VABIcons.get_icon("summary_report", Color(0.68, 0.98, 0.76), 20)
 		eng_report_btn.tooltip_text = "\n".join(tip_lines)
 
-	# Symmetry & Angle Snap buttons (shows Radial vs Mirror [R]!)
+	# Round Symmetry & Angle Snap buttons (original SVG icons + zero emojis!)
 	var sym_n: int = SYM_MODES[sym_index]
-	var sym_tag := "Mir" if (mirror_symmetry and sym_n >= 2) else "Rad"
-	sym_btn.text = "%dx %s" % [sym_n, sym_tag]
-	UITheme.style_button(sym_btn, Color(0.16, 0.36, 0.24) if sym_n > 1 else Color(0.14, 0.18, 0.25),
-		Color(0.42, 0.86, 0.52) if sym_n > 1 else Color(0.28, 0.38, 0.52), Color.WHITE, 14, 8, 4)
+	var is_mir: bool = (mirror_symmetry and sym_n >= 2)
+	sym_btn.text = "%dx" % sym_n
+	sym_btn.icon = VABIcons.get_icon("sym_mirror" if is_mir else "sym_radial", Color(0.90, 0.98, 0.92) if sym_n > 1 else Color(0.72, 0.80, 0.90), 16)
+	sym_btn.tooltip_text = "Symmetry: %dx %s (Cycle [X], Radial/Mirror [R])" % [sym_n, "Mirror" if is_mir else "Radial"]
+	UITheme.style_button(sym_btn, Color(0.14, 0.34, 0.22) if sym_n > 1 else Color(0.11, 0.16, 0.23),
+		Color(0.42, 0.86, 0.52) if sym_n > 1 else Color(0.28, 0.38, 0.52), Color.WHITE, 19, 6, 4)
 
-	snap_btn.text = "⬢ 15°" if angle_snap else "● Free"
-	UITheme.style_button(snap_btn, Color(0.16, 0.32, 0.48) if angle_snap else Color(0.14, 0.18, 0.25),
-		Color(0.45, 0.78, 1.0) if angle_snap else Color(0.28, 0.38, 0.52), Color.WHITE, 14, 8, 4)
+	snap_btn.text = ""
+	snap_btn.icon = VABIcons.get_icon("snap_angle" if angle_snap else "snap_free", Color(0.86, 0.96, 1.0) if angle_snap else Color(0.72, 0.80, 0.90), 20)
+	snap_btn.tooltip_text = "Angle Snap: %s [C]" % ("15 deg" if angle_snap else "Free")
+	UITheme.style_button(snap_btn, Color(0.14, 0.32, 0.48) if angle_snap else Color(0.11, 0.16, 0.23),
+		Color(0.45, 0.78, 1.0) if angle_snap else Color(0.28, 0.38, 0.52), Color.WHITE, 19, 4, 4)
 
 	undo_btn.disabled = undo_stack.is_empty()
 	redo_btn.disabled = redo_stack.is_empty()
@@ -2579,9 +2716,9 @@ func _refresh_overlays(precomputed_stats: Dictionary = {}) -> void:
 	if sym_status_lbl != null:
 		sym_status_lbl.text = "✦ Symmetry: %dx (OK)" % SYM_MODES[sym_index]
 
-	UITheme.style_button(com_btn, Color(0.42, 0.34, 0.08) if show_com else Color(0.12, 0.16, 0.22), Color(0.98, 0.80, 0.16) if show_com else Color(0.25, 0.34, 0.46), Color.WHITE, 5, 4, 3)
-	UITheme.style_button(cot_btn, Color(0.42, 0.12, 0.38) if show_cot else Color(0.12, 0.16, 0.22), Color(0.96, 0.32, 0.88) if show_cot else Color(0.25, 0.34, 0.46), Color.WHITE, 5, 4, 3)
-	UITheme.style_button(col_btn, Color(0.12, 0.34, 0.46) if show_col else Color(0.12, 0.16, 0.22), Color(0.30, 0.86, 1.0) if show_col else Color(0.25, 0.34, 0.46), Color.WHITE, 5, 4, 3)
+	UITheme.style_button(com_btn, Color(0.38, 0.30, 0.08) if show_com else Color(0.11, 0.16, 0.23), Color(0.98, 0.80, 0.16) if show_com else Color(0.28, 0.38, 0.52), Color.WHITE, 19, 4, 4)
+	UITheme.style_button(cot_btn, Color(0.38, 0.12, 0.34) if show_cot else Color(0.11, 0.16, 0.23), Color(0.96, 0.32, 0.88) if show_cot else Color(0.28, 0.38, 0.52), Color.WHITE, 19, 4, 4)
+	UITheme.style_button(col_btn, Color(0.12, 0.32, 0.44) if show_col else Color(0.11, 0.16, 0.23), Color(0.30, 0.86, 1.0) if show_col else Color(0.28, 0.38, 0.52), Color.WHITE, 19, 4, 4)
 
 
 func _rebuild_staging_ui() -> void:
@@ -2620,20 +2757,22 @@ func _rebuild_staging_ui() -> void:
 		cv.add_theme_constant_override("separation", 4)
 		card.add_child(cv)
 
-		# Iconic KSP Orange Stage Badge Header!
+		# Compact Stage Number Header (no symbol characters!)
 		var hdr_h := HBoxContainer.new()
+		hdr_h.add_theme_constant_override("separation", 6)
 		cv.add_child(hdr_h)
 		var badge := PanelContainer.new()
-		badge.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.84, 0.48, 0.10, 0.98), Color(1.0, 0.72, 0.28), 4, 1, 3))
+		badge.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.84, 0.52, 0.12, 0.98), Color(1.0, 0.78, 0.32), 4, 1, 3))
 		hdr_h.add_child(badge)
-		badge.add_child(UITheme.make_label(" %d ▶ " % sn, 11, Color(0.08, 0.08, 0.10)))
-		hdr_h.add_child(UITheme.make_label("Liftoff Stage" if sn == 0 else ("Stage %d" % sn), 11, Color(0.78, 0.86, 0.96)))
+		badge.add_child(UITheme.make_label(" %d " % sn, 13, Color(0.08, 0.08, 0.10)))
+		hdr_h.add_child(UITheme.make_label("Liftoff" if sn == 0 else ("Stage %d" % sn), 13, Color(0.82, 0.89, 0.98)))
 
 		for item in stage_groups[sn]:
 			var def := PartCatalog.get_part(item["type"])
 			var row := HBoxContainer.new()
 			row.add_theme_constant_override("separation", 4)
 			row.mouse_filter = Control.MOUSE_FILTER_PASS
+			row.tooltip_text = "%s%s (hover to highlight on rocket)" % [def["name"], (" x%d" % item["count"]) if item["count"] > 1 else ""]
 			var item_uid: int = int(item["uid"])
 			var item_sg: int = int(item["sym_group"])
 			row.mouse_entered.connect(func():
@@ -2650,20 +2789,36 @@ func _rebuild_staging_ui() -> void:
 			)
 			cv.add_child(row)
 
-			var ltxt := "%s%s" % [def["short_name"], (" ×%d" % item["count"]) if item["count"] > 1 else ""]
-			var lbl := UITheme.make_label(ltxt, 11, def["accent"].lightened(0.32))
-			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			row.add_child(lbl)
+			# Crisp 26x26 3D Part Thumbnail Icon!
+			var ptex := _load_icon(def["icon"])
+			if ptex != null:
+				var tr := TextureRect.new()
+				tr.texture = ptex
+				tr.custom_minimum_size = Vector2(26, 26)
+				tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+				tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+				tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				row.add_child(tr)
 
-			var bm := Button.new(); bm.text = "▲"; bm.tooltip_text = "Earlier Stage (-)"
-			bm.custom_minimum_size = Vector2(22, 20); bm.add_theme_font_size_override("font_size", 9)
-			UITheme.style_button(bm, Color(0.13, 0.18, 0.26), Color(0.28, 0.38, 0.54), Color.WHITE, 4, 3, 1)
+			var cnt_lbl := UITheme.make_label(("x%d" % item["count"]) if item["count"] > 1 else "x1", 13, Color(0.88, 0.94, 1.0))
+			cnt_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(cnt_lbl)
+
+			var bm := Button.new()
+			bm.custom_minimum_size = Vector2(26, 24)
+			bm.icon = VABIcons.get_icon("arrow_up", Color(0.88, 0.94, 1.0), 14)
+			bm.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			bm.tooltip_text = "Move to earlier stage"
+			UITheme.style_button(bm, Color(0.12, 0.17, 0.25), Color(0.28, 0.38, 0.54), Color.WHITE, 4, 2, 2)
 			bm.pressed.connect(_shift_stage.bind(item["uid"], item["sym_group"], -1))
 			row.add_child(bm)
 
-			var bp := Button.new(); bp.text = "▼"; bp.tooltip_text = "Later Stage (+)"
-			bp.custom_minimum_size = Vector2(22, 20); bp.add_theme_font_size_override("font_size", 9)
-			UITheme.style_button(bp, Color(0.13, 0.18, 0.26), Color(0.28, 0.38, 0.54), Color.WHITE, 4, 3, 1)
+			var bp := Button.new()
+			bp.custom_minimum_size = Vector2(26, 24)
+			bp.icon = VABIcons.get_icon("arrow_down", Color(0.88, 0.94, 1.0), 14)
+			bp.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			bp.tooltip_text = "Move to later stage"
+			UITheme.style_button(bp, Color(0.12, 0.17, 0.25), Color(0.28, 0.38, 0.54), Color.WHITE, 4, 2, 2)
 			bp.pressed.connect(_shift_stage.bind(item["uid"], item["sym_group"], 1))
 			row.add_child(bp)
 
@@ -2813,9 +2968,9 @@ func _refresh_tool_buttons() -> void:
 	for t in tool_buttons:
 		var b: Button = tool_buttons[t]
 		if t == current_tool:
-			UITheme.style_button(b, Color(0.18, 0.44, 0.72), Color(0.50, 0.84, 1.0), Color.WHITE, 5, 8, 4)
+			UITheme.style_button(b, Color(0.18, 0.44, 0.72), Color(0.50, 0.84, 1.0), Color.WHITE, 19, 4, 4)
 		else:
-			UITheme.style_button(b, Color(0.12, 0.16, 0.23), Color(0.24, 0.34, 0.48), Color(0.82, 0.88, 0.96), 5, 8, 4)
+			UITheme.style_button(b, Color(0.11, 0.16, 0.23), Color(0.26, 0.36, 0.50), Color(0.82, 0.88, 0.96), 19, 4, 4)
 
 
 func _on_select_category(cid: String) -> void:
@@ -3078,29 +3233,31 @@ func _save_part_subtree_as_subassembly(uid: int) -> void:
 	var def := PartCatalog.get_part(entry["type"])
 	var sname := "%s (%d parts)" % [def["short_name"], 1 + children_ser.size()]
 	GameState.save_subassembly(sname, {"root_type": entry["type"], "children": children_ser})
-	_show_toast("Saved Subassembly: '%s' — Open 📦 Subasm tab to reuse anytime!" % sname)
+	_show_toast("Saved Subassembly: '%s' - Open Subasm tab to reuse." % sname)
 	if current_tab == EditorTab.SUBASM:
 		_rebuild_subasm_tab()
 
 
 func _rebuild_subasm_tab() -> void:
 	_clear_children(subasm_panel_vbox)
-	subasm_panel_vbox.add_child(UITheme.make_label("📦 Saved Subassemblies", 14, Color(1.0, 0.82, 0.32)))
-	subasm_panel_vbox.add_child(UITheme.make_label("Right-Click any stage/booster -> Save Subassembly, then click here to attach to any rocket!", 10, Color(0.70, 0.80, 0.92)))
+	subasm_panel_vbox.add_child(UITheme.make_label("Saved Subassemblies", 15, Color(1.0, 0.82, 0.32)))
+	subasm_panel_vbox.add_child(UITheme.make_label("Right-click any stage or booster -> Save Subassembly, then click here to attach.", 13, Color(0.70, 0.80, 0.92)))
 	subasm_panel_vbox.add_child(HSeparator.new())
 	var names := GameState.list_subassemblies()
 	if names.is_empty():
-		subasm_panel_vbox.add_child(UITheme.make_label("No saved subassemblies yet.\nRight-Click any part on your rocket and click '📦 Save Subtree as Subassembly'!", 11, Color(0.68, 0.78, 0.90)))
+		subasm_panel_vbox.add_child(UITheme.make_label("No saved subassemblies yet.\nRight-click any part on your rocket and click 'Save Subtree as Subassembly'.", 13, Color(0.68, 0.78, 0.90)))
 		return
 	for sn in names:
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 4)
 		subasm_panel_vbox.add_child(row)
 		var lb := Button.new()
-		lb.text = "📦 " + sn
+		lb.text = sn
+		lb.icon = VABIcons.get_icon("tab_subasm", Color(0.84, 0.92, 1.0), 16)
+		lb.tooltip_text = "Load subassembly: " + sn
 		lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		lb.alignment = HORIZONTAL_ALIGNMENT_LEFT
-		lb.add_theme_font_size_override("font_size", 11)
+		lb.add_theme_font_size_override("font_size", 13)
 		UITheme.style_button(lb, Color(0.11, 0.17, 0.25), Color(0.32, 0.56, 0.82), Color.WHITE, 5, 7, 5)
 		lb.pressed.connect(func():
 			var data := GameState.load_subassembly(sn)
@@ -3125,13 +3282,15 @@ func _rebuild_subasm_tab() -> void:
 			held_rot_offset = Vector3.ZERO
 			_rebuild_open_stack_nodes()
 			_update_ghost_from_mouse(_last_mouse_pos)
-			_show_toast("Loaded Subassembly '%s' — Snap onto green node or hull!" % sn)
+			_show_toast("Loaded Subassembly '%s' - Snap onto green node or hull." % sn)
 		)
 		row.add_child(lb)
 		var db := Button.new()
-		db.text = "✖"
-		db.add_theme_font_size_override("font_size", 10)
-		UITheme.style_button(db, Color(0.34, 0.12, 0.14), Color(0.84, 0.28, 0.30), Color.WHITE, 5, 6, 4)
+		db.icon = VABIcons.get_icon("close_x", Color(1.0, 0.84, 0.84), 14)
+		db.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		db.tooltip_text = "Delete subassembly: " + sn
+		db.custom_minimum_size = Vector2(30, 30)
+		UITheme.style_button(db, Color(0.34, 0.12, 0.14), Color(0.84, 0.28, 0.30), Color.WHITE, 5, 4, 4)
 		db.pressed.connect(func(): GameState.delete_subassembly(sn); _rebuild_subasm_tab())
 		row.add_child(db)
 
@@ -3156,8 +3315,8 @@ func _refresh_tab_buttons() -> void:
 
 func _rebuild_actions_tab() -> void:
 	_clear_children(actions_panel_vbox)
-	actions_panel_vbox.add_child(UITheme.make_label("⚡ Vessel Action Groups", 14, Color(1.0, 0.82, 0.32)))
-	actions_panel_vbox.add_child(UITheme.make_label("Automatic flight keybinds for installed hardware:", 11, Color(0.70, 0.80, 0.92)))
+	actions_panel_vbox.add_child(UITheme.make_label("Vessel Action Groups", 15, Color(1.0, 0.82, 0.32)))
+	actions_panel_vbox.add_child(UITheme.make_label("Automatic flight keybinds for installed hardware:", 13, Color(0.70, 0.80, 0.92)))
 	actions_panel_vbox.add_child(HSeparator.new())
 	var groups := [
 		{"key": "[Space]", "name": "Stage Sequence", "roles": ["liquid_engine", "srb", "decoupler", "radial_decoupler"]},
@@ -3172,7 +3331,7 @@ func _rebuild_actions_tab() -> void:
 		var cv := VBoxContainer.new()
 		cv.add_theme_constant_override("separation", 3)
 		card.add_child(cv)
-		cv.add_child(UITheme.make_label("%s  %s" % [g["key"], g["name"]], 12, Color(0.54, 0.88, 1.0)))
+		cv.add_child(UITheme.make_label("%s  %s" % [g["key"], g["name"]], 13, Color(0.54, 0.88, 1.0)))
 		var bound: Dictionary = {}
 		for e in blueprint.get("parts", []):
 			var d := PartCatalog.get_part(e.get("type", ""))
@@ -3180,16 +3339,16 @@ func _rebuild_actions_tab() -> void:
 				var nm: String = d["short_name"]
 				bound[nm] = int(bound.get(nm, 0)) + 1
 		if bound.is_empty():
-			cv.add_child(UITheme.make_label("  • No parts installed", 10, Color(0.55, 0.62, 0.72)))
+			cv.add_child(UITheme.make_label("  - No parts installed", 13, Color(0.55, 0.62, 0.72)))
 		else:
 			for nm in bound:
-				cv.add_child(UITheme.make_label("  • %s ×%d" % [nm, int(bound[nm])], 11, Color(0.84, 0.92, 0.98)))
+				cv.add_child(UITheme.make_label("  - %s x%d" % [nm, int(bound[nm])], 13, Color(0.84, 0.92, 0.98)))
 
 
 func _rebuild_crew_tab() -> void:
 	_clear_children(crew_panel_vbox)
-	crew_panel_vbox.add_child(UITheme.make_label("👨‍🚀 Flight Crew Roster", 14, Color(0.52, 0.90, 1.0)))
-	crew_panel_vbox.add_child(UITheme.make_label("Assign astronauts to habitable pods & modules:", 11, Color(0.70, 0.80, 0.92)))
+	crew_panel_vbox.add_child(UITheme.make_label("Flight Crew Roster", 15, Color(0.52, 0.90, 1.0)))
+	crew_panel_vbox.add_child(UITheme.make_label("Assign astronauts to habitable pods & modules:", 13, Color(0.70, 0.80, 0.92)))
 	crew_panel_vbox.add_child(HSeparator.new())
 	var idx: int = 0
 	var found_any: bool = false
@@ -3205,16 +3364,16 @@ func _rebuild_crew_tab() -> void:
 		var cv := VBoxContainer.new()
 		cv.add_theme_constant_override("separation", 4)
 		card.add_child(cv)
-		cv.add_child(UITheme.make_label("%s  (%d Seats)" % [d["name"], cap], 12, Color(0.96, 0.82, 0.36)))
+		cv.add_child(UITheme.make_label("%s  (%d Seats)" % [d["name"], cap], 13, Color(0.96, 0.82, 0.36)))
 		for s in range(cap):
 			var member: String = crew_roster[idx % crew_roster.size()]
 			idx += 1
 			var row := HBoxContainer.new()
 			cv.add_child(row)
-			var ml := UITheme.make_label("Seat %d: %s" % [s + 1, member], 11, Color(0.76, 0.96, 0.80))
+			var ml := UITheme.make_label("Seat %d: %s" % [s + 1, member], 13, Color(0.76, 0.96, 0.80))
 			ml.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 			row.add_child(ml)
-			row.add_child(UITheme.make_label("ASSIGNED", 10, Color(0.42, 0.88, 0.56)))
+			row.add_child(UITheme.make_label("ASSIGNED", 13, Color(0.42, 0.88, 0.56)))
 	if not found_any:
 		crew_panel_vbox.add_child(UITheme.make_label("Uncrewed Autonomous Probe Vessel (0 Seats)", 12, Color(0.96, 0.78, 0.32)))
 
