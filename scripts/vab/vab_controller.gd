@@ -1795,6 +1795,7 @@ func _rebuild_rocket_3d() -> void:
 		if model != null:
 			holder.add_child(model)
 			PartCatalog.apply_part_variant(model, str(entry.get("variant", "default")))
+			HullDetail.apply(model)
 			var leg_strut := model.find_child("LegStrut", true, false)
 			if leg_strut is Node3D:
 				leg_strut.rotation_degrees.z = 0.0 if preview_gear_down else 152.0
