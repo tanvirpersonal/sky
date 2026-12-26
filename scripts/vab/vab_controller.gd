@@ -97,6 +97,10 @@ var _col_marker: Node3D
 # UI References
 var ui_root: Control
 var left_dock_rect: PanelContainer
+var left_drawer_vbox: VBoxContainer
+var left_collapse_btn: Button
+var left_cat_title_lbl: Label
+var left_panel_collapsed: bool = false
 var right_dock_rect: PanelContainer
 var cat_buttons: Dictionary = {}
 var profile_buttons: Dictionary = {}
@@ -507,133 +511,166 @@ func _setup_ui() -> void:
 	load_menu_btn.get_popup().id_pressed.connect(_on_load_saved_item)
 	top_h.add_child(load_menu_btn)
 
-	# ===================== 2. LEFT PART TOOLBOX (4-COLUMN 3D ICON GRID!) =====================
+	# ===================== 2. LEFT PART TOOLBOX (VERTICAL CATEGORY RAIL + COLLAPSIBLE 3-COL GRID) =====================
 	left_dock_rect = PanelContainer.new()
 	left_dock_rect.anchor_top = 0.0
 	left_dock_rect.anchor_bottom = 1.0
 	left_dock_rect.offset_left = 6
 	left_dock_rect.offset_top = 56
-	left_dock_rect.offset_right = 324
+	left_dock_rect.offset_right = 312
 	left_dock_rect.offset_bottom = -38
-	left_dock_rect.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.085, 0.11, 0.155, 0.95), Color(0.25, 0.35, 0.48, 0.9), 8, 1, 8))
+	left_dock_rect.mouse_filter = Control.MOUSE_FILTER_STOP
+	left_dock_rect.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.07, 0.095, 0.135, 0.94), Color(0.24, 0.34, 0.46, 0.88), 7, 1, 5))
 	ui_root.add_child(left_dock_rect)
 
-	var lv := VBoxContainer.new()
-	lv.add_theme_constant_override("separation", 6)
-	left_dock_rect.add_child(lv)
+	var left_root_h := HBoxContainer.new()
+	left_root_h.add_theme_constant_override("separation", 5)
+	left_dock_rect.add_child(left_root_h)
+
+	# Narrow Vertical Category Icon Rail (far-left edge, original vector SVG icons, zero emojis!)
+	var cat_rail := VBoxContainer.new()
+	cat_rail.custom_minimum_size = Vector2(40, 0)
+	cat_rail.add_theme_constant_override("separation", 4)
+	left_root_h.add_child(cat_rail)
+
+	left_collapse_btn = Button.new()
+	left_collapse_btn.custom_minimum_size = Vector2(38, 34)
+	left_collapse_btn.icon = VABIcons.get_icon("chevron_left", Color(0.88, 0.94, 1.0), 20)
+	left_collapse_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	left_collapse_btn.tooltip_text = "Collapse / Expand Parts Panel"
+	UITheme.style_button(left_collapse_btn, Color(0.11, 0.16, 0.23), Color(0.30, 0.44, 0.60), Color.WHITE, 5, 4, 4)
+	left_collapse_btn.pressed.connect(_toggle_left_panel)
+	cat_rail.add_child(left_collapse_btn)
+
+	cat_rail.add_child(HSeparator.new())
+
+	for cdef in PartCatalog.CATEGORIES:
+		var cid: String = cdef["id"]
+		var cb := Button.new()
+		cb.custom_minimum_size = Vector2(38, 38)
+		cb.icon = VABIcons.get_icon("cat_" + cid, Color(0.86, 0.92, 0.98), 22)
+		cb.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cb.tooltip_text = cdef["label"]
+		cb.pressed.connect(func():
+			if left_panel_collapsed:
+				_set_left_panel_collapsed(false)
+			if current_tab != EditorTab.PARTS:
+				_set_editor_tab(EditorTab.PARTS)
+			_on_select_category(cid)
+		)
+		cat_rail.add_child(cb)
+		cat_buttons[cid] = cb
+
+	# Collapsible Drawer Area (3-column part grid + search + diameter filters + sub-tabs)
+	left_drawer_vbox = VBoxContainer.new()
+	left_drawer_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_drawer_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_drawer_vbox.add_theme_constant_override("separation", 6)
+	left_root_h.add_child(left_drawer_vbox)
 
 	parts_panel_vbox = VBoxContainer.new()
 	parts_panel_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	parts_panel_vbox.add_theme_constant_override("separation", 5)
-	lv.add_child(parts_panel_vbox)
+	left_drawer_vbox.add_child(parts_panel_vbox)
 
-	# Category Filter Icon Strip (9 tabs in 3x3)
-	var cat_grid := GridContainer.new()
-	cat_grid.columns = 3
-	cat_grid.add_theme_constant_override("h_separation", 4)
-	cat_grid.add_theme_constant_override("v_separation", 4)
-	parts_panel_vbox.add_child(cat_grid)
-	for cdef in PartCatalog.CATEGORIES:
-		var cid: String = cdef["id"]
-		var cb := Button.new()
-		cb.text = "%s %s" % [cdef["icon"], cid]
-		cb.tooltip_text = cdef["label"]
-		cb.add_theme_font_size_override("font_size", 11)
-		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		cb.pressed.connect(_on_select_category.bind(cid))
-		cat_grid.add_child(cb)
-		cat_buttons[cid] = cb
+	left_cat_title_lbl = UITheme.make_label("All Parts", 14, Color(0.94, 0.97, 1.0))
+	parts_panel_vbox.add_child(left_cat_title_lbl)
 
-	# Instant Search Filter
+	# Instant Search Filter (13px readable text, no emoji)
 	search_edit = LineEdit.new()
-	search_edit.placeholder_text = "🔍 Search 48 parts (tank, nuclear, cupola, srb...)"
+	search_edit.placeholder_text = "Search parts..."
+	search_edit.tooltip_text = "Filter parts by name, manufacturer, or role"
 	search_edit.clear_button_enabled = true
-	search_edit.add_theme_font_size_override("font_size", 11)
+	search_edit.add_theme_font_size_override("font_size", 13)
 	search_edit.text_changed.connect(func(q: String): search_text = q; _rebuild_part_grid())
 	parts_panel_vbox.add_child(search_edit)
 
-	# KSP Bulkhead Cross-Section Diameter Profile Filter Row (All | 0.6m | 1.25m | 1.88m | 2.6m | Radial)
-	var prof_h := HBoxContainer.new()
-	prof_h.add_theme_constant_override("separation", 3)
-	parts_panel_vbox.add_child(prof_h)
+	# Diameter Profile Filter Grid (2 rows x 3 cols so every label is >= 13px with zero clipping!)
+	var prof_grid := GridContainer.new()
+	prof_grid.columns = 3
+	prof_grid.add_theme_constant_override("h_separation", 4)
+	prof_grid.add_theme_constant_override("v_separation", 4)
+	parts_panel_vbox.add_child(prof_grid)
 	for sp in PartCatalog.SIZE_PROFILES:
 		var pb := Button.new()
-		pb.text = sp
-		pb.add_theme_font_size_override("font_size", 10)
+		pb.text = "Rad" if sp == "Radial" else sp
+		pb.tooltip_text = "Filter by cross-section profile: " + sp
+		pb.add_theme_font_size_override("font_size", 13)
 		pb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		pb.pressed.connect(func():
 			SoundManager.play_sfx("click", -12.0)
 			active_size_profile = sp
 			_rebuild_part_grid()
 		)
-		prof_h.add_child(pb)
+		prof_grid.add_child(pb)
 		profile_buttons[sp] = pb
 
-	# 4-Column 3D Icon Grid Scroll Area
+	# Classic 3-Column Part Icon Grid Scroll Area
 	var p_scroll := ScrollContainer.new()
 	p_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	p_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
 	parts_panel_vbox.add_child(p_scroll)
 
 	part_grid = GridContainer.new()
-	part_grid.columns = 4
+	part_grid.columns = 3
 	part_grid.add_theme_constant_override("h_separation", 6)
 	part_grid.add_theme_constant_override("v_separation", 6)
 	part_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p_scroll.add_child(part_grid)
 
-	# KSP Saved Subassemblies Tab Panel
+	# Saved Subassemblies Tab Panel
 	subasm_panel_vbox = VBoxContainer.new()
 	subasm_panel_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	subasm_panel_vbox.add_theme_constant_override("separation", 6)
 	subasm_panel_vbox.visible = false
-	lv.add_child(subasm_panel_vbox)
+	left_drawer_vbox.add_child(subasm_panel_vbox)
 
-	# KSP Action Groups Tab Panel (hidden when Parts tab is active)
+	# Action Groups Tab Panel (hidden when Parts tab is active)
 	actions_panel_vbox = VBoxContainer.new()
 	actions_panel_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	actions_panel_vbox.add_theme_constant_override("separation", 6)
 	actions_panel_vbox.visible = false
-	lv.add_child(actions_panel_vbox)
+	left_drawer_vbox.add_child(actions_panel_vbox)
 
-	# KSP Crew Roster Tab Panel (hidden when Parts tab is active)
+	# Crew Roster Tab Panel (hidden when Parts tab is active)
 	crew_panel_vbox = VBoxContainer.new()
 	crew_panel_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	crew_panel_vbox.add_theme_constant_override("separation", 6)
 	crew_panel_vbox.visible = false
-	lv.add_child(crew_panel_vbox)
+	left_drawer_vbox.add_child(crew_panel_vbox)
 
-	# Bottom Left KSP Engineering Footer: Funds Box + Symmetry [X] + Angle Snap [C] + CoM/CoT/CoL!
-	lv.add_child(HSeparator.new())
+	# Bottom Left Engineering Footer (to be moved to round bottom toolbars in Steps 3 & 4)
+	left_drawer_vbox.add_child(HSeparator.new())
 
 	var foot_row1 := HBoxContainer.new()
-	foot_row1.add_theme_constant_override("separation", 6)
-	lv.add_child(foot_row1)
+	foot_row1.add_theme_constant_override("separation", 5)
+	left_drawer_vbox.add_child(foot_row1)
 
-	# Digital Funds / Cost Display matching `43,750` in Reference Image!
 	var cost_box := PanelContainer.new()
 	cost_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	cost_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.04, 0.06, 0.09, 0.96), Color(0.32, 0.56, 0.30, 0.85), 5, 1, 5))
+	cost_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.04, 0.06, 0.09, 0.96), Color(0.32, 0.56, 0.30, 0.85), 5, 1, 4))
 	foot_row1.add_child(cost_box)
-	cost_lbl = UITheme.make_label("₡ 0", 14, Color(0.72, 0.98, 0.56), HORIZONTAL_ALIGNMENT_RIGHT)
+	cost_lbl = UITheme.make_label("0", 13, Color(0.72, 0.98, 0.56), HORIZONTAL_ALIGNMENT_RIGHT)
 	cost_box.add_child(cost_lbl)
 
 	sym_btn = Button.new()
-	sym_btn.custom_minimum_size = Vector2(68, 32)
+	sym_btn.custom_minimum_size = Vector2(64, 30)
+	sym_btn.add_theme_font_size_override("font_size", 13)
 	sym_btn.tooltip_text = "Cycle Radial Symmetry [X]"
 	sym_btn.pressed.connect(_cycle_symmetry)
 	foot_row1.add_child(sym_btn)
 
 	snap_btn = Button.new()
-	snap_btn.custom_minimum_size = Vector2(72, 32)
-	snap_btn.tooltip_text = "Toggle 15° Angle Snap [C]"
+	snap_btn.custom_minimum_size = Vector2(64, 30)
+	snap_btn.add_theme_font_size_override("font_size", 13)
+	snap_btn.tooltip_text = "Toggle 15-degree Angle Snap [C]"
 	snap_btn.pressed.connect(_toggle_angle_snap)
 	foot_row1.add_child(snap_btn)
 
 	# CoM / CoT / CoL + Preview Gear/Solar Row
 	var foot_row2 := HBoxContainer.new()
 	foot_row2.add_theme_constant_override("separation", 4)
-	lv.add_child(foot_row2)
+	left_drawer_vbox.add_child(foot_row2)
 
 	com_btn = Button.new(); com_btn.text = "● CoM"; com_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	com_btn.add_theme_font_size_override("font_size", 11)
@@ -671,7 +708,8 @@ func _setup_ui() -> void:
 	tooltip_rtl.fit_content = true
 	tooltip_rtl.scroll_active = false
 	tooltip_rtl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tooltip_rtl.add_theme_font_size_override("normal_font_size", 12)
+	tooltip_rtl.add_theme_font_size_override("normal_font_size", 13)
+	tooltip_rtl.add_theme_font_size_override("bold_font_size", 14)
 	tooltip_panel.add_child(tooltip_rtl)
 
 	# ===================== 3. RIGHT DOCK: VESSEL STATS + STAGING + GOLDEN LAUNCH ▶ =====================
@@ -882,20 +920,44 @@ func _load_icon(path: String) -> Texture2D:
 	return icon_cache[path]
 
 
+func _toggle_left_panel() -> void:
+	SoundManager.play_sfx("click", -11.0)
+	_set_left_panel_collapsed(not left_panel_collapsed)
+
+
+func _set_left_panel_collapsed(collapsed: bool) -> void:
+	left_panel_collapsed = collapsed
+	if left_drawer_vbox != null:
+		left_drawer_vbox.visible = not collapsed
+	if left_dock_rect != null:
+		left_dock_rect.offset_right = 56 if collapsed else 312
+	if left_collapse_btn != null:
+		left_collapse_btn.icon = VABIcons.get_icon("chevron_right" if collapsed else "chevron_left", Color(0.88, 0.94, 1.0), 20)
+	_hide_part_tooltip()
+
+
 func _rebuild_part_grid() -> void:
+	if left_cat_title_lbl != null:
+		for cdef in PartCatalog.CATEGORIES:
+			if cdef["id"] == active_category:
+				left_cat_title_lbl.text = cdef["label"]
+				break
+
 	for cid in cat_buttons:
 		var cb: Button = cat_buttons[cid]
 		if cid == active_category:
-			UITheme.style_button(cb, Color(0.72, 0.48, 0.08), Color(1.0, 0.78, 0.28), Color(0.08, 0.08, 0.10), 5, 5, 4)
+			UITheme.style_button(cb, Color(0.18, 0.42, 0.62), Color(0.48, 0.86, 1.0), Color.WHITE, 6, 4, 4)
+			cb.icon = VABIcons.get_icon("cat_" + cid, Color(1.0, 0.96, 0.84), 22)
 		else:
-			UITheme.style_button(cb, Color(0.11, 0.15, 0.21), Color(0.22, 0.31, 0.44), Color(0.78, 0.85, 0.94), 5, 5, 4)
+			UITheme.style_button(cb, Color(0.10, 0.14, 0.20), Color(0.22, 0.30, 0.42), Color(0.78, 0.86, 0.96), 6, 4, 4)
+			cb.icon = VABIcons.get_icon("cat_" + cid, Color(0.74, 0.82, 0.92), 22)
 
 	for sp in profile_buttons:
 		var pb: Button = profile_buttons[sp]
 		if sp == active_size_profile:
-			UITheme.style_button(pb, Color(0.16, 0.36, 0.56), Color(0.45, 0.85, 1.0), Color.WHITE, 4, 3, 2)
+			UITheme.style_button(pb, Color(0.16, 0.36, 0.56), Color(0.45, 0.85, 1.0), Color.WHITE, 4, 4, 2)
 		else:
-			UITheme.style_button(pb, Color(0.09, 0.12, 0.18), Color(0.20, 0.28, 0.40), Color(0.70, 0.78, 0.88), 4, 3, 2)
+			UITheme.style_button(pb, Color(0.09, 0.12, 0.18), Color(0.20, 0.28, 0.40), Color(0.74, 0.82, 0.92), 4, 4, 2)
 
 	for c in part_grid.get_children():
 		c.queue_free()
@@ -906,17 +968,18 @@ func _rebuild_part_grid() -> void:
 		var is_held: bool = (placing_part_id == pid)
 
 		var tile := Button.new()
-		tile.custom_minimum_size = Vector2(68, 72)
+		tile.custom_minimum_size = Vector2(74, 74)
 		tile.clip_contents = true
-		var bg_c := Color(0.16, 0.36, 0.56, 0.98) if is_held else Color(0.13, 0.17, 0.23, 0.96)
-		var bd_c := Color(0.45, 0.92, 1.0, 1.0) if is_held else Color(0.26, 0.35, 0.47, 0.90)
-		UITheme.style_button(tile, bg_c, bd_c, Color.WHITE, 6, 2, 2)
+		tile.tooltip_text = p["name"]
+		var bg_c := Color(0.16, 0.36, 0.56, 0.98) if is_held else Color(0.11, 0.15, 0.21, 0.96)
+		var bd_c := Color(0.45, 0.92, 1.0, 1.0) if is_held else Color(0.24, 0.33, 0.46, 0.88)
+		UITheme.style_button(tile, bg_c, bd_c, Color.WHITE, 6, 3, 3)
 		tile.pressed.connect(_on_tile_clicked.bind(pid))
 		tile.mouse_entered.connect(_show_part_tooltip.bind(p, tile))
 		tile.mouse_exited.connect(_hide_part_tooltip)
 		part_grid.add_child(tile)
 
-		# 3D Studio Thumbnail Texture inside the tile!
+		# Clean 3D Studio Thumbnail filling the square tile (hover shows 13px+ part info card)
 		var tex := _load_icon(p["icon"])
 		if tex != null:
 			var tr := TextureRect.new()
@@ -924,22 +987,9 @@ func _rebuild_part_grid() -> void:
 			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
 			tr.set_anchors_preset(Control.PRESET_FULL_RECT)
-			tr.offset_left = 3; tr.offset_top = 2; tr.offset_right = -3; tr.offset_bottom = -13
+			tr.offset_left = 4; tr.offset_top = 4; tr.offset_right = -4; tr.offset_bottom = -4
 			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 			tile.add_child(tr)
-
-		# Subtle short label at bottom of square slot
-		var cap := Label.new()
-		cap.text = p["short_name"]
-		cap.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
-		cap.offset_top = -14
-		cap.offset_bottom = -1
-		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		cap.clip_text = true
-		cap.add_theme_font_size_override("font_size", 9)
-		cap.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98))
-		cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		tile.add_child(cap)
 
 
 func _show_part_tooltip(p: Dictionary, tile: Control) -> void:
@@ -962,7 +1012,8 @@ func _show_part_tooltip(p: Dictionary, tile: Control) -> void:
 	txt += "\n[color=#b8cae0]%s[/color]" % p["desc"]
 	tooltip_rtl.text = txt
 	var gy: float = clampf(tile.global_position.y - 10.0, 62.0, get_viewport().get_visible_rect().size.y - 220.0)
-	tooltip_panel.position = Vector2(330.0, gy)
+	var gx: float = (left_dock_rect.get_global_rect().end.x + 8.0) if left_dock_rect != null else 320.0
+	tooltip_panel.position = Vector2(gx, gy)
 	tooltip_panel.visible = true
 
 
@@ -2957,6 +3008,8 @@ func _instantiate_glb(path: String) -> Node3D:
 func _set_editor_tab(tab: EditorTab) -> void:
 	SoundManager.play_sfx("click", -10.0)
 	current_tab = tab
+	if left_panel_collapsed:
+		_set_left_panel_collapsed(false)
 	if tab != EditorTab.PARTS and placing_part_id != "":
 		_cancel_placing()
 	parts_panel_vbox.visible = (tab == EditorTab.PARTS)
