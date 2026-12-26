@@ -18,6 +18,10 @@ var sun_light: DirectionalLight3D
 var interior_lights_root: Node3D
 var secondary_props_root: Node3D
 var interior_probe: ReflectionProbe
+var contact_shadow: MeshInstance3D
+var _bounce_lights: Array[OmniLight3D] = []
+var _idle_time := 0.0
+const IDLE_FPS := 30
 var portal_probe: ReflectionProbe
 
 var _shader_mats: Dictionary = {}
@@ -29,6 +33,7 @@ func _ready() -> void:
 	_setup_lighting_and_atmosphere()
 	_assemble_modular_facility()
 	_bake_static_geometry()
+	_add_cheap_effects()
 	apply_quality_preset(GameState.quality_preset_index as QualityPreset)
 
 
@@ -250,8 +255,8 @@ func _setup_lighting_and_atmosphere() -> void:
 	_add_spot(Vector3( 0.0, 46.0, -10.0), Vector3(0.0, 9.0, -4.0), Color(0.96, 0.97, 1.00), 4.2, 65.0, 56.0)
 	# Warm industrial under-catwalk & floor-equipment bounce lights (left & right gantry bays)
 	for sx in [-1.0, 1.0]:
-		_add_omni(Vector3(sx * 19.0, 6.0, -10.0), Color(1.0, 0.78, 0.44), 1.45, 28.0)
-		_add_omni(Vector3(sx * 19.0, 16.0,  6.0), Color(0.95, 0.94, 0.90), 1.30, 30.0)
+		_bounce_lights.append(_add_omni(Vector3(sx * 19.0, 6.0, -10.0), Color(1.0, 0.78, 0.44), 1.45, 28.0))
+		_bounce_lights.append(_add_omni(Vector3(sx * 19.0, 16.0,  6.0), Color(0.95, 0.94, 0.90), 1.30, 30.0))
 
 	# Single Interior ReflectionProbe (portal probe removed since hangar is 100% closed -> 2x faster startup!)
 	interior_probe = ReflectionProbe.new()
@@ -504,6 +509,71 @@ func _weld_group(group: Node3D) -> void:
 
 
 # ---------------------------------------------------------------------------
+# Tricks that look rich and cost little
+# ---------------------------------------------------------------------------
+
+func _add_cheap_effects() -> void:
+	# Fake lamp beams either side of the rocket
+	var beam := ShaderMaterial.new()
+	beam.shader = load("res://assets/shaders/fake_light_shaft.gdshader")
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.9
+	cone.bottom_radius = 6.5
+	cone.height = 46.0
+	cone.radial_segments = 20
+	cone.rings = 1
+	cone.cap_top = false
+	cone.cap_bottom = false
+	for at in [Vector2(-10.0, -18.0), Vector2(10.0, -18.0), Vector2(-17.0, 4.0), Vector2(17.0, 4.0)]:
+		var shaft := MeshInstance3D.new()
+		shaft.mesh = cone
+		shaft.material_override = beam
+		shaft.position = Vector3(at.x, 25.0, at.y)
+		shaft.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(shaft)
+
+	var patch := PlaneMesh.new()
+	patch.size = Vector2(9.0, 9.0)
+	var dark := ShaderMaterial.new()
+	dark.shader = load("res://assets/shaders/fake_contact_shadow.gdshader")
+	contact_shadow = MeshInstance3D.new()
+	contact_shadow.mesh = patch
+	contact_shadow.material_override = dark
+	contact_shadow.position = Vector3(0.0, 0.07, 0.0)
+	contact_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(contact_shadow)
+
+
+# Nothing moves while the player is only looking, so draw less often and let the laptop cool
+func _input(_event: InputEvent) -> void:
+	_idle_time = 0.0
+	Engine.max_fps = 0
+
+
+func _process(delta: float) -> void:
+	_idle_time += delta
+	if _idle_time > 4.0 and Engine.max_fps != IDLE_FPS:
+		Engine.max_fps = IDLE_FPS
+
+
+func _exit_tree() -> void:
+	Engine.max_fps = 0
+
+
+# Real shadows and the side bounce lights are kept for the stronger presets
+func _apply_cheap_lighting(preset: int) -> void:
+	var rich := preset >= 2
+	sun_light.shadow_enabled = rich
+	contact_shadow.visible = not rich
+	for lamp in _bounce_lights:
+		lamp.visible = rich
+	env_res.ambient_light_energy = 0.58 if rich else 0.72
+	env_res.adjustment_enabled = true  # a touch of punch, nearly free
+	env_res.adjustment_contrast = 1.06
+	env_res.adjustment_saturation = 1.08
+
+
+# ---------------------------------------------------------------------------
 # Phase 9: Real-Time Graphics Quality Presets (Low / Medium / High / Ultra)
 # ---------------------------------------------------------------------------
 
@@ -514,6 +584,7 @@ func apply_quality_preset(preset: QualityPreset) -> void:
 
 	var vp := get_viewport()
 	GameState.apply_render_scale(vp, int(preset))
+	_apply_cheap_lighting(int(preset))
 	match preset:
 		QualityPreset.LOW:
 			env_res.ssao_enabled = false
@@ -521,7 +592,6 @@ func apply_quality_preset(preset: QualityPreset) -> void:
 			env_res.ssr_enabled = false
 			env_res.volumetric_fog_enabled = false
 			env_res.glow_enabled = false
-			sun_light.shadow_enabled = true
 			RenderingServer.directional_shadow_atlas_set_size(1024, true)
 			if secondary_props_root != null:
 				secondary_props_root.visible = false
@@ -546,10 +616,7 @@ func apply_quality_preset(preset: QualityPreset) -> void:
 			env_res.ssao_radius = 1.25
 			env_res.ssao_intensity = 1.65
 			env_res.ssil_enabled = false
-			env_res.ssr_enabled = true
-			env_res.ssr_max_steps = 32
-			env_res.ssr_fade_in = 0.15
-			env_res.ssr_fade_out = 2.0
+			env_res.ssr_enabled = false
 			env_res.volumetric_fog_enabled = false
 			env_res.glow_enabled = true
 			env_res.glow_intensity = 0.30
