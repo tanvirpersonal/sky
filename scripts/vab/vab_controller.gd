@@ -1805,9 +1805,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventMouseButton:
 		_last_mouse_pos = event.position
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed and not _is_over_dock(event.position):
-			_cam_dist_goal = clampf(_cam_dist_goal * 0.89, 2.8, 38.0)
+			_cam_dist_goal = clampf(_cam_dist_goal * 0.89, 2.8, 44.0)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed and not _is_over_dock(event.position):
-			_cam_dist_goal = clampf(_cam_dist_goal * 1.12, 2.8, 38.0)
+			_cam_dist_goal = clampf(_cam_dist_goal * 1.12, 2.8, 44.0)
 
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			if event.pressed:
@@ -2336,7 +2336,7 @@ func _frame_rocket(immediate: bool = false) -> void:
 	var b := _get_rocket_y_bounds()
 	var h: float = maxf(b.y - b.x, 3.2)
 	_cam_target_goal = Vector3(0.0, (b.x + b.y) * 0.5 + 0.15, 0.0)
-	_cam_dist_goal = clampf(h * 1.04 + 2.1, 5.5, 30.0)
+	_cam_dist_goal = clampf(h * 1.08 + 2.4, 5.5, 42.0)
 	if immediate:
 		cam_target = _cam_target_goal
 		cam_dist = _cam_dist_goal
@@ -2351,10 +2351,10 @@ func _apply_camera_immediate() -> void:
 	var horiz: float = cos(cam_pitch) * cam_dist
 	var offset := Vector3(sin(cam_yaw) * horiz, -sin(cam_pitch) * cam_dist, cos(cam_yaw) * horiz)
 	var desired := cam_target + offset
-	# Keep camera cleanly inside the 26m x 36m x 28m High-Bay Hangar clear envelope!
-	desired.x = clampf(desired.x, -9.2, 9.2)
-	desired.y = clampf(desired.y, 0.75, 22.8)
-	desired.z = clampf(desired.z, -16.2, 17.5)
+	# Keep camera cleanly inside the HUGE 56m x 72m x 56m Mega-VAB High-Bay envelope — zero wall clipping even at max zoom!
+	desired.x = clampf(desired.x, -21.5, 21.5)
+	desired.y = clampf(desired.y, 0.85, 45.0)
+	desired.z = clampf(desired.z, -29.5, 31.5)
 	camera.position = desired
 	camera.look_at(cam_target, Vector3.UP)
 
