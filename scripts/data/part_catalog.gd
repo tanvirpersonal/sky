@@ -751,11 +751,143 @@ func _init_parts() -> void:
 		"desc": "Inline 1.25m orbital materials & microgravity experiment bay multiplying mission Science yield [U]!",
 	})
 
+	# --- COMPOUND POINT-TO-POINT CONNECTORS (STRUT & FUEL DUCT!) ---
+	_reg({
+		"id": "strut_connector", "name": "EAS-4 Strut Connector", "short_name": "EAS-4 Strut",
+		"category": "Structural", "mfr": "StrutCo", "cost": 42,
+		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": false,
+		"is_compound": true, "compound_kind": "strut",
+		"model": "res://assets/models/parts/part_girder_truss.glb",
+		"icon": "res://assets/icons/parts/icon_girder_truss.png",
+		"height": 0.25, "radius": 0.08,
+		"has_top_node": false, "has_bottom_node": false,
+		"dry_mass": 0.05, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.02,
+		"stageable": false, "crash_tol": 14,
+		"accent": Color(0.76, 0.82, 0.90),
+		"desc": "Point-to-point structural reinforcement strut! Click source part, then click target part to brace heavy boosters.",
+	})
+
+	_reg({
+		"id": "fuel_duct", "name": "FTX-2 External Fuel Duct", "short_name": "FTX-2 Fuel Line",
+		"category": "Fuel", "mfr": "StrutCo", "cost": 150,
+		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": false,
+		"is_compound": true, "compound_kind": "fuel",
+		"model": "res://assets/models/parts/part_radial_decoupler.glb",
+		"icon": "res://assets/icons/parts/icon_radial_decoupler.png",
+		"height": 0.25, "radius": 0.08,
+		"has_top_node": false, "has_bottom_node": false,
+		"dry_mass": 0.05, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.02,
+		"stageable": false, "crash_tol": 12,
+		"accent": Color(0.98, 0.82, 0.14),
+		"desc": "Yellow directional propellant crossfeed pipe for Asparagus staging! Click donor tank, then click core tank.",
+	})
+
+
+func build_compound_link_mesh(p_start: Vector3, p_end: Vector3, is_fuel: bool, preview_mat: Material = null) -> Node3D:
+	var root := Node3D.new()
+	var d := p_end - p_start
+	var ln: float = maxf(d.length(), 0.05)
+	var mid := (p_start + p_end) * 0.5
+
+	var mat: Material = preview_mat
+	if mat == null:
+		var sm := StandardMaterial3D.new()
+		sm.albedo_color = Color(0.94, 0.72, 0.10) if is_fuel else Color(0.56, 0.60, 0.66)
+		sm.metallic = 0.25 if is_fuel else 0.86
+		sm.roughness = 0.36
+		mat = sm
+
+	var shaft := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	var r: float = 0.055 if is_fuel else 0.036
+	cm.top_radius = r; cm.bottom_radius = r; cm.height = ln; cm.radial_segments = 10
+	shaft.mesh = cm
+	shaft.material_override = mat
+	shaft.position = mid
+	var up_dir := d.normalized()
+	if absf(up_dir.dot(Vector3.UP)) > 0.995:
+		shaft.basis = Basis.IDENTITY
+	else:
+		var x_ax := up_dir.cross(Vector3.UP).normalized()
+		var z_ax := x_ax.cross(up_dir).normalized()
+		shaft.basis = Basis(x_ax, up_dir, z_ax)
+	root.add_child(shaft)
+
+	# End anchor flanges
+	for ep in [p_start, p_end]:
+		var cap := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.14, 0.14, 0.14) if is_fuel else Vector3(0.11, 0.11, 0.11)
+		cap.mesh = bm
+		cap.position = ep
+		cap.material_override = mat
+		root.add_child(cap)
+	return root
+
+
+func build_fairing_shell(base_r: float, shell_r: float, shell_h: float, taper: float, xray: bool = false) -> Node3D:
+	var root := Node3D.new()
+	root.name = "ProceduralFairingShell"
+	var mat := StandardMaterial3D.new()
+	if xray:
+		mat.albedo_color = Color(0.76, 0.88, 1.0, 0.30)
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.metallic = 0.12
+		mat.roughness = 0.25
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	else:
+		mat.albedo_color = Color(0.90, 0.91, 0.93)
+		mat.metallic = 0.10
+		mat.roughness = 0.32
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+
+	var nose_h: float = clampf(shell_h * taper, 0.65, shell_h * 0.72)
+	var body_h: float = maxf(shell_h - nose_h, 0.40)
+	var y_cur: float = 0.23 # Sits flush on top of Fairing Base!
+
+	# Lower flared transition (base_r -> shell_r) if shell_r > base_r
+	var flare_h: float = 0.45 if absf(shell_r - base_r) > 0.06 else 0.0
+	if flare_h > 0.01:
+		var fl := MeshInstance3D.new()
+		var fcm := CylinderMesh.new()
+		fcm.bottom_radius = base_r * 1.01; fcm.top_radius = shell_r
+		fcm.height = flare_h; fcm.radial_segments = 32; fcm.cap_top = false; fcm.cap_bottom = false
+		fl.mesh = fcm; fl.position.y = y_cur + flare_h * 0.5; fl.material_override = mat
+		root.add_child(fl)
+		y_cur += flare_h
+
+	# Main cylindrical payload bay body
+	var body_len: float = maxf(body_h - flare_h, 0.25)
+	var bm := MeshInstance3D.new()
+	var bcm := CylinderMesh.new()
+	bcm.bottom_radius = shell_r; bcm.top_radius = shell_r
+	bcm.height = body_len; bcm.radial_segments = 32; bcm.cap_top = false; bcm.cap_bottom = false
+	bm.mesh = bcm; bm.position.y = y_cur + body_len * 0.5; bm.material_override = mat
+	root.add_child(bm)
+	y_cur += body_len
+
+	# 3-segment smooth ogive nose cone
+	var segs := [[shell_r, shell_r * 0.80, 0.34], [shell_r * 0.80, shell_r * 0.42, 0.36], [shell_r * 0.42, 0.05, 0.30]]
+	for sg in segs:
+		var sh: float = nose_h * float(sg[2])
+		var nm := MeshInstance3D.new()
+		var ncm := CylinderMesh.new()
+		ncm.bottom_radius = float(sg[0]); ncm.top_radius = float(sg[1])
+		ncm.height = sh; ncm.radial_segments = 32; ncm.cap_bottom = false; ncm.cap_top = (float(sg[1]) <= 0.08)
+		nm.mesh = ncm; nm.position.y = y_cur + sh * 0.5; nm.material_override = mat
+		root.add_child(nm)
+		y_cur += sh
+	return root
+
 
 func _reg(def: Dictionary) -> void:
 	var pid: String = def["id"]
-	def["model"] = "res://assets/models/parts/part_%s.glb" % pid
-	def["icon"] = "res://assets/icons/parts/icon_%s.png" % pid
+	if not def.has("model"):
+		def["model"] = "res://assets/models/parts/part_%s.glb" % pid
+	if not def.has("icon"):
+		def["icon"] = "res://assets/icons/parts/icon_%s.png" % pid
 	if def.get("attach_mode", "stack") == "radial":
 		def["size_profile"] = "Radial"
 	else:

@@ -8,7 +8,7 @@ const SYM_MODES: Array[int] = [1, 2, 3, 4, 6, 8]
 const ENV_NAMES: Array[String] = ["Terra", "Vacuum", "Luna", "Ares", "Veridia", "Cryon"]
 
 enum BuildTool { PLACE = 1, MOVE = 2, ROTATE = 3, REROOT = 4 }
-enum EditorTab { PARTS = 0, ACTIONS = 1, CREW = 2 }
+enum EditorTab { PARTS = 0, SUBASM = 1, ACTIONS = 2, CREW = 3 }
 
 var blueprint: Dictionary = {}
 var undo_stack: Array[Dictionary] = []
@@ -62,6 +62,9 @@ var held_rot_offset := Vector3.ZERO
 var held_subtree: Array[Dictionary] = []            # Relative children attached to placing_part_id!
 var parked_subtrees: Array[Dictionary] = []         # { id, root_type, pos, rot, subtree, node }
 var _next_parked_id: int = 1
+var _compound_start_active: bool = false
+var _compound_start_pos := Vector3.ZERO
+var _compound_start_uid: int = -1
 var _current_placement_plan: Array[Dictionary] = [] # Computed live ghost transforms & parent links
 var _placement_valid: bool = false
 var _open_stack_nodes: Array[Dictionary] = []       # { pos, dir_up, radius, parent_uid, sym_group }
@@ -99,6 +102,7 @@ var tab_buttons: Dictionary = {}
 var tool_buttons: Dictionary = {}
 var part_grid: GridContainer
 var parts_panel_vbox: VBoxContainer
+var subasm_panel_vbox: VBoxContainer
 var crew_panel_vbox: VBoxContainer
 var actions_panel_vbox: VBoxContainer
 var search_edit: LineEdit
@@ -391,9 +395,18 @@ func _setup_ui() -> void:
 	top_h.add_theme_constant_override("separation", 6)
 	top_bar.add_child(top_h)
 
-	# KSP Top-Left Editor Mode Tabs: Parts | Actions | Crew
+	# KSP Top-Left Editor Mode Tabs: Menu | Parts | Subasm | Actions | Crew
+	var menu_btn := Button.new()
+	menu_btn.text = "🏛"
+	menu_btn.tooltip_text = "Open Space Center Main Menu"
+	menu_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(menu_btn, Color(0.14, 0.20, 0.28), Color(0.34, 0.54, 0.78), Color.WHITE, 6, 7, 4)
+	menu_btn.pressed.connect(func(): GameState.active_blueprint = blueprint.duplicate(true); GameState.open_main_menu())
+	top_h.add_child(menu_btn)
+
 	var tab_defs := [
 		[EditorTab.PARTS,   "🔧 Parts"],
+		[EditorTab.SUBASM,  "📦 Subasm"],
 		[EditorTab.ACTIONS, "⚡ Actions"],
 		[EditorTab.CREW,    "👨‍🚀 Crew"],
 	]
@@ -566,6 +579,13 @@ func _setup_ui() -> void:
 	part_grid.add_theme_constant_override("v_separation", 6)
 	part_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	p_scroll.add_child(part_grid)
+
+	# KSP Saved Subassemblies Tab Panel
+	subasm_panel_vbox = VBoxContainer.new()
+	subasm_panel_vbox.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	subasm_panel_vbox.add_theme_constant_override("separation", 6)
+	subasm_panel_vbox.visible = false
+	lv.add_child(subasm_panel_vbox)
 
 	# KSP Action Groups Tab Panel (hidden when Parts tab is active)
 	actions_panel_vbox = VBoxContainer.new()
@@ -977,6 +997,8 @@ func _on_tile_clicked(part_id: String) -> void:
 func _cancel_placing() -> void:
 	placing_part_id = ""
 	held_subtree.clear()
+	_compound_start_active = false
+	_compound_start_uid = -1
 	_current_placement_plan.clear()
 	_placement_valid = false
 	_clear_children(ghost_root)
@@ -1082,6 +1104,35 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 	for nd in _open_stack_nodes:
 		if is_instance_valid(nd["marker"]):
 			nd["marker"].material_override = _snap_node_mat
+
+	# Special Point-to-Point Compound Connector Preview (EAS-4 Strut / FTX-2 Fuel Duct!)
+	if def.get("is_compound", false):
+		var hit_c := _raycast_parts_analytical(screen_pos)
+		var is_fuel_c: bool = (def.get("compound_kind", "strut") == "fuel")
+		if _compound_start_active:
+			var end_pt: Vector3 = hit_c["position"] if int(hit_c["uid"]) >= 0 else (_compound_start_pos + Vector3(0.6, 0.0, 0.0))
+			_placement_valid = (int(hit_c["uid"]) >= 0 and _compound_start_pos.distance_to(end_pt) > 0.12)
+			var gmat_c := _ghost_valid_mat if _placement_valid else _ghost_invalid_mat
+			var sym_n_c: int = SYM_MODES[sym_index]
+			for si in range(sym_n_c):
+				var ang_c: float = TAU * float(si) / float(sym_n_c)
+				var s_rot := _compound_start_pos.rotated(Vector3.UP, ang_c)
+				var e_rot := end_pt.rotated(Vector3.UP, ang_c)
+				ghost_root.add_child(PartCatalog.build_compound_link_mesh(s_rot, e_rot, is_fuel_c, gmat_c))
+			_current_placement_plan.append({
+				"compound": true, "kind": def.get("compound_kind", "strut"),
+				"start": _compound_start_pos, "end": end_pt, "sym_count": sym_n_c,
+			})
+		elif int(hit_c["uid"]) >= 0:
+			var dot_mi := MeshInstance3D.new()
+			var sm_c := SphereMesh.new(); sm_c.radius = 0.14; sm_c.height = 0.28
+			dot_mi.mesh = sm_c; dot_mi.position = hit_c["position"]; dot_mi.material_override = _ghost_valid_mat
+			ghost_root.add_child(dot_mi)
+			_placement_valid = true
+			_current_placement_plan.append({
+				"compound_anchor": true, "pos": hit_c["position"], "uid": int(hit_c["uid"]),
+			})
+		return
 
 	# If rocket is completely empty, place root part at (0, 3.0, 0)
 	if blueprint.get("parts", []).is_empty():
@@ -1323,6 +1374,41 @@ func _spawn_ghosts_from_plan() -> void:
 
 
 func _commit_current_placement() -> void:
+	# Handle 2-step Point-to-Point Compound Connector (EAS-4 Strut / FTX-2 Fuel Duct!)
+	if not _current_placement_plan.is_empty() and bool(_current_placement_plan[0].get("compound_anchor", false)):
+		_compound_start_active = true
+		_compound_start_pos = _current_placement_plan[0]["pos"]
+		_compound_start_uid = int(_current_placement_plan[0]["uid"])
+		SoundManager.play_sfx("click", -8.0, 1.25)
+		_show_toast("Anchor 1 locked! Now Left-Click the target part to complete the %s!" % PartCatalog.get_part(placing_part_id)["name"])
+		return
+	if not _current_placement_plan.is_empty() and bool(_current_placement_plan[0].get("compound", false)):
+		if not _placement_valid:
+			_show_toast("Click a second rocket part to complete the connector (or [Esc] to cancel)!")
+			return
+		_push_undo()
+		if not blueprint.has("links"):
+			blueprint["links"] = []
+		var item_c: Dictionary = _current_placement_plan[0]
+		var s0: Vector3 = item_c["start"]
+		var e0: Vector3 = item_c["end"]
+		var scnt: int = int(item_c.get("sym_count", 1))
+		for si in range(scnt):
+			var ang_c: float = TAU * float(si) / float(scnt)
+			var sr := s0.rotated(Vector3.UP, ang_c)
+			var er := e0.rotated(Vector3.UP, ang_c)
+			blueprint["links"].append({
+				"kind": item_c["kind"],
+				"start": [sr.x, sr.y, sr.z],
+				"end": [er.x, er.y, er.z],
+			})
+		SoundManager.play_sfx("stage", -8.0, 1.45)
+		_compound_start_active = false
+		_rebuild_rocket_3d()
+		_refresh_all_ui()
+		_show_toast("Connected %dx %s!" % [scnt, PartCatalog.get_part(placing_part_id)["name"]])
+		return
+
 	if not _placement_valid or _current_placement_plan.is_empty():
 		# True KSP Subassembly Parking: clicking empty hangar air parks a detached subtree semi-transparently!
 		if not _current_placement_plan.is_empty():
@@ -1507,6 +1593,14 @@ func _rebuild_rocket_3d() -> void:
 			if solar_wing is Node3D:
 				solar_wing.scale.x = 1.0 if preview_solar_open else 0.08
 
+		# Render custom Procedural Payload Fairing Shell if built on this Fairing Base!
+		if entry["type"] == "fairing_base" and bool(entry.get("fairing_built", false)):
+			var fh: float = float(entry.get("fairing_height", 4.2))
+			var fr: float = float(entry.get("fairing_radius", 1.05))
+			var ft: float = float(entry.get("fairing_taper", 0.42))
+			var fxray: bool = bool(entry.get("fairing_xray", false))
+			holder.add_child(PartCatalog.build_fairing_shell(float(def.get("radius", 0.94)), fr, fh, ft, fxray))
+
 		# Automatic KSP-style Aerodynamic Interstage Shroud when a stack part is attached below an engine!
 		if def.get("part_role", "") == "liquid_engine":
 			var e_hh: float = float(def.get("height", 1.0)) * 0.5
@@ -1528,6 +1622,16 @@ func _rebuild_rocket_3d() -> void:
 		holder.add_child(sb)
 
 		part_nodes[uid] = holder
+
+	# Render all saved EAS-4 Strut Connectors & FTX-2 External Fuel Ducts on the rocket!
+	for lk in blueprint.get("links", []):
+		var sa: Array = lk.get("start", [0, 0, 0])
+		var ea: Array = lk.get("end", [0, 0, 0])
+		rocket_root.add_child(PartCatalog.build_compound_link_mesh(
+			Vector3(float(sa[0]), float(sa[1]), float(sa[2])),
+			Vector3(float(ea[0]), float(ea[1]), float(ea[2])),
+			lk.get("kind", "strut") == "fuel"
+		))
 
 	_update_selection_highlight()
 	_rebuild_3d_gizmo()
@@ -1715,6 +1819,58 @@ func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
 			_show_toast("Applied '%s' paint variant!" % vt["label"])
 		)
 		var_grid.add_child(vb)
+
+	# Procedural Payload Fairing Builder Controls (when Right-Clicking an AE-FF2 Fairing Base!)
+	if entry["type"] == "fairing_base":
+		var f_built: bool = bool(entry.get("fairing_built", false))
+		var f_xray: bool = bool(entry.get("fairing_xray", false))
+		var f_h: float = float(entry.get("fairing_height", 4.2))
+		var f_r: float = float(entry.get("fairing_radius", 1.05))
+		var f_row := HBoxContainer.new()
+		f_row.add_theme_constant_override("separation", 4)
+		paw_body_box.add_child(f_row)
+		var fb_btn := Button.new()
+		fb_btn.text = "Hide Fairing" if f_built else "Build Fairing Shell"
+		fb_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		UITheme.style_button(fb_btn, Color(0.16, 0.36, 0.56), Color(0.45, 0.85, 1.0))
+		fb_btn.pressed.connect(func():
+			_push_undo()
+			entry["fairing_built"] = not f_built
+			_rebuild_rocket_3d()
+			_open_paw_for_part(uid, screen_pos)
+		)
+		f_row.add_child(fb_btn)
+		if f_built:
+			var fx_btn := Button.new()
+			fx_btn.text = "Solid" if f_xray else "X-Ray"
+			UITheme.style_button(fx_btn, Color(0.20, 0.28, 0.38), Color(0.55, 0.80, 1.0))
+			fx_btn.pressed.connect(func():
+				entry["fairing_xray"] = not f_xray
+				_rebuild_rocket_3d()
+				_open_paw_for_part(uid, screen_pos)
+			)
+			f_row.add_child(fx_btn)
+			var fh_lbl := UITheme.make_label("Fairing Height: %.1f m" % f_h, 11, Color(0.78, 0.90, 1.0))
+			paw_body_box.add_child(fh_lbl)
+			var fh_sl := HSlider.new(); fh_sl.min_value = 2.0; fh_sl.max_value = 9.0; fh_sl.step = 0.2; fh_sl.value = f_h
+			fh_sl.value_changed.connect(func(v: float): entry["fairing_height"] = v; fh_lbl.text = "Fairing Height: %.1f m" % v; _rebuild_rocket_3d())
+			paw_body_box.add_child(fh_sl)
+			var fr_lbl := UITheme.make_label("Fairing Radius: %.2f m" % f_r, 11, Color(0.78, 0.90, 1.0))
+			paw_body_box.add_child(fr_lbl)
+			var fr_sl := HSlider.new(); fr_sl.min_value = 0.95; fr_sl.max_value = 2.20; fr_sl.step = 0.05; fr_sl.value = f_r
+			fr_sl.value_changed.connect(func(v: float): entry["fairing_radius"] = v; fr_lbl.text = "Fairing Radius: %.2f m" % v; _rebuild_rocket_3d())
+			paw_body_box.add_child(fr_sl)
+
+	# Save Subtree as Reusable Subassembly Button!
+	var sub_b := Button.new()
+	sub_b.text = "📦 Save Subtree as Subassembly"
+	sub_b.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(sub_b, Color(0.14, 0.24, 0.34), Color(0.38, 0.72, 0.96))
+	sub_b.pressed.connect(func():
+		_save_part_subtree_as_subassembly(uid)
+		paw_panel.visible = false
+	)
+	paw_body_box.add_child(sub_b)
 
 	# Deploy preview toggle for Legs / Solar Panels
 	var role: String = def.get("part_role", "")
@@ -2274,7 +2430,9 @@ func _refresh_all_ui() -> void:
 	_refresh_tab_buttons()
 	_refresh_overlays(stats)
 	_rebuild_staging_ui()
-	if current_tab == EditorTab.ACTIONS:
+	if current_tab == EditorTab.SUBASM:
+		_rebuild_subasm_tab()
+	elif current_tab == EditorTab.ACTIONS:
 		_rebuild_actions_tab()
 	elif current_tab == EditorTab.CREW:
 		_rebuild_crew_tab()
@@ -2706,13 +2864,122 @@ func _set_editor_tab(tab: EditorTab) -> void:
 	if tab != EditorTab.PARTS and placing_part_id != "":
 		_cancel_placing()
 	parts_panel_vbox.visible = (tab == EditorTab.PARTS)
+	subasm_panel_vbox.visible = (tab == EditorTab.SUBASM)
 	actions_panel_vbox.visible = (tab == EditorTab.ACTIONS)
 	crew_panel_vbox.visible = (tab == EditorTab.CREW)
 	_refresh_tab_buttons()
-	if tab == EditorTab.ACTIONS:
+	if tab == EditorTab.SUBASM:
+		_rebuild_subasm_tab()
+	elif tab == EditorTab.ACTIONS:
 		_rebuild_actions_tab()
 	elif tab == EditorTab.CREW:
 		_rebuild_crew_tab()
+
+
+func _save_part_subtree_as_subassembly(uid: int) -> void:
+	var entry := _find_part_entry(uid)
+	if entry.is_empty():
+		return
+	var sub_uids := _collect_subtree_uids([uid])
+	var rpa: Array = entry["pos"]
+	var root_pos := Vector3(float(rpa[0]), float(rpa[1]), float(rpa[2]))
+	var r_ry: float = float(entry.get("rot_y", 0.0))
+	var rra: Array = entry.get("rot", [0.0, r_ry, 0.0])
+	var root_rot := Vector3(float(rra[0]), float(rra[1]), float(rra[2]))
+	var inv_basis := Basis.from_euler(root_rot).inverse()
+
+	var uid_to_entry: Dictionary = {}
+	for e in blueprint.get("parts", []):
+		if sub_uids.has(int(e["uid"])):
+			uid_to_entry[int(e["uid"])] = e
+	var children_ser: Array = []
+	var uid_to_local: Dictionary = {uid: -1}
+	var bfs_q: Array[int] = [uid]
+	while not bfs_q.is_empty():
+		var cur_u: int = bfs_q.pop_front()
+		for cand_u in uid_to_entry:
+			if cand_u == uid or uid_to_local.has(cand_u):
+				continue
+			var ce: Dictionary = uid_to_entry[cand_u]
+			if int(ce.get("parent_uid", -1)) == cur_u:
+				var cpa: Array = ce["pos"]
+				var cpos := Vector3(float(cpa[0]), float(cpa[1]), float(cpa[2]))
+				var cry: float = float(ce.get("rot_y", 0.0))
+				var cra: Array = ce.get("rot", [0.0, cry, 0.0])
+				var crot := Vector3(float(cra[0]), float(cra[1]), float(cra[2]))
+				var rp := inv_basis * (cpos - root_pos)
+				var rr := (inv_basis * Basis.from_euler(crot)).get_euler()
+				uid_to_local[cand_u] = children_ser.size()
+				children_ser.append({
+					"type": ce["type"],
+					"rel_pos": [rp.x, rp.y, rp.z],
+					"rel_rot": [rr.x, rr.y, rr.z],
+					"local_parent": int(uid_to_local.get(cur_u, -1)),
+					"stage": int(ce.get("stage", 0)),
+					"attach_kind": ce.get("attach_kind", "stack"),
+					"fuel_pct": float(ce.get("fuel_pct", 1.0)),
+					"thrust_limit": float(ce.get("thrust_limit", 1.0)),
+					"variant": str(ce.get("variant", "default")),
+				})
+				bfs_q.append(cand_u)
+	var def := PartCatalog.get_part(entry["type"])
+	var sname := "%s (%d parts)" % [def["short_name"], 1 + children_ser.size()]
+	GameState.save_subassembly(sname, {"root_type": entry["type"], "children": children_ser})
+	_show_toast("Saved Subassembly: '%s' — Open 📦 Subasm tab to reuse anytime!" % sname)
+	if current_tab == EditorTab.SUBASM:
+		_rebuild_subasm_tab()
+
+
+func _rebuild_subasm_tab() -> void:
+	_clear_children(subasm_panel_vbox)
+	subasm_panel_vbox.add_child(UITheme.make_label("📦 Saved Subassemblies", 14, Color(1.0, 0.82, 0.32)))
+	subasm_panel_vbox.add_child(UITheme.make_label("Right-Click any stage/booster -> Save Subassembly, then click here to attach to any rocket!", 10, Color(0.70, 0.80, 0.92)))
+	subasm_panel_vbox.add_child(HSeparator.new())
+	var names := GameState.list_subassemblies()
+	if names.is_empty():
+		subasm_panel_vbox.add_child(UITheme.make_label("No saved subassemblies yet.\nRight-Click any part on your rocket and click '📦 Save Subtree as Subassembly'!", 11, Color(0.68, 0.78, 0.90)))
+		return
+	for sn in names:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		subasm_panel_vbox.add_child(row)
+		var lb := Button.new()
+		lb.text = "📦 " + sn
+		lb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		lb.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		lb.add_theme_font_size_override("font_size", 11)
+		UITheme.style_button(lb, Color(0.11, 0.17, 0.25), Color(0.32, 0.56, 0.82), Color.WHITE, 5, 7, 5)
+		lb.pressed.connect(func():
+			var data := GameState.load_subassembly(sn)
+			if data.is_empty(): return
+			placing_part_id = str(data.get("root_type", ""))
+			held_subtree.clear()
+			for ch in data.get("children", []):
+				var rpa: Array = ch.get("rel_pos", [0, 0, 0])
+				var rra: Array = ch.get("rel_rot", [0, 0, 0])
+				held_subtree.append({
+					"type": ch["type"],
+					"rel_pos": Vector3(float(rpa[0]), float(rpa[1]), float(rpa[2])),
+					"rel_rot": Vector3(float(rra[0]), float(rra[1]), float(rra[2])),
+					"local_parent": int(ch.get("local_parent", -1)),
+					"stage": int(ch.get("stage", 0)),
+					"attach_kind": ch.get("attach_kind", "stack"),
+					"fuel_pct": float(ch.get("fuel_pct", 1.0)),
+					"thrust_limit": float(ch.get("thrust_limit", 1.0)),
+					"variant": str(ch.get("variant", "default")),
+				})
+			held_rot_offset = Vector3.ZERO
+			_rebuild_open_stack_nodes()
+			_update_ghost_from_mouse(_last_mouse_pos)
+			_show_toast("Loaded Subassembly '%s' — Snap onto green node or hull!" % sn)
+		)
+		row.add_child(lb)
+		var db := Button.new()
+		db.text = "✖"
+		db.add_theme_font_size_override("font_size", 10)
+		UITheme.style_button(db, Color(0.34, 0.12, 0.14), Color(0.84, 0.28, 0.30), Color.WHITE, 5, 6, 4)
+		db.pressed.connect(func(): GameState.delete_subassembly(sn); _rebuild_subasm_tab())
+		row.add_child(db)
 
 
 func _refresh_tab_buttons() -> void:

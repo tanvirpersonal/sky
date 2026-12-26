@@ -123,6 +123,13 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 			pnode.add_child(model)
 			PartCatalog.apply_part_variant(model, str(entry.get("variant", "default")))
 
+		# Render custom Procedural Payload Fairing Shell if built on this Fairing Base!
+		if ptype == "fairing_base" and bool(entry.get("fairing_built", false)):
+			var fh: float = float(entry.get("fairing_height", 4.2))
+			var fr: float = float(entry.get("fairing_radius", 1.05))
+			var ft: float = float(entry.get("fairing_taper", 0.42))
+			pnode.add_child(PartCatalog.build_fairing_shell(float(def.get("radius", 0.94)), fr, fh, ft, false))
+
 		var fx: ExhaustFX = null
 		var role: String = def.get("part_role", "")
 		if role == "liquid_engine" or role == "srb":
@@ -233,6 +240,14 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 			"solar_wing": solar_wing,
 			"chute_canopy": chute_canopy,
 		})
+
+	# Render saved EAS-4 Strut Connectors & FTX-2 Fuel Ducts!
+	for lk in blueprint.get("links", []):
+		var sa: Array = lk.get("start", [0, 0, 0])
+		var ea: Array = lk.get("end", [0, 0, 0])
+		var p0 := Vector3(float(sa[0]), float(sa[1]), float(sa[2]))
+		var p1 := Vector3(float(ea[0]), float(ea[1]), float(ea[2]))
+		vessel_root.add_child(PartCatalog.build_compound_link_mesh(p0, p1, lk.get("kind", "strut") == "fuel"))
 
 	# Reentry heating shell around top nose
 	reentry_glow_mesh = MeshInstance3D.new()
