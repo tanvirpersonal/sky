@@ -197,51 +197,41 @@ func _setup_lighting_and_atmosphere() -> void:
 	world_env = WorldEnvironment.new()
 	world_env.name = "HangarWorldEnvironment"
 	env_res = Environment.new()
-	env_res.background_mode = Environment.BG_SKY
+	# 100% Isolated Indoor High-Bay: no outdoor sky shader or sky radiance overhead!
+	env_res.background_mode = Environment.BG_COLOR
+	env_res.background_color = Color(0.03, 0.04, 0.06)
 
-	var sky := Sky.new()
-	var sky_mat := ShaderMaterial.new()
-	sky_mat.shader = load("res://assets/shaders/hangar_sky_clouds.gdshader")
-	# Sun angled from outside the open hangar door (-Z) & slightly right (+X) so sunlight pours into the bay!
-	var sun_vec := Vector3(0.36, 0.56, -0.74).normalized()
-	sky_mat.set_shader_parameter("sun_dir", sun_vec)
-	sky.sky_material = sky_mat
-	sky.process_mode = Sky.PROCESS_MODE_QUALITY
-	sky.radiance_size = Sky.RADIANCE_SIZE_128
-	env_res.sky = sky
-
-	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env_res.ambient_light_sky_contribution = 0.55
-	env_res.ambient_light_color = Color(0.62, 0.70, 0.82)
-	env_res.ambient_light_energy = 0.72
-	env_res.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env_res.ambient_light_color = Color(0.46, 0.52, 0.62)
+	env_res.ambient_light_energy = 0.58
+	env_res.reflected_light_source = Environment.REFLECTION_SOURCE_BG
 
 	# ACES Cinematic Tonemapping — keeps metallic highlights crisp without washing out whites!
 	env_res.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env_res.tonemap_exposure = 0.98
+	env_res.tonemap_exposure = 1.04
 	env_res.tonemap_white = 6.0
 
-	# Subtle aerial perspective depth fog for the distant 350m launch tower & mountain range
+	# Subtle indoor high-bay depth haze (no outdoor blue fog!)
 	env_res.fog_enabled = true
-	env_res.fog_light_color = Color(0.68, 0.80, 0.93)
-	env_res.fog_density = 0.00022
-	env_res.fog_sky_affect = 0.04
+	env_res.fog_light_color = Color(0.14, 0.17, 0.22)
+	env_res.fog_density = 0.00035
+	env_res.fog_sky_affect = 0.0
 
 	world_env.environment = env_res
 	add_child(world_env)
 
-	# Primary Warm Daylight Sun pouring through the open high-bay doors & side windows!
+	# Overhead Indoor High-Bay Key Light (comes straight down from ceiling LED bank, NOT outside sunlight!)
 	sun_light = DirectionalLight3D.new()
-	sun_light.name = "SpaceportSunLight"
-	sun_light.light_color = Color(1.0, 0.95, 0.86)
-	sun_light.light_energy = 1.85
+	sun_light.name = "HighBayOverheadKeyLight"
+	sun_light.light_color = Color(0.97, 0.96, 0.94)
+	sun_light.light_energy = 1.25
 	sun_light.shadow_enabled = true
 	sun_light.shadow_bias = 0.03
 	sun_light.shadow_normal_bias = 1.4
-	sun_light.shadow_blur = 1.35
-	sun_light.directional_shadow_max_distance = 165.0
-	# Point light FROM sun_vec toward origin
-	sun_light.look_at_from_position(sun_vec * 50.0, Vector3.ZERO, Vector3.UP)
+	sun_light.shadow_blur = 1.5
+	sun_light.directional_shadow_max_distance = 110.0
+	var overhead_dir := Vector3(0.22, 0.94, 0.25).normalized()
+	sun_light.look_at_from_position(overhead_dir * 50.0, Vector3.ZERO, Vector3.UP)
 	add_child(sun_light)
 
 	# Balanced Interior Aerospace Engineering Work Lights (Neutral 4800K + Warm Safety Accents)
@@ -250,38 +240,31 @@ func _setup_lighting_and_atmosphere() -> void:
 	add_child(interior_lights_root)
 
 	# Front-Right & Front-Left Key/Fill worklights scaled for the 56m x 72m x 56m Mega-VAB!
-	_add_omni(Vector3( 11.0, 16.0, 18.0), Color(0.97, 0.96, 0.94), 2.10, 48.0)
-	_add_omni(Vector3(-11.0, 13.0, 17.5), Color(0.80, 0.88, 1.00), 1.55, 46.0)
+	_add_omni(Vector3( 11.0, 16.0, 18.0), Color(0.98, 0.97, 0.95), 2.45, 52.0)
+	_add_omni(Vector3(-11.0, 13.0, 17.5), Color(0.84, 0.90, 1.00), 1.85, 50.0)
+	# Rear rim-fill so the back of the rocket & closed hangar doors stay cleanly readable
+	_add_omni(Vector3(  0.0, 18.0, -20.0), Color(0.92, 0.94, 0.98), 1.65, 48.0)
 	# Overhead High-Bay Downward SpotLights illuminating the central rocket stack & turntable
-	_add_spot(Vector3( 0.0, 46.0,  6.0), Vector3(0.0, 8.0, 0.0), Color(0.98, 0.97, 0.93), 4.6, 62.0, 52.0)
-	_add_spot(Vector3( 0.0, 46.0, -10.0), Vector3(0.0, 9.0, -4.0), Color(0.96, 0.97, 1.00), 3.6, 62.0, 54.0)
+	_add_spot(Vector3( 0.0, 46.0,  6.0), Vector3(0.0, 8.0, 0.0), Color(0.98, 0.97, 0.93), 5.2, 65.0, 56.0)
+	_add_spot(Vector3( 0.0, 46.0, -10.0), Vector3(0.0, 9.0, -4.0), Color(0.96, 0.97, 1.00), 4.2, 65.0, 56.0)
 	# Warm industrial under-catwalk & floor-equipment bounce lights (left & right gantry bays)
 	for sx in [-1.0, 1.0]:
-		_add_omni(Vector3(sx * 19.0, 6.0, -10.0), Color(1.0, 0.78, 0.44), 1.25, 26.0)
-		_add_omni(Vector3(sx * 19.0, 16.0,  6.0), Color(0.95, 0.94, 0.90), 1.15, 28.0)
+		_add_omni(Vector3(sx * 19.0, 6.0, -10.0), Color(1.0, 0.78, 0.44), 1.45, 28.0)
+		_add_omni(Vector3(sx * 19.0, 16.0,  6.0), Color(0.95, 0.94, 0.90), 1.30, 30.0)
 
-	# Dual ReflectionProbes (Mega-VAB Interior + Portal Threshold) for accurate metallic & floor reflections
+	# Single Interior ReflectionProbe (portal probe removed since hangar is 100% closed -> 2x faster startup!)
 	interior_probe = ReflectionProbe.new()
 	interior_probe.name = "HighBayReflectionProbe"
 	interior_probe.update_mode = ReflectionProbe.UPDATE_ONCE
 	interior_probe.box_projection = true
 	interior_probe.size = Vector3(58.0, 58.0, 74.0)
 	interior_probe.position = Vector3(0.0, 28.0, 0.0)
-	interior_probe.intensity = 0.80
-	interior_probe.max_distance = 110.0
+	interior_probe.intensity = 0.85
+	interior_probe.max_distance = 95.0
 	interior_probe.mesh_lod_threshold = 5.0
 	interior_probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
 	add_child(interior_probe)
-
-	portal_probe = ReflectionProbe.new()
-	portal_probe.name = "PortalReflectionProbe"
-	portal_probe.update_mode = ReflectionProbe.UPDATE_ONCE
-	portal_probe.size = Vector3(36.0, 44.0, 36.0)
-	portal_probe.position = Vector3(0.0, 20.0, -32.0)
-	portal_probe.intensity = 0.75
-	portal_probe.max_distance = 110.0
-	portal_probe.mesh_lod_threshold = 5.0
-	add_child(portal_probe)
+	portal_probe = null
 
 
 func _add_omni(pos: Vector3, col: Color, energy: float, rng: float) -> OmniLight3D:
@@ -449,15 +432,19 @@ func _assemble_modular_facility() -> void:
 	_spawn_module(crane_grp, "cranes/mod_cantilever_jib.glb", Vector3(-24.8, 34.5, -28.0), Vector3(0, 0, 0), Vector3(1.65, 1.35, 1.35))
 	_spawn_module(crane_grp, "cranes/mod_cantilever_jib.glb", Vector3( 24.8, 34.5, -28.0), Vector3(0, 180, 0), Vector3(1.65, 1.35, 1.35))
 
-	# 6. MONUMENTAL HIGH-BAY PORTAL (28m x 42m clear opening!), SLIDING DOORS & OVERHEAD SHUTTER at Z = -35.8m!
+	# 6. MONUMENTAL HIGH-BAY PORTAL — FULLY CLOSED & SEALED (zero outside light leak!)
 	_spawn_module(door_grp, "doors/mod_door_portal.glb", Vector3(0.0, 0.0, -35.8), Vector3.ZERO, Vector3(2.12, 1.96, 1.4))
-	# Doors are CLOSED: the two panels meet in the middle and cover the whole opening.
-	# They cast no shadow, so the sun still lights the bay as it did with the doors open.
 	for dx in [-7.75, 7.75]:
-		var panel := _spawn_module(door_grp, "doors/mod_sliding_door_panel.glb", Vector3(dx, 0.0, -36.9), Vector3.ZERO, Vector3(2.68, 1.95, 1.4))
-		if panel != null:
-			_disable_shadows(panel)
+		_spawn_module(door_grp, "doors/mod_sliding_door_panel.glb", Vector3(dx, 0.0, -36.5), Vector3.ZERO, Vector3(2.68, 1.95, 1.4))
 	_spawn_module(door_grp, "doors/mod_overhead_shutter.glb", Vector3(0.0, 37.8, -35.4), Vector3.ZERO, Vector3(2.12, 1.95, 1.4))
+	# Solid dark-steel light-blocker backing right behind closed doors so zero light leaks through seams/slits!
+	var seal := MeshInstance3D.new()
+	var sbox := BoxMesh.new()
+	sbox.size = Vector3(34.0, 46.0, 0.5)
+	seal.mesh = sbox
+	seal.position = Vector3(0.0, 23.0, -37.2)
+	seal.material_override = _shader_mats["MH_DarkForgedSteel"]
+	door_grp.add_child(seal)
 
 	# 7. OVERHEAD HIGH-BAY LED LUMINAIRES & SAFETY BEACONS
 	for lz in [-24.0, -8.0, 8.0, 24.0]:
