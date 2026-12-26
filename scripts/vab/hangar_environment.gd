@@ -332,6 +332,13 @@ func _spawn_module(parent: Node3D, rel_path: String, pos: Vector3, rot_deg: Vect
 	return inst
 
 
+func _disable_shadows(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for c in node.get_children():
+		_disable_shadows(c)
+
+
 func _upgrade_node_materials(node: Node, lod_end: float) -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
@@ -444,8 +451,12 @@ func _assemble_modular_facility() -> void:
 
 	# 6. MONUMENTAL HIGH-BAY PORTAL (28m x 42m clear opening!), SLIDING DOORS & OVERHEAD SHUTTER at Z = -35.8m!
 	_spawn_module(door_grp, "doors/mod_door_portal.glb", Vector3(0.0, 0.0, -35.8), Vector3.ZERO, Vector3(2.12, 1.96, 1.4))
-	_spawn_module(door_grp, "doors/mod_sliding_door_panel.glb", Vector3(-21.2, 0.0, -36.9), Vector3.ZERO, Vector3(2.0, 1.95, 1.4))
-	_spawn_module(door_grp, "doors/mod_sliding_door_panel.glb", Vector3( 21.2, 0.0, -36.9), Vector3.ZERO, Vector3(2.0, 1.95, 1.4))
+	# Doors are CLOSED: the two panels meet in the middle and cover the whole opening.
+	# They cast no shadow, so the sun still lights the bay as it did with the doors open.
+	for dx in [-7.75, 7.75]:
+		var panel := _spawn_module(door_grp, "doors/mod_sliding_door_panel.glb", Vector3(dx, 0.0, -36.9), Vector3.ZERO, Vector3(2.68, 1.95, 1.4))
+		if panel != null:
+			_disable_shadows(panel)
 	_spawn_module(door_grp, "doors/mod_overhead_shutter.glb", Vector3(0.0, 37.8, -35.4), Vector3.ZERO, Vector3(2.12, 1.95, 1.4))
 
 	# 7. OVERHEAD HIGH-BAY LED LUMINAIRES & SAFETY BEACONS
@@ -460,9 +471,6 @@ func _assemble_modular_facility() -> void:
 	_spawn_module(secondary_props_root, "props/mod_scissor_lift.glb", Vector3( 12.2, 0.0, -12.5), Vector3(0, -160, 0), Vector3.ONE, 120.0)
 	_spawn_module(secondary_props_root, "props/mod_tool_station.glb", Vector3(-14.5, 0.0, -3.5), Vector3(0, 0, 0), Vector3.ONE, 110.0)
 	_spawn_module(secondary_props_root, "props/mod_tool_station.glb", Vector3( 14.5, 0.0,  3.5), Vector3(0, 180, 0), Vector3.ONE, 110.0)
-
-	# 9. OUTDOOR SPACEPORT LAUNCH COMPLEX shifted cleanly outside the Z = -36m Mega-Portal!
-	_spawn_module(door_grp, "props/mod_exterior_facility.glb", Vector3(0.0, 0.0, -17.5))
 
 
 # ---------------------------------------------------------------------------
