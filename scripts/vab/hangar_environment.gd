@@ -25,6 +25,8 @@ const IDLE_FPS := 30
 # Painted walls replace the built ones when the pictures are in the project
 const SIDE_WALL_IMAGE := "res://assets/textures/walls/1000044972.png"
 const DOOR_WALL_IMAGE := "res://assets/textures/walls/1000044971.png"
+const BACK_WALL_IMAGE := "res://assets/textures/walls/back_wall.png"
+const FLOOR_IMAGE := "res://assets/textures/floor/hangar_floor.png"
 var portal_probe: ReflectionProbe
 
 var _shader_mats: Dictionary = {}
@@ -380,7 +382,11 @@ func _assemble_modular_facility() -> void:
 		ef.material_override = _shader_mats["MH_ConcreteFloor"]
 		floor_grp.add_child(ef)
 
-	for bz in [-24.0, -12.0, 0.0, 12.0, 24.0]:
+	# The painted floor covers the whole bay; without it the built grates are used
+	var painted_floor := ResourceLoader.exists(FLOOR_IMAGE)
+	if painted_floor:
+		_add_painted_floor(floor_grp)
+	for bz in ([] if painted_floor else [-24.0, -12.0, 0.0, 12.0, 24.0]):
 		_spawn_module(floor_grp, "floor/mod_trench_grate.glb", Vector3(-8.8, 0.0, bz), Vector3.ZERO, Vector3(1.1, 1.0, 1.8), 110.0)
 		_spawn_module(floor_grp, "floor/mod_trench_grate.glb", Vector3( 8.8, 0.0, bz), Vector3.ZERO, Vector3(1.1, 1.0, 1.8), 110.0)
 
@@ -401,7 +407,7 @@ func _assemble_modular_facility() -> void:
 	rear_quad.mesh = rqm
 	rear_quad.position = Vector3(0.0, 28.0, 35.8)
 	rear_quad.rotation_degrees = Vector3(0.0, 180.0, 0.0)
-	rear_quad.material_override = _shader_mats["MH_FarRearWall"]
+	rear_quad.material_override = _picture_wall(BACK_WALL_IMAGE, _shader_mats["MH_FarRearWall"])
 	struct_grp.add_child(rear_quad)
 
 	var roof_cap := MeshInstance3D.new()
@@ -519,6 +525,20 @@ func _weld_group(group: Node3D) -> void:
 		welded.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		group.add_child(welded)
 
+
+# A single quad just above the concrete, from wall to wall
+func _add_painted_floor(parent: Node3D) -> void:
+	var plane := PlaneMesh.new()
+	plane.size = Vector2(55.2, 71.6)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://assets/shaders/floor_picture.gdshader")
+	mat.set_shader_parameter("picture", load(FLOOR_IMAGE))
+	var node := MeshInstance3D.new()
+	node.mesh = plane
+	node.material_override = mat
+	node.position.y = 0.015
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(node)
 
 # One flat textured quad, with the light already painted into the picture
 func _picture_wall(path: String, fallback: Material) -> Material:
