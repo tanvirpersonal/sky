@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/shaders/pbr_painted_metal.gdshader" id="1_tl6ei"]
+[ext_resource type="Texture2D" path="res://assets/textures/T_MetalImperfection_Roughness.png" id="2_n8shl"]
+[ext_resource type="Texture2D" path="res://assets/textures/T_MetalImperfection_Normal.png" id="3_tt00r"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_tl6ei")
+shader_parameter/paint_color = Color(0.68, 0.11, 0.09, 1)
+shader_parameter/bare_metal_color = null
+shader_parameter/paint_roughness = 0.38
+shader_parameter/wear_amount = 0.5
+shader_parameter/world_scale = null
+shader_parameter/imperfection_tex = ExtResource("2_n8shl")
+shader_parameter/normal_tex = ExtResource("3_tt00r")

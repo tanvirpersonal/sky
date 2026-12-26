@@ -1,0 +1,72 @@
+shader_type sky;
+
+uniform vec3 planet_up = vec3(0.0, 1.0, 0.0);
+uniform vec3 sun_dir = vec3(0.7, 0.5, 0.5);
+uniform vec3 sky_zenith : source_color = vec3(0.06, 0.22, 0.56);
+uniform vec3 sky_horizon : source_color = vec3(0.56, 0.78, 0.98);
+uniform float atmo_blend = 1.0; // 1.0 = sea level atmosphere, 0.0 = deep space
+
+float hash31(vec3 p) {
+	p = fract(p * vec3(443.8975, 397.2973, 491.1871));
+	p += dot(p, p.yxz + 19.19);
+	return fract((p.x + p.y) * p.z);
+}
+
+void sky() {
+	vec3 dir = normalize(EYEDIR);
+	vec3 up = normalize(planet_up);
+	vec3 sdir = normalize(sun_dir);
+
+	// Deep space background with crisp multi-scale stars & subtle Milky Way nebula band
+	vec3 space_col = vec3(0.006, 0.009, 0.018);
+	float gal = exp(-pow(abs(dot(dir, normalize(vec3(0.32, 0.88, -0.35)))), 1.5) * 9.0);
+	space_col += vec3(0.028, 0.036, 0.068) * gal;
+
+	// Sharp round pinpoint stars (two parallax densities)
+	vec3 p1 = dir * 130.0;
+	vec3 c1 = floor(p1);
+	vec3 f1 = fract(p1) - 0.5;
+	float r1 = hash31(c1);
+	if (r1 > 0.94) {
+		vec3 jit = (vec3(fract(r1 * 17.3), fract(r1 * 43.7), fract(r1 * 89.1)) - 0.5) * 0.55;
+		float d1 = length(f1 - jit);
+		float star1 = smoothstep(0.16, 0.02, d1) * ((r1 - 0.94) / 0.06);
+		vec3 tint1 = mix(vec3(0.76, 0.88, 1.0), vec3(1.0, 0.90, 0.72), fract(r1 * 137.0));
+		space_col += tint1 * star1 * 1.55;
+	}
+	vec3 p2 = dir * 58.0;
+	vec3 c2 = floor(p2);
+	vec3 f2 = fract(p2) - 0.5;
+	float r2 = hash31(c2 + 13.7);
+	if (r2 > 0.975) {
+		vec3 jit2 = (vec3(fract(r2 * 23.1), fract(r2 * 61.9), fract(r2 * 97.3)) - 0.5) * 0.5;
+		float d2 = length(f2 - jit2);
+		float star2 = smoothstep(0.14, 0.015, d2) * ((r2 - 0.975) / 0.025);
+		space_col += vec3(1.0, 0.97, 0.92) * star2 * 2.1;
+	}
+
+	// Atmospheric sky gradient modulated by sun elevation
+	float elev = dot(dir, up);
+	float horizon_t = clamp(1.0 - max(elev, 0.0), 0.0, 1.0);
+	float day_lit = smoothstep(-0.22, 0.25, dot(up, sdir));
+	vec3 day_sky = mix(sky_zenith, sky_horizon, pow(horizon_t, 2.2));
+	// Sunset warm scatter near sun direction
+	float sun_dot = max(dot(dir, sdir), 0.0);
+	day_sky += vec3(1.0, 0.72, 0.42) * pow(sun_dot, 12.0) * 0.28 * day_lit;
+	// Ground hemisphere darkening when looking below horizon
+	if (elev < 0.0) {
+		day_sky = mix(sky_horizon * 0.6, sky_zenith * 0.15, clamp(-elev * 3.0, 0.0, 1.0));
+	}
+	day_sky *= (0.08 + 0.92 * day_lit);
+
+	// Blend smoothly between atmospheric sky and deep space based on altitude density!
+	float eff_atmo = clamp(atmo_blend, 0.0, 1.0);
+	vec3 final_col = mix(space_col, day_sky, eff_atmo);
+
+	// Always draw bright Sun disc glare in sky
+	float sun_disc = smoothstep(0.9988, 0.9996, sun_dot);
+	float sun_halo = pow(sun_dot, 48.0) * 0.55;
+	final_col += vec3(1.0, 0.95, 0.80) * (sun_disc * 2.4 + sun_halo);
+
+	COLOR = final_col;
+}

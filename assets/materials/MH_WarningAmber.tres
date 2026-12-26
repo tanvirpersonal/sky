@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/shaders/pbr_warning_emissive.gdshader" id="1_316pd"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_316pd")
+shader_parameter/emission_color = Color(1, 0.54, 0.03, 1)
+shader_parameter/emission_energy = 5.2
+shader_parameter/pulse_speed = 2.4
+shader_parameter/phase_offset = null

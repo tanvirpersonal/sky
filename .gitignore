@@ -1,0 +1,16 @@
+# Godot 4 generated cache & exports
+.godot/
+*.translation
+export_presets.cfg
+
+# Blender backup files
+*.blend1
+*.blend2
+
+# Python & OS temp files
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+*.tmp
+*.log

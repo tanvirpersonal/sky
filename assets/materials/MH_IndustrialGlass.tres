@@ -1,0 +1,10 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/shaders/pbr_industrial_glass.gdshader" id="1_htqup"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_htqup")
+shader_parameter/glass_tint = Color(0.6, 0.77, 0.92, 0.24)
+shader_parameter/glass_roughness = 0.08
+shader_parameter/rib_frequency = null

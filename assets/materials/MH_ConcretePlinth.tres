@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/shaders/pbr_concrete_floor.gdshader" id="1_ta438"]
+[ext_resource type="Texture2D" path="res://assets/textures/T_ConcreteDetail_AI.png" id="2_1fgja"]
+[ext_resource type="Texture2D" path="res://assets/textures/T_HangarFloor_Roughness.png" id="3_3frct"]
+[ext_resource type="Texture2D" path="res://assets/textures/T_HangarFloor_Normal.png" id="4_6v8pw"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_ta438")
+shader_parameter/concrete_tint = Color(0.86, 0.88, 0.92, 1)
+shader_parameter/slab_size_m = 4.5
+shader_parameter/base_roughness = 0.44
+shader_parameter/detail_albedo = ExtResource("2_1fgja")
+shader_parameter/macro_roughness = ExtResource("3_3frct")
+shader_parameter/normal_tex = ExtResource("4_6v8pw")

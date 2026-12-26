@@ -1,0 +1,17 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/shaders/pbr_metallic_steel.gdshader" id="1_u64nh"]
+[ext_resource type="Texture2D" path="res://assets/textures/T_MetalImperfection_Roughness.png" id="2_mjemn"]
+[ext_resource type="Texture2D" path="res://assets/textures/T_MetalImperfection_Normal.png" id="3_se1ds"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_u64nh")
+shader_parameter/base_steel_color = Color(0.1, 0.11, 0.13, 1)
+shader_parameter/worn_edge_color = Color(0.45, 0.48, 0.54, 1)
+shader_parameter/base_metallic = null
+shader_parameter/base_roughness = 0.48
+shader_parameter/edge_wear_strength = null
+shader_parameter/world_scale = null
+shader_parameter/imperfection_tex = ExtResource("2_mjemn")
+shader_parameter/normal_tex = ExtResource("3_se1ds")

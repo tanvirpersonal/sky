@@ -1,0 +1,10 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/shaders/pbr_rubber_thermal.gdshader" id="1_l48tk"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_l48tk")
+shader_parameter/rubber_color = Color(0.065, 0.068, 0.075, 1)
+shader_parameter/base_roughness = 0.86
+shader_parameter/tread_scale = null

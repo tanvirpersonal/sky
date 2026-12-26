@@ -1,0 +1,173 @@
+class_name CelestialBody
+extends RefCounted
+
+## Data & deterministic procedural planetary terrain model for each star/planet/moon.
+## Exact same terrain height function drives the 3D planet sphere mesh, the high-res
+## local landing patch, the radar altimeter, AND the rocket's landing-leg physics!
+
+var id: String = ""
+var display_name: String = ""
+var subtitle: String = ""
+var parent_id: String = "" # "" for Solis (Sun)
+var is_star: bool = false
+
+# Orbit around parent (circular ecliptic XZ plane for crisp, predictable launch windows!)
+var orbit_radius: float = 0.0
+var orbit_angle_0: float = 0.0
+var orbit_angular_speed: float = 0.0
+
+# Physical parameters
+var radius: float = 1000.0
+var gravity_surface: float = 9.81
+var mu: float = 0.0 # G * M = gravity_surface * radius^2
+var soi_radius: float = 10000.0
+var rotation_speed: float = 0.0
+
+# Atmosphere
+var has_atmosphere: bool = false
+var atmo_height: float = 0.0
+var atmo_scale_height: float = 650.0
+var atmo_density_sl: float = 1.225
+var atmo_color: Color = Color(0.35, 0.65, 1.0)
+var sky_zenith_color: Color = Color(0.08, 0.25, 0.58)
+var sky_horizon_color: Color = Color(0.55, 0.78, 0.98)
+
+# Surface appearance & procedural terrain
+var terrain_amp: float = 120.0
+var terrain_freq: float = 3.2
+var has_ocean: bool = false
+var color_low: Color = Color(0.12, 0.35, 0.65)
+var color_mid: Color = Color(0.22, 0.52, 0.24)
+var color_high: Color = Color(0.52, 0.48, 0.44)
+var color_peak: Color = Color(0.92, 0.94, 0.96)
+var map_color: Color = Color.WHITE
+var science_multiplier: float = 1.0
+var noise_seed: int = 42
+
+# Live 64-bit universal position & velocity [x, y, z]
+var pos_d: PackedFloat64Array = PackedFloat64Array([0.0, 0.0, 0.0])
+var vel_d: PackedFloat64Array = PackedFloat64Array([0.0, 0.0, 0.0])
+
+# Space Center launchpad sits at +Y pole of Terra with a smooth flat coastal plateau
+const LAUNCHPAD_NORMAL: Vector3 = Vector3(0.0, 1.0, 0.0)
+
+var _noise: FastNoiseLite
+var _crater_noise: FastNoiseLite
+
+
+func setup_noise() -> void:
+	mu = gravity_surface * radius * radius
+	_noise = FastNoiseLite.new()
+	_noise.seed = noise_seed
+	_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
+	_noise.fractal_type = FastNoiseLite.FRACTAL_FBM
+	_noise.fractal_octaves = 4
+	_noise.frequency = terrain_freq
+
+	_crater_noise = FastNoiseLite.new()
+	_crater_noise.seed = noise_seed + 777
+	_crater_noise.noise_type = FastNoiseLite.TYPE_CELLULAR
+	_crater_noise.cellular_return_type = FastNoiseLite.RETURN_DISTANCE
+	_crater_noise.frequency = terrain_freq * 2.2
+
+
+## Exact terrain elevation above mean sea-level radius at unit normal `n`.
+func get_terrain_height(n: Vector3) -> float:
+	if is_star or _noise == null:
+		return 0.0
+	var u := n.normalized()
+	var h_raw: float = _noise.get_noise_3d(u.x, u.y, u.z) # approx -0.7..+0.7
+	var h: float = 0.0
+
+	if id == "terra":
+		# Continents + mountain ranges + oceans clamped at sea level 0.0
+		h = (h_raw + 0.06) * terrain_amp
+		if h > 35.0:
+			h += (h - 35.0) * 0.55
+		# Smooth Space Center plateau around +Y pole (cos(angle) > 0.9992 -> ~480m radius)
+		var dot_pad: float = u.dot(LAUNCHPAD_NORMAL)
+		if dot_pad > 0.9965:
+			var t: float = clampf((dot_pad - 0.9965) / 0.0022, 0.0, 1.0)
+			var smooth_t: float = t * t * (3.0 - 2.0 * t)
+			h = lerpf(maxf(h, 0.0), 0.0, smooth_t)
+		else:
+			h = maxf(h, 0.0)
+	elif id == "luna":
+		# Cratered lunar highlands & maria
+		var c: float = _crater_noise.get_noise_3d(u.x, u.y, u.z) # -1..0ish
+		var crater_bowl: float = clampf(c + 0.72, -0.4, 0.35)
+		h = h_raw * terrain_amp + crater_bowl * terrain_amp * 0.65
+	elif id == "ares":
+		# Rusty mesas, canyons & impact basins
+		var ridge: float = 1.0 - absf(_noise.get_noise_3d(u.x * 1.4, u.y * 1.4, u.z * 1.4))
+		h = h_raw * terrain_amp * 0.85 + (ridge - 0.5) * terrain_amp * 0.55
+	elif id == "veridia":
+		# Dense volcanic basins & emerald sea plateaus
+		h = maxf((h_raw + 0.1) * terrain_amp, 0.0)
+	elif id == "cryon":
+		# Ridged icy plains & glacial fissures
+		var fissure: float = absf(_noise.get_noise_3d(u.x * 2.1, u.y * 2.1, u.z * 2.1))
+		h = h_raw * terrain_amp * 0.5 + fissure * terrain_amp * 0.6
+	else:
+		h = h_raw * terrain_amp
+
+	return h
+
+
+## Exact surface radius from planet center at unit direction `n`.
+func get_surface_radius(n: Vector3) -> float:
+	return radius + get_terrain_height(n)
+
+
+## Computes exact local surface normal by finite differences on the sphere.
+func get_surface_normal(n: Vector3) -> Vector3:
+	var u := n.normalized()
+	if is_star:
+		return u
+	var ref := Vector3.RIGHT if absf(u.x) < 0.8 else Vector3.FORWARD
+	var t1 := u.cross(ref).normalized()
+	var t2 := u.cross(t1).normalized()
+	var eps: float = 1.5 / maxf(radius, 100.0)
+	var p0 := u * get_surface_radius(u)
+	var p1 := (u + t1 * eps).normalized() * get_surface_radius(u + t1 * eps)
+	var p2 := (u + t2 * eps).normalized() * get_surface_radius(u + t2 * eps)
+	var surf_n := (p1 - p0).cross(p2 - p0).normalized()
+	if surf_n.dot(u) < 0.0:
+		surf_n = -surf_n
+	return surf_n
+
+
+## Biome color at unit normal `n` and elevation `h`.
+func get_surface_color(n: Vector3, h: float) -> Color:
+	if is_star:
+		return color_peak
+	if id == "terra":
+		var dot_pad: float = n.normalized().dot(LAUNCHPAD_NORMAL)
+		if dot_pad > 0.9985:
+			return Color(0.24, 0.48, 0.22) # Space center green lawn
+		if has_ocean and h <= 0.6:
+			return color_low
+		var t: float = clampf(h / maxf(terrain_amp * 1.15, 1.0), 0.0, 1.0)
+		if t < 0.06:
+			return Color(0.76, 0.70, 0.52) # Coastal beach
+		elif t < 0.45:
+			return color_mid.lerp(color_high, (t - 0.06) / 0.39)
+		elif t < 0.78:
+			return color_high.lerp(color_peak, (t - 0.45) / 0.33)
+		return color_peak
+	else:
+		var t2: float = clampf((h + terrain_amp * 0.6) / maxf(terrain_amp * 1.4, 1.0), 0.0, 1.0)
+		if t2 < 0.35:
+			return color_low.lerp(color_mid, t2 / 0.35)
+		elif t2 < 0.75:
+			return color_mid.lerp(color_high, (t2 - 0.35) / 0.40)
+		return color_high.lerp(color_peak, (t2 - 0.75) / 0.25)
+
+
+## Atmospheric density (kg/m^3) at sea-level altitude `alt_m`.
+func get_atmo_density(alt_m: float) -> float:
+	if not has_atmosphere or alt_m >= atmo_height:
+		return 0.0
+	var clamped_alt := maxf(alt_m, 0.0)
+	var fade: float = clampf(1.0 - (clamped_alt / atmo_height), 0.0, 1.0)
+	return atmo_density_sl * exp(-clamped_alt / maxf(atmo_scale_height, 50.0)) * minf(fade * 4.0, 1.0)

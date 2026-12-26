@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/shaders/pbr_warning_emissive.gdshader" id="1_dvxry"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_dvxry")
+shader_parameter/emission_color = Color(0.16, 0.78, 0.96, 1)
+shader_parameter/emission_energy = 2.2
+shader_parameter/pulse_speed = 0.0
+shader_parameter/phase_offset = 0.0

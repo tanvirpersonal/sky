@@ -1,0 +1,134 @@
+{
+  "mod_steel_column": {
+    "collection": "Structural",
+    "folder": "structural",
+    "size_kb": 491.8,
+    "tris": 1352
+  },
+  "mod_wall_truss_bay": {
+    "collection": "Structural",
+    "folder": "structural",
+    "size_kb": 424.2,
+    "tris": 1040
+  },
+  "mod_roof_truss": {
+    "collection": "Structural",
+    "folder": "structural",
+    "size_kb": 430.6,
+    "tris": 1000
+  },
+  "mod_rear_wall": {
+    "collection": "Structural",
+    "folder": "structural",
+    "size_kb": 420.0,
+    "tris": 948
+  },
+  "mod_gantry_platform": {
+    "collection": "Platforms",
+    "folder": "platforms",
+    "size_kb": 426.6,
+    "tris": 668
+  },
+  "mod_wrap_platform": {
+    "collection": "Platforms",
+    "folder": "platforms",
+    "size_kb": 517.4,
+    "tris": 1752
+  },
+  "mod_elevator_shaft": {
+    "collection": "Platforms",
+    "folder": "platforms",
+    "size_kb": 698.9,
+    "tris": 3676
+  },
+  "mod_access_stair": {
+    "collection": "Platforms",
+    "folder": "platforms",
+    "size_kb": 395.8,
+    "tris": 1232
+  },
+  "mod_bridge_crane": {
+    "collection": "Cranes",
+    "folder": "cranes",
+    "size_kb": 452.8,
+    "tris": 1272
+  },
+  "mod_cantilever_jib": {
+    "collection": "Cranes",
+    "folder": "cranes",
+    "size_kb": 383.8,
+    "tris": 320
+  },
+  "mod_highbay_luminaire": {
+    "collection": "Lighting",
+    "folder": "lighting",
+    "size_kb": 271.5,
+    "tris": 512
+  },
+  "mod_warning_beacon": {
+    "collection": "Lighting",
+    "folder": "lighting",
+    "size_kb": 155.8,
+    "tris": 512
+  },
+  "mod_door_portal": {
+    "collection": "Doors",
+    "folder": "doors",
+    "size_kb": 219.2,
+    "tris": 352
+  },
+  "mod_sliding_door_panel": {
+    "collection": "Doors",
+    "folder": "doors",
+    "size_kb": 380.6,
+    "tris": 596
+  },
+  "mod_overhead_shutter": {
+    "collection": "Doors",
+    "folder": "doors",
+    "size_kb": 403.4,
+    "tris": 512
+  },
+  "mod_floor_slab": {
+    "collection": "Floor",
+    "folder": "floor",
+    "size_kb": 681.1,
+    "tris": 600
+  },
+  "mod_integration_turntable": {
+    "collection": "Floor",
+    "folder": "floor",
+    "size_kb": 548.1,
+    "tris": 3024
+  },
+  "mod_trench_grate": {
+    "collection": "Floor",
+    "folder": "floor",
+    "size_kb": 111.0,
+    "tris": 132
+  },
+  "mod_scissor_lift": {
+    "collection": "Props",
+    "folder": "props",
+    "size_kb": 480.1,
+    "tris": 1384
+  },
+  "mod_cable_duct_run": {
+    "collection": "Props",
+    "folder": "props",
+    "size_kb": 250.7,
+    "tris": 316
+  },
+  "mod_tool_station": {
+    "collection": "Props",
+    "folder": "props",
+    "size_kb": 285.7,
+    "tris": 856
+  },
+  "mod_exterior_facility": {
+    "collection": "Props",
+    "folder": "props",
+    "size_kb": 1355.5,
+    "tris": 13392
+  }
+}

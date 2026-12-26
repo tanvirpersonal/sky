@@ -1,0 +1,2420 @@
+extends Node3D
+
+## Professional Aerospace Vehicle Assembly Hangar & Build Mode Controller.
+## Preserves full vehicle assembly workflow while integrating modular `HangarEnvironment`,
+## 7 custom PBR industrial shaders, Low/Medium/High/Ultra quality presets, and upgraded aerospace UI.
+
+const SYM_MODES: Array[int] = [1, 2, 3, 4, 6, 8]
+const ENV_NAMES: Array[String] = ["Terra", "Vacuum", "Luna", "Ares", "Veridia", "Cryon"]
+
+enum BuildTool { PLACE = 1, MOVE = 2, ROTATE = 3, FOCUS = 4 }
+
+var blueprint: Dictionary = {}
+var undo_stack: Array[Dictionary] = []
+var redo_stack: Array[Dictionary] = []
+var next_uid: int = 200
+var next_sym_group: int = 800
+
+# 3D Scene Nodes
+var hangar_env: HangarEnvironment
+var camera: Camera3D
+var rocket_root: Node3D
+var ghost_root: Node3D
+var snap_nodes_root: Node3D
+var overlays_root: Node3D
+var gizmo_root: Node3D
+var part_nodes: Dictionary = {}   # uid -> Node3D
+var model_cache: Dictionary = {}  # path -> PackedScene
+var icon_cache: Dictionary = {}   # path -> Texture2D
+
+# Smooth Orbit Camera (framed inside the 26m x 36m x 28m High Bay looking out the open hangar doors!)
+var cam_yaw: float = 0.0
+var cam_pitch: float = -0.025
+var cam_dist: float = 17.2
+var cam_target := Vector3(0.0, 7.2, 0.0)
+var _cam_yaw_goal: float = 0.0
+var _cam_pitch_goal: float = -0.025
+var _cam_dist_goal: float = 17.2
+var _cam_target_goal := Vector3(0.0, 7.2, 0.0)
+var _rmb_down: bool = false
+var _mmb_down: bool = false
+var _rmb_dragged: bool = false
+var _rmb_down_pos := Vector2.ZERO
+
+# KSP Build State
+var current_tool: BuildTool = BuildTool.PLACE
+var active_category: String = "All"
+var search_text: String = ""
+var sym_index: int = 1            # Default 2x symmetry (cycles 1,2,3,4,6,8)
+var angle_snap: bool = true       # 15-degree KSP angle snap [C]
+var ref_env_index: int = 0        # Terra default
+
+# Held / Placing Part State
+var placing_part_id: String = ""
+var held_rot_offset := Vector3.ZERO
+var _current_placement_plan: Array[Dictionary] = [] # Computed live ghost transforms & parent links
+var _placement_valid: bool = false
+var _open_stack_nodes: Array[Dictionary] = []       # { pos, dir_up, radius, parent_uid, sym_group }
+
+# Selection, Gizmo Dragging & Tweakables
+var selected_uid: int = -1
+var preview_gear_down: bool = false
+var preview_solar_open: bool = false
+var show_com: bool = false
+var show_cot: bool = false
+var show_col: bool = false
+var _dragging_gizmo_axis: int = -1 # 0=X, 1=Y, 2=Z
+var _gizmo_drag_start_mouse := Vector2.ZERO
+var _gizmo_drag_start_pos := Vector3.ZERO
+
+# Materials
+var _ghost_valid_mat: StandardMaterial3D
+var _ghost_invalid_mat: StandardMaterial3D
+var _select_mat: StandardMaterial3D
+var _snap_node_mat: StandardMaterial3D
+var _snap_node_hot_mat: StandardMaterial3D
+
+# Overlays 3D
+var _com_marker: Node3D
+var _cot_marker: Node3D
+var _col_marker: Node3D
+
+# UI References
+var ui_root: Control
+var left_dock_rect: PanelContainer
+var right_dock_rect: PanelContainer
+var cat_buttons: Dictionary = {}
+var tool_buttons: Dictionary = {}
+var part_grid: GridContainer
+var search_edit: LineEdit
+var tooltip_panel: PanelContainer
+var tooltip_rtl: RichTextLabel
+var craft_name_edit: LineEdit
+var preset_menu_btn: MenuButton
+var load_menu_btn: MenuButton
+var cost_lbl: Label
+var sym_btn: Button
+var snap_btn: Button
+var com_btn: Button
+var cot_btn: Button
+var col_btn: Button
+var undo_btn: Button
+var redo_btn: Button
+var quality_btn: Button
+var env_btn: Button
+var com_coord_lbl: Label
+var col_coord_lbl: Label
+var sym_status_lbl: Label
+var stats_dv_val: Label
+var stats_mass_val: Label
+var stats_twr_val: Label
+var stats_parts_val: Label
+var stats_size_val: Label
+var stage_dv_box: VBoxContainer
+var staging_list_box: VBoxContainer
+var paw_panel: PanelContainer
+var paw_title_lbl: Label
+var paw_body_box: VBoxContainer
+var gizmo_bar: PanelContainer
+var gizmo_info_lbl: Label
+var toast_lbl: Label
+var _toast_timer: float = 0.0
+var _last_mouse_pos := Vector2(720, 450)
+
+
+func _ready() -> void:
+	SoundManager.stop_engine()
+	_setup_materials()
+	_setup_hangar_world()
+	_setup_3d_overlays()
+	_setup_ui()
+
+	if GameState.active_blueprint.is_empty():
+		blueprint = PartCatalog.get_presets()[0].duplicate(true)
+	else:
+		blueprint = GameState.active_blueprint.duplicate(true)
+
+	_ensure_blueprint_fields()
+	_sync_uid_counters()
+	craft_name_edit.text = blueprint.get("name", "Kerbal-X Explorer")
+	_rebuild_rocket_3d()
+	_rebuild_part_grid()
+	_frame_rocket(true)
+	_refresh_all_ui()
+	_show_toast("Vehicle Assembly Ready! Click any 3D part icon to snap onto green nodes or hull. Right-Click parts to tweak fuel/thrust!")
+
+
+# ---------------------------------------------------------------------------
+# Materials, Forward+ Hangar World, Lighting & 3D CoM/CoT/CoL Markers
+# ---------------------------------------------------------------------------
+
+func _setup_materials() -> void:
+	_ghost_valid_mat = StandardMaterial3D.new()
+	_ghost_valid_mat.albedo_color = Color(0.24, 0.96, 0.46, 0.52)
+	_ghost_valid_mat.emission_enabled = true
+	_ghost_valid_mat.emission = Color(0.18, 0.88, 0.38)
+	_ghost_valid_mat.emission_energy_multiplier = 0.85
+	_ghost_valid_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	_ghost_invalid_mat = StandardMaterial3D.new()
+	_ghost_invalid_mat.albedo_color = Color(1.0, 0.30, 0.22, 0.50)
+	_ghost_invalid_mat.emission_enabled = true
+	_ghost_invalid_mat.emission = Color(0.95, 0.22, 0.15)
+	_ghost_invalid_mat.emission_energy_multiplier = 0.85
+	_ghost_invalid_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	_select_mat = StandardMaterial3D.new()
+	_select_mat.albedo_color = Color(0.32, 0.90, 1.0, 0.24)
+	_select_mat.emission_enabled = true
+	_select_mat.emission = Color(0.26, 0.82, 1.0)
+	_select_mat.emission_energy_multiplier = 0.95
+	_select_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	_snap_node_mat = StandardMaterial3D.new()
+	_snap_node_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_snap_node_mat.albedo_color = Color(0.20, 0.96, 0.36, 0.72)
+	_snap_node_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+	_snap_node_hot_mat = StandardMaterial3D.new()
+	_snap_node_hot_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_snap_node_hot_mat.albedo_color = Color(0.65, 1.0, 0.45, 0.96)
+	_snap_node_hot_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+
+
+func _setup_hangar_world() -> void:
+	# Instantiate Modular Aerospace Vehicle Assembly Hangar (22 modular glTF assets + 7 custom PBR shaders!)
+	hangar_env = HangarEnvironment.new()
+	hangar_env.name = "ModularHangarEnvironment"
+	add_child(hangar_env)
+
+	rocket_root = Node3D.new()
+	rocket_root.name = "RocketRoot"
+	add_child(rocket_root)
+
+	snap_nodes_root = Node3D.new()
+	snap_nodes_root.name = "SnapNodesRoot"
+	add_child(snap_nodes_root)
+
+	ghost_root = Node3D.new()
+	ghost_root.name = "GhostRoot"
+	add_child(ghost_root)
+
+	overlays_root = Node3D.new()
+	overlays_root.name = "EngineeringOverlays"
+	add_child(overlays_root)
+
+	gizmo_root = Node3D.new()
+	gizmo_root.name = "TransformGizmo"
+	add_child(gizmo_root)
+
+	camera = Camera3D.new()
+	camera.name = "VABCamera"
+	camera.fov = 52.0
+	camera.near = 0.15
+	camera.far = 560.0
+	add_child(camera)
+	_apply_camera_immediate()
+
+
+func _setup_3d_overlays() -> void:
+	_com_marker = _build_overlay_ball(Color(0.98, 0.80, 0.12), "CoM", Vector3.ZERO)
+	_cot_marker = _build_overlay_ball(Color(0.96, 0.24, 0.86), "CoT", Vector3(0, -1.2, 0))
+	_col_marker = _build_overlay_ball(Color(0.22, 0.84, 1.0),  "CoL", Vector3(0,  1.1, 0))
+	overlays_root.add_child(_com_marker)
+	overlays_root.add_child(_cot_marker)
+	overlays_root.add_child(_col_marker)
+
+
+func _build_overlay_ball(col: Color, tag: String, arrow_vec: Vector3) -> Node3D:
+	var h := Node3D.new()
+	h.visible = false
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.28; sm.height = 0.56
+	mi.mesh = sm
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.no_depth_test = true
+	mat.albedo_color = col
+	mi.material_override = mat
+	h.add_child(mi)
+
+	# Crosshair axes
+	for ax in [Vector3(0.9, 0.04, 0.04), Vector3(0.04, 0.9, 0.04), Vector3(0.04, 0.04, 0.9)]:
+		var bar := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = ax
+		bar.mesh = bm
+		bar.material_override = mat
+		h.add_child(bar)
+
+	if arrow_vec.length() > 0.1:
+		var shaft := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.05; cm.bottom_radius = 0.05; cm.height = arrow_vec.length()
+		shaft.mesh = cm
+		shaft.position = arrow_vec * 0.5
+		shaft.material_override = mat
+		h.add_child(shaft)
+
+	var lbl := Label3D.new()
+	lbl.text = tag
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	lbl.font_size = 26
+	lbl.outline_size = 6
+	lbl.modulate = col
+	lbl.position = Vector3(0.45, 0.35, 0.0)
+	h.add_child(lbl)
+	return h
+
+
+func _rebuild_3d_gizmo() -> void:
+	for c in gizmo_root.get_children():
+		c.queue_free()
+	if selected_uid < 0 or (current_tool != BuildTool.MOVE and current_tool != BuildTool.ROTATE):
+		gizmo_root.visible = false
+		return
+	var entry := _find_part_entry(selected_uid)
+	if entry.is_empty():
+		gizmo_root.visible = false
+		return
+
+	gizmo_root.visible = true
+	var pa: Array = entry["pos"]
+	gizmo_root.position = Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
+
+	# Build Red (+X), Green (+Y), Blue (+Z) interactive 3D gizmo handles!
+	var axes := [
+		{"axis": 0, "dir": Vector3.RIGHT, "rot": Vector3(0, 0, -PI * 0.5), "col": Color(1.0, 0.25, 0.25)},
+		{"axis": 1, "dir": Vector3.UP,    "rot": Vector3.ZERO,             "col": Color(0.28, 0.96, 0.38)},
+		{"axis": 2, "dir": Vector3.BACK,  "rot": Vector3(PI * 0.5, 0, 0),  "col": Color(0.28, 0.62, 1.0)},
+	]
+	for ad in axes:
+		var arm := Node3D.new()
+		arm.rotation = ad["rot"]
+		gizmo_root.add_child(arm)
+
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.no_depth_test = true
+		mat.albedo_color = ad["col"]
+
+		var shaft := MeshInstance3D.new()
+		var cm := CylinderMesh.new()
+		cm.top_radius = 0.035; cm.bottom_radius = 0.035; cm.height = 1.15
+		shaft.mesh = cm
+		shaft.position.y = 0.58
+		shaft.material_override = mat
+		arm.add_child(shaft)
+
+		var tip := MeshInstance3D.new()
+		var cone := CylinderMesh.new()
+		cone.top_radius = 0.0; cone.bottom_radius = 0.11; cone.height = 0.28
+		tip.mesh = cone
+		tip.position.y = 1.25
+		tip.material_override = mat
+		arm.add_child(tip)
+
+		var sb := StaticBody3D.new()
+		sb.set_meta("gizmo_axis", int(ad["axis"]))
+		var cs := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = 0.16; cyl.height = 1.4
+		cs.shape = cyl
+		cs.position.y = 0.7
+		sb.add_child(cs)
+		arm.add_child(sb)
+
+
+# ---------------------------------------------------------------------------
+# Reference-Image KSP UI Layout (Top Bar, 4-Column 3D Icon Toolbox, Vessel Stats & Launch ▶)
+# ---------------------------------------------------------------------------
+
+func _setup_ui() -> void:
+	var layer := CanvasLayer.new()
+	add_child(layer)
+
+	ui_root = Control.new()
+	ui_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	layer.add_child(ui_root)
+
+	# ===================== 1. TOP KSP HEADER BAR =====================
+	var top_bar := PanelContainer.new()
+	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top_bar.offset_bottom = 50
+	top_bar.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.075, 0.10, 0.14, 0.97), Color(0.24, 0.34, 0.48, 0.9), 0, 1, 6))
+	ui_root.add_child(top_bar)
+
+	var top_h := HBoxContainer.new()
+	top_h.add_theme_constant_override("separation", 6)
+	top_bar.add_child(top_h)
+
+	# Active Warm-Amber Aerospace Build Mode Badge
+	var wrench_badge := Button.new()
+	wrench_badge.text = "🔧 Build"
+	UITheme.style_button(wrench_badge, Color(0.76, 0.50, 0.08), Color(1.0, 0.78, 0.28), Color(0.08, 0.08, 0.10), 6, 11, 5)
+	wrench_badge.pressed.connect(_set_build_tool.bind(BuildTool.PLACE))
+	top_h.add_child(wrench_badge)
+
+	# 4 KSP Gizmo Tool Pills ([1] Place, [2] Offset, [3] Rotate, [4] Focus)
+	var tool_defs := [
+		[BuildTool.PLACE,  "1: Place"],
+		[BuildTool.MOVE,   "2: Offset"],
+		[BuildTool.ROTATE, "3: Rotate"],
+		[BuildTool.FOCUS,  "4: Focus"],
+	]
+	for td in tool_defs:
+		var tb := Button.new()
+		tb.text = td[1]
+		tb.add_theme_font_size_override("font_size", 12)
+		tb.pressed.connect(_set_build_tool.bind(td[0]))
+		top_h.add_child(tb)
+		tool_buttons[td[0]] = tb
+
+	top_h.add_child(VSeparator.new())
+
+	undo_btn = Button.new(); undo_btn.text = "↶ Undo"; undo_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(undo_btn)
+	undo_btn.pressed.connect(_undo)
+	top_h.add_child(undo_btn)
+
+	redo_btn = Button.new(); redo_btn.text = "↷ Redo"; redo_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(redo_btn)
+	redo_btn.pressed.connect(_redo)
+	top_h.add_child(redo_btn)
+
+	var sp_l := Control.new(); sp_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_h.add_child(sp_l)
+
+	# Center Framed "Vehicle Assembly" Plaque + Craft Name Input!
+	var title_plaque := PanelContainer.new()
+	title_plaque.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.05, 0.07, 0.10, 0.95), Color(0.26, 0.38, 0.54, 0.85), 5, 1, 5))
+	top_h.add_child(title_plaque)
+	var tp_h := HBoxContainer.new()
+	tp_h.add_theme_constant_override("separation", 8)
+	title_plaque.add_child(tp_h)
+	tp_h.add_child(UITheme.make_label("Vehicle Assembly", 15, Color(0.92, 0.95, 1.0)))
+	tp_h.add_child(VSeparator.new())
+	craft_name_edit = LineEdit.new()
+	craft_name_edit.custom_minimum_size = Vector2(175, 28)
+	craft_name_edit.placeholder_text = "Craft Name"
+	craft_name_edit.text_changed.connect(func(t: String): blueprint["name"] = t)
+	tp_h.add_child(craft_name_edit)
+
+	var sp_r := Control.new(); sp_r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_h.add_child(sp_r)
+
+	# Graphics Quality Preset Selector (Low / Medium / High / Ultra)
+	quality_btn = Button.new()
+	quality_btn.text = "⚙ GFX: High"
+	quality_btn.tooltip_text = "Cycle Graphics Quality Preset: Low / Medium / High / Ultra"
+	quality_btn.add_theme_font_size_override("font_size", 12)
+	UITheme.style_button(quality_btn, Color(0.13, 0.19, 0.28), Color(0.32, 0.52, 0.76))
+	quality_btn.pressed.connect(_on_cycle_quality)
+	top_h.add_child(quality_btn)
+
+	# Craft File Actions: Stock Designs Dropdown, New, Save, Load
+	preset_menu_btn = MenuButton.new()
+	preset_menu_btn.text = "Stock Designs ▾"
+	preset_menu_btn.flat = false
+	UITheme.style_button(preset_menu_btn, Color(0.14, 0.24, 0.36), Color(0.36, 0.62, 0.90))
+	var pm := preset_menu_btn.get_popup()
+	var presets := PartCatalog.get_presets()
+	for i in range(presets.size()):
+		pm.add_item(presets[i]["name"], i)
+	pm.id_pressed.connect(_on_load_preset)
+	top_h.add_child(preset_menu_btn)
+
+	var new_btn := Button.new(); new_btn.text = "New"
+	UITheme.style_button(new_btn, Color(0.24, 0.14, 0.15), Color(0.68, 0.32, 0.32))
+	new_btn.pressed.connect(_on_new_craft)
+	top_h.add_child(new_btn)
+
+	var save_btn := Button.new(); save_btn.text = "Save"
+	UITheme.style_button(save_btn, Color(0.13, 0.24, 0.32), Color(0.34, 0.66, 0.88))
+	save_btn.pressed.connect(_on_save_craft)
+	top_h.add_child(save_btn)
+
+	load_menu_btn = MenuButton.new(); load_menu_btn.text = "Load ▾"; load_menu_btn.flat = false
+	UITheme.style_button(load_menu_btn, Color(0.13, 0.24, 0.32), Color(0.34, 0.66, 0.88))
+	load_menu_btn.about_to_popup.connect(_populate_saved_menu)
+	load_menu_btn.get_popup().id_pressed.connect(_on_load_saved_item)
+	top_h.add_child(load_menu_btn)
+
+	# ===================== 2. LEFT PART TOOLBOX (4-COLUMN 3D ICON GRID!) =====================
+	left_dock_rect = PanelContainer.new()
+	left_dock_rect.anchor_top = 0.0
+	left_dock_rect.anchor_bottom = 1.0
+	left_dock_rect.offset_left = 6
+	left_dock_rect.offset_top = 56
+	left_dock_rect.offset_right = 324
+	left_dock_rect.offset_bottom = -38
+	left_dock_rect.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.085, 0.11, 0.155, 0.95), Color(0.25, 0.35, 0.48, 0.9), 8, 1, 8))
+	ui_root.add_child(left_dock_rect)
+
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 6)
+	left_dock_rect.add_child(lv)
+
+	# Category Filter Icon Strip (9 tabs in 3x3 or compact 9-pill row)
+	var cat_grid := GridContainer.new()
+	cat_grid.columns = 3
+	cat_grid.add_theme_constant_override("h_separation", 4)
+	cat_grid.add_theme_constant_override("v_separation", 4)
+	lv.add_child(cat_grid)
+	for cdef in PartCatalog.CATEGORIES:
+		var cid: String = cdef["id"]
+		var cb := Button.new()
+		cb.text = "%s %s" % [cdef["icon"], cid]
+		cb.tooltip_text = cdef["label"]
+		cb.add_theme_font_size_override("font_size", 11)
+		cb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		cb.pressed.connect(_on_select_category.bind(cid))
+		cat_grid.add_child(cb)
+		cat_buttons[cid] = cb
+
+	# Instant Search Filter
+	search_edit = LineEdit.new()
+	search_edit.placeholder_text = "🔍 Search 27 parts (tank, engine, leg, heavy...)"
+	search_edit.clear_button_enabled = true
+	search_edit.add_theme_font_size_override("font_size", 12)
+	search_edit.text_changed.connect(func(q: String): search_text = q; _rebuild_part_grid())
+	lv.add_child(search_edit)
+
+	# 4-Column 3D Icon Grid Scroll Area (Matches Reference Image!)
+	var p_scroll := ScrollContainer.new()
+	p_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	p_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	lv.add_child(p_scroll)
+
+	part_grid = GridContainer.new()
+	part_grid.columns = 4
+	part_grid.add_theme_constant_override("h_separation", 6)
+	part_grid.add_theme_constant_override("v_separation", 6)
+	part_grid.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	p_scroll.add_child(part_grid)
+
+	# Bottom Left KSP Engineering Footer: Funds Box + Symmetry [X] + Angle Snap [C] + CoM/CoT/CoL!
+	lv.add_child(HSeparator.new())
+
+	var foot_row1 := HBoxContainer.new()
+	foot_row1.add_theme_constant_override("separation", 6)
+	lv.add_child(foot_row1)
+
+	# Digital Funds / Cost Display matching `43,750` in Reference Image!
+	var cost_box := PanelContainer.new()
+	cost_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cost_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.04, 0.06, 0.09, 0.96), Color(0.32, 0.56, 0.30, 0.85), 5, 1, 5))
+	foot_row1.add_child(cost_box)
+	cost_lbl = UITheme.make_label("₡ 0", 14, Color(0.72, 0.98, 0.56), HORIZONTAL_ALIGNMENT_RIGHT)
+	cost_box.add_child(cost_lbl)
+
+	sym_btn = Button.new()
+	sym_btn.custom_minimum_size = Vector2(68, 32)
+	sym_btn.tooltip_text = "Cycle Radial Symmetry [X]"
+	sym_btn.pressed.connect(_cycle_symmetry)
+	foot_row1.add_child(sym_btn)
+
+	snap_btn = Button.new()
+	snap_btn.custom_minimum_size = Vector2(72, 32)
+	snap_btn.tooltip_text = "Toggle 15° Angle Snap [C]"
+	snap_btn.pressed.connect(_toggle_angle_snap)
+	foot_row1.add_child(snap_btn)
+
+	# CoM / CoT / CoL + Preview Gear/Solar Row
+	var foot_row2 := HBoxContainer.new()
+	foot_row2.add_theme_constant_override("separation", 4)
+	lv.add_child(foot_row2)
+
+	com_btn = Button.new(); com_btn.text = "● CoM"; com_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	com_btn.add_theme_font_size_override("font_size", 11)
+	com_btn.pressed.connect(func(): show_com = not show_com; _refresh_overlays())
+	foot_row2.add_child(com_btn)
+
+	cot_btn = Button.new(); cot_btn.text = "▼ CoT"; cot_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cot_btn.add_theme_font_size_override("font_size", 11)
+	cot_btn.pressed.connect(func(): show_cot = not show_cot; _refresh_overlays())
+	foot_row2.add_child(cot_btn)
+
+	col_btn = Button.new(); col_btn.text = "▲ CoL"; col_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col_btn.add_theme_font_size_override("font_size", 11)
+	col_btn.pressed.connect(func(): show_col = not show_col; _refresh_overlays())
+	foot_row2.add_child(col_btn)
+
+	var gear_prev_btn := Button.new(); gear_prev_btn.text = "Gear/Solar"; gear_prev_btn.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(gear_prev_btn, Color(0.13, 0.20, 0.28), Color(0.28, 0.45, 0.65), Color(0.88, 0.94, 1.0), 5, 6, 4)
+	gear_prev_btn.pressed.connect(_toggle_deploy_preview)
+	foot_row2.add_child(gear_prev_btn)
+
+	# Floating Hover Part Specs Tooltip (appears right next to left toolbox when hovering any part icon!)
+	tooltip_panel = PanelContainer.new()
+	tooltip_panel.offset_left = 332
+	tooltip_panel.offset_top = 120
+	tooltip_panel.offset_right = 615
+	tooltip_panel.offset_bottom = 325
+	tooltip_panel.visible = false
+	tooltip_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tooltip_panel.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.06, 0.085, 0.13, 0.97), Color(0.38, 0.68, 0.98, 0.92), 8, 1, 10))
+	ui_root.add_child(tooltip_panel)
+
+	tooltip_rtl = RichTextLabel.new()
+	tooltip_rtl.bbcode_enabled = true
+	tooltip_rtl.fit_content = true
+	tooltip_rtl.scroll_active = false
+	tooltip_rtl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tooltip_rtl.add_theme_font_size_override("normal_font_size", 12)
+	tooltip_panel.add_child(tooltip_rtl)
+
+	# ===================== 3. RIGHT DOCK: VESSEL STATS + STAGING + GOLDEN LAUNCH ▶ =====================
+	right_dock_rect = PanelContainer.new()
+	right_dock_rect.anchor_left = 1.0
+	right_dock_rect.anchor_right = 1.0
+	right_dock_rect.anchor_top = 0.0
+	right_dock_rect.anchor_bottom = 1.0
+	right_dock_rect.offset_left = -292
+	right_dock_rect.offset_top = 56
+	right_dock_rect.offset_right = -6
+	right_dock_rect.offset_bottom = -38
+	right_dock_rect.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.085, 0.11, 0.155, 0.95), Color(0.25, 0.35, 0.48, 0.9), 8, 1, 10))
+	ui_root.add_child(right_dock_rect)
+
+	var rv := VBoxContainer.new()
+	rv.add_theme_constant_override("separation", 8)
+	right_dock_rect.add_child(rv)
+
+	# --- VESSEL STATS CARD (Exact layout match to Reference Image!) ---
+	var stats_card := PanelContainer.new()
+	stats_card.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.06, 0.08, 0.12, 0.94), Color(0.24, 0.36, 0.52, 0.8), 7, 1, 10))
+	rv.add_child(stats_card)
+
+	var sv := VBoxContainer.new()
+	sv.add_theme_constant_override("separation", 6)
+	stats_card.add_child(sv)
+
+	var sh_row := HBoxContainer.new()
+	sv.add_child(sh_row)
+	var st_title := UITheme.make_label("Vessel Summary", 15, Color(0.95, 0.97, 1.0))
+	st_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sh_row.add_child(st_title)
+
+	env_btn = Button.new()
+	env_btn.text = "🌍 Terra"
+	env_btn.tooltip_text = "Click to check TWR & Isp on Luna, Ares, Veridia, Cryon, or Vacuum!"
+	env_btn.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(env_btn, Color(0.13, 0.24, 0.38), Color(0.35, 0.65, 0.95), Color(0.85, 0.95, 1.0), 4, 7, 2)
+	env_btn.pressed.connect(_cycle_ref_env)
+	sh_row.add_child(env_btn)
+
+	sv.add_child(HSeparator.new())
+
+	stats_dv_val    = _add_stat_row(sv, "Delta-v",    "0 m/s")
+	stats_mass_val  = _add_stat_row(sv, "Wet Mass",   "0.0 t")
+	stats_twr_val   = _add_stat_row(sv, "TWR (SL)",   "0.00")
+	stats_parts_val = _add_stat_row(sv, "Part Count", "0")
+	stats_size_val  = _add_stat_row(sv, "Dimensions", "0.0m × 0.0m")
+
+	# Compact per-stage Δv breakdown bars
+	stage_dv_box = VBoxContainer.new()
+	stage_dv_box.add_theme_constant_override("separation", 3)
+	sv.add_child(stage_dv_box)
+
+	# --- KSP STAGING SEQUENCE EDITOR ---
+	var stg_hdr := HBoxContainer.new()
+	rv.add_child(stg_hdr)
+	var stg_lbl := UITheme.make_label("Staging Sequence", 14, Color(0.92, 0.95, 1.0))
+	stg_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	stg_hdr.add_child(stg_lbl)
+
+	var auto_b := Button.new()
+	auto_b.text = "Auto-Stage"
+	auto_b.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(auto_b, Color(0.15, 0.26, 0.40), Color(0.38, 0.68, 0.96), Color.WHITE, 4, 7, 3)
+	auto_b.pressed.connect(_auto_stage_rocket.bind(false))
+	stg_hdr.add_child(auto_b)
+
+	var stg_scroll := ScrollContainer.new()
+	stg_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	rv.add_child(stg_scroll)
+
+	staging_list_box = VBoxContainer.new()
+	staging_list_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	staging_list_box.add_theme_constant_override("separation", 5)
+	stg_scroll.add_child(staging_list_box)
+
+	# --- GOLDEN-AMBER AEROSPACE `🚀 ASSEMBLE / LAUNCH ▶` BUTTON ---
+	var launch_btn := Button.new()
+	launch_btn.text = "🚀  ASSEMBLE / LAUNCH  ▶"
+	launch_btn.custom_minimum_size = Vector2(0, 46)
+	launch_btn.add_theme_font_size_override("font_size", 15)
+	UITheme.style_golden_launch_button(launch_btn)
+	launch_btn.pressed.connect(_on_launch_pressed)
+	rv.add_child(launch_btn)
+
+	# ===================== 4. PART ACTION WINDOW (PAW — RIGHT-CLICK TWEAKABLES!) =====================
+	paw_panel = PanelContainer.new()
+	paw_panel.custom_minimum_size = Vector2(268, 0)
+	paw_panel.visible = false
+	paw_panel.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.065, 0.095, 0.145, 0.97), Color(0.94, 0.72, 0.20, 0.92), 8, 1, 10))
+	ui_root.add_child(paw_panel)
+
+	var paw_v := VBoxContainer.new()
+	paw_v.add_theme_constant_override("separation", 6)
+	paw_panel.add_child(paw_v)
+
+	var paw_top := HBoxContainer.new()
+	paw_v.add_child(paw_top)
+	paw_title_lbl = UITheme.make_label("Part Tweakables", 13, Color(1.0, 0.84, 0.35))
+	paw_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	paw_top.add_child(paw_title_lbl)
+	var paw_close := Button.new(); paw_close.text = "✕"; paw_close.add_theme_font_size_override("font_size", 11)
+	UITheme.style_button(paw_close, Color(0.25, 0.14, 0.15), Color(0.65, 0.30, 0.30), Color.WHITE, 4, 6, 2)
+	paw_close.pressed.connect(func(): paw_panel.visible = false)
+	paw_top.add_child(paw_close)
+
+	paw_v.add_child(HSeparator.new())
+	paw_body_box = VBoxContainer.new()
+	paw_body_box.add_theme_constant_override("separation", 6)
+	paw_v.add_child(paw_body_box)
+
+	# ===================== 5. FLOATING CoM/CoL TELEMETRY BAR + FULL-WIDTH NAVIGATION HINTS =====================
+	gizmo_bar = PanelContainer.new()
+	gizmo_bar.anchor_left = 0.5
+	gizmo_bar.anchor_right = 0.5
+	gizmo_bar.anchor_top = 1.0
+	gizmo_bar.anchor_bottom = 1.0
+	gizmo_bar.offset_left = -285
+	gizmo_bar.offset_right = 285
+	gizmo_bar.offset_top = -82
+	gizmo_bar.offset_bottom = -42
+	gizmo_bar.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.055, 0.08, 0.125, 0.92), Color(0.24, 0.36, 0.52, 0.85), 7, 1, 6))
+	ui_root.add_child(gizmo_bar)
+
+	var gb_h := HBoxContainer.new()
+	gb_h.alignment = BoxContainer.ALIGNMENT_CENTER
+	gb_h.add_theme_constant_override("separation", 14)
+	gizmo_bar.add_child(gb_h)
+
+	com_coord_lbl = UITheme.make_label("◎ Center of Mass: (0.00, 0.00, 0.00) m", 11, Color(0.55, 0.95, 0.65))
+	gb_h.add_child(com_coord_lbl)
+	gb_h.add_child(VSeparator.new())
+	col_coord_lbl = UITheme.make_label("▲ Center of Lift: (0.00, 0.00, 0.00) m", 11, Color(0.52, 0.86, 1.0))
+	gb_h.add_child(col_coord_lbl)
+	gb_h.add_child(VSeparator.new())
+	sym_status_lbl = UITheme.make_label("✦ Symmetry: 2x (OK)", 11, Color(0.62, 0.98, 0.62))
+	gb_h.add_child(sym_status_lbl)
+
+	# Bottom Full-Width Aerospace Navigation Hints Footer
+	var nav_footer := PanelContainer.new()
+	nav_footer.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	nav_footer.offset_top = -32
+	nav_footer.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.045, 0.065, 0.095, 0.97), Color(0.20, 0.28, 0.40, 0.85), 0, 1, 4))
+	ui_root.add_child(nav_footer)
+
+	var nf_h := HBoxContainer.new()
+	nf_h.alignment = BoxContainer.ALIGNMENT_CENTER
+	nf_h.add_theme_constant_override("separation", 18)
+	nav_footer.add_child(nf_footer_label(nf_h))
+
+	var toast_box := PanelContainer.new()
+	toast_box.anchor_left = 0.5
+	toast_box.anchor_right = 0.5
+	toast_box.offset_left = -315
+	toast_box.offset_right = 315
+	toast_box.offset_top = 56
+	toast_box.offset_bottom = 82
+	toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.05, 0.075, 0.115, 0.84), Color(0.26, 0.40, 0.58, 0.65), 6, 1, 4))
+	ui_root.add_child(toast_box)
+
+	toast_lbl = UITheme.make_label("", 11, Color(0.95, 0.92, 0.80), HORIZONTAL_ALIGNMENT_CENTER)
+	toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_box.add_child(toast_lbl)
+
+
+func nf_footer_label(nf_h: HBoxContainer) -> Control:
+	gizmo_info_lbl = UITheme.make_label(
+		"🖱 [MMB / W·S] Pan View     🖱 [Scroll] Zoom     🖱 [LMB] Select / Snap Part     [2] Drag Gizmo     🖱 [RMB] Orbit View / Tweak Part     [X] Symmetry     [C] 15° Snap     [Ctrl+Z] Undo",
+		11, Color(0.74, 0.83, 0.94), HORIZONTAL_ALIGNMENT_CENTER
+	)
+	nf_h.add_child(gizmo_info_lbl)
+	return nf_h
+
+
+func _add_stat_row(parent: VBoxContainer, key_txt: String, val_txt: String) -> Label:
+	var row := HBoxContainer.new()
+	parent.add_child(row)
+	var kl := UITheme.make_label(key_txt, 13, Color(0.66, 0.75, 0.86))
+	kl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(kl)
+	var vl := UITheme.make_label(val_txt, 14, Color(0.96, 0.98, 1.0), HORIZONTAL_ALIGNMENT_RIGHT)
+	row.add_child(vl)
+	return vl
+
+
+# ---------------------------------------------------------------------------
+# 4-Column 3D Icon Grid & Hover Tooltip
+# ---------------------------------------------------------------------------
+
+func _load_icon(path: String) -> Texture2D:
+	if not icon_cache.has(path):
+		if ResourceLoader.exists(path):
+			icon_cache[path] = load(path)
+		else:
+			icon_cache[path] = null
+	return icon_cache[path]
+
+
+func _rebuild_part_grid() -> void:
+	for cid in cat_buttons:
+		var cb: Button = cat_buttons[cid]
+		if cid == active_category:
+			UITheme.style_button(cb, Color(0.72, 0.48, 0.08), Color(1.0, 0.78, 0.28), Color(0.08, 0.08, 0.10), 5, 5, 4)
+		else:
+			UITheme.style_button(cb, Color(0.11, 0.15, 0.21), Color(0.22, 0.31, 0.44), Color(0.78, 0.85, 0.94), 5, 5, 4)
+
+	for c in part_grid.get_children():
+		c.queue_free()
+
+	var filtered := PartCatalog.get_parts_filtered(active_category, search_text)
+	for p in filtered:
+		var pid: String = p["id"]
+		var is_held: bool = (placing_part_id == pid)
+
+		var tile := Button.new()
+		tile.custom_minimum_size = Vector2(68, 72)
+		tile.clip_contents = true
+		var bg_c := Color(0.16, 0.36, 0.56, 0.98) if is_held else Color(0.13, 0.17, 0.23, 0.96)
+		var bd_c := Color(0.45, 0.92, 1.0, 1.0) if is_held else Color(0.26, 0.35, 0.47, 0.90)
+		UITheme.style_button(tile, bg_c, bd_c, Color.WHITE, 6, 2, 2)
+		tile.pressed.connect(_on_tile_clicked.bind(pid))
+		tile.mouse_entered.connect(_show_part_tooltip.bind(p, tile))
+		tile.mouse_exited.connect(_hide_part_tooltip)
+		part_grid.add_child(tile)
+
+		# 3D Studio Thumbnail Texture inside the tile!
+		var tex := _load_icon(p["icon"])
+		if tex != null:
+			var tr := TextureRect.new()
+			tr.texture = tex
+			tr.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+			tr.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+			tr.set_anchors_preset(Control.PRESET_FULL_RECT)
+			tr.offset_left = 3; tr.offset_top = 2; tr.offset_right = -3; tr.offset_bottom = -13
+			tr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			tile.add_child(tr)
+
+		# Subtle short label at bottom of square slot
+		var cap := Label.new()
+		cap.text = p["short_name"]
+		cap.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+		cap.offset_top = -14
+		cap.offset_bottom = -1
+		cap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cap.clip_text = true
+		cap.add_theme_font_size_override("font_size", 9)
+		cap.add_theme_color_override("font_color", Color(0.84, 0.90, 0.98))
+		cap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tile.add_child(cap)
+
+
+func _show_part_tooltip(p: Dictionary, tile: Control) -> void:
+	var size_tag := "Radial"
+	if p.get("attach_mode") == "stack":
+		var r: float = float(p.get("radius", 0.625))
+		size_tag = "1.875m Heavy" if r > 0.8 else ("0.625m Small" if r < 0.45 else "1.25m Standard")
+
+	var txt := "[b][color=#7ad4ff]%s[/color][/b]\n" % p["name"]
+	txt += "[color=#889db8]%s  •  %s[/color]\n" % [p.get("mfr", "Kerbal Space"), size_tag]
+	txt += "[color=#8ef57a]Cost: ₡ %d[/color]   |   [color=#dce8f8]Dry Mass: %.2f t[/color]\n" % [int(p.get("cost", 0)), float(p["dry_mass"])]
+	if float(p.get("fuel_mass", 0.0)) > 0.0:
+		txt += "[color=#ffb85c]Propellant: %.2f t (%s)[/color]\n" % [float(p["fuel_mass"]), str(p["fuel_type"]).capitalize()]
+	if float(p.get("thrust_kn", 0.0)) > 0.0:
+		txt += "[color=#ff8855]Thrust: %.0f kN[/color]   |   [color=#ffd866]Isp: %.0fs (ASL) – %.0fs (Vac)[/color]\n" % [
+			float(p["thrust_kn"]), float(p["isp_atm"]), float(p["isp_vac"])
+		]
+	if float(p.get("torque", 0.0)) > 0.0:
+		txt += "[color=#f5d76e]SAS / RCS Torque: %.1f kN·m[/color]\n" % float(p["torque"])
+	txt += "\n[color=#b8cae0]%s[/color]" % p["desc"]
+	tooltip_rtl.text = txt
+	var gy: float = clampf(tile.global_position.y - 10.0, 62.0, get_viewport().get_visible_rect().size.y - 220.0)
+	tooltip_panel.position = Vector2(330.0, gy)
+	tooltip_panel.visible = true
+
+
+func _hide_part_tooltip() -> void:
+	if tooltip_panel != null:
+		tooltip_panel.visible = false
+
+
+# ---------------------------------------------------------------------------
+# KSP Green Snap Nodes + Surface Raycast Snapping + Symmetry Mirroring!
+# ---------------------------------------------------------------------------
+
+func _on_tile_clicked(part_id: String) -> void:
+	SoundManager.play_sfx("click", -9.0)
+	if placing_part_id == part_id:
+		# Second click cancels holding
+		_cancel_placing()
+		return
+	current_tool = BuildTool.PLACE
+	placing_part_id = part_id
+	held_rot_offset = Vector3.ZERO
+	selected_uid = -1
+	paw_panel.visible = false
+	_rebuild_3d_gizmo()
+	_rebuild_open_stack_nodes()
+	_rebuild_part_grid()
+	_refresh_tool_buttons()
+	_update_ghost_from_mouse(_last_mouse_pos)
+	var def := PartCatalog.get_part(part_id)
+	_show_toast("Holding %s — Move onto green stack node or rocket hull & Left-Click to attach! ([Esc] cancel, [X] symmetry, [Q/E] rotate)" % def["name"])
+
+
+func _cancel_placing() -> void:
+	placing_part_id = ""
+	_current_placement_plan.clear()
+	_placement_valid = false
+	_clear_children(ghost_root)
+	_clear_children(snap_nodes_root)
+	_rebuild_part_grid()
+
+
+## Discovers every unoccupied top & bottom stack node across the entire rocket (including side tanks!)
+func _rebuild_open_stack_nodes() -> void:
+	_clear_children(snap_nodes_root)
+	_open_stack_nodes.clear()
+	if placing_part_id == "":
+		return
+	var held_def := PartCatalog.get_part(placing_part_id)
+	if held_def.is_empty():
+		return
+
+	var bp_parts: Array = blueprint.get("parts", [])
+	# Collect existing node centers to check occupancy
+	var all_centers: Array[Dictionary] = []
+	for e in bp_parts:
+		var ed := PartCatalog.get_part(e["type"])
+		if ed.is_empty():
+			continue
+		var pa: Array = e["pos"]
+		all_centers.append({
+			"uid": int(e["uid"]),
+			"pos": Vector3(float(pa[0]), float(pa[1]), float(pa[2])),
+			"hh": float(ed["height"]) * 0.5,
+			"def": ed,
+			"sym_group": int(e.get("sym_group", -1)),
+		})
+
+	for info in all_centers:
+		var ed: Dictionary = info["def"]
+		var cpos: Vector3 = info["pos"]
+		var hh: float = info["hh"]
+
+		if ed.get("has_top_node", false):
+			var top_pt := cpos + Vector3(0.0, hh, 0.0)
+			if not _is_stack_point_occupied(top_pt, info["uid"], all_centers):
+				var nr: float = float(ed.get("top_radius", ed.get("radius", 0.625)))
+				var marker := _spawn_green_node_sphere(top_pt, nr)
+				_open_stack_nodes.append({
+					"pos": top_pt, "dir_up": 1, "radius": nr,
+					"parent_uid": info["uid"], "sym_group": info["sym_group"],
+					"marker": marker,
+				})
+
+		if ed.get("has_bottom_node", false):
+			var bot_pt := cpos - Vector3(0.0, hh, 0.0)
+			if not _is_stack_point_occupied(bot_pt, info["uid"], all_centers):
+				var nr2: float = float(ed.get("bottom_radius", ed.get("radius", 0.625)))
+				var marker2 := _spawn_green_node_sphere(bot_pt, nr2)
+				_open_stack_nodes.append({
+					"pos": bot_pt, "dir_up": -1, "radius": nr2,
+					"parent_uid": info["uid"], "sym_group": info["sym_group"],
+					"marker": marker2,
+				})
+
+
+func _is_stack_point_occupied(pt: Vector3, self_uid: int, all_centers: Array[Dictionary]) -> bool:
+	for other in all_centers:
+		if other["uid"] == self_uid:
+			continue
+		var od: Dictionary = other["def"]
+		if od.get("attach_mode") != "stack":
+			continue
+		var opos: Vector3 = other["pos"]
+		var ohh: float = other["hh"]
+		if absf(opos.x - pt.x) < 0.18 and absf(opos.z - pt.z) < 0.18:
+			if pt.distance_to(opos + Vector3(0, ohh, 0)) < 0.14 or pt.distance_to(opos - Vector3(0, ohh, 0)) < 0.14:
+				return true
+	return false
+
+
+func _spawn_green_node_sphere(pos: Vector3, node_radius: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	var r: float = clampf(node_radius * 0.30, 0.13, 0.28)
+	sm.radius = r; sm.height = r * 2.0
+	sm.radial_segments = 16; sm.rings = 8
+	mi.mesh = sm
+	mi.position = pos
+	mi.material_override = _snap_node_mat
+	snap_nodes_root.add_child(mi)
+	return mi
+
+
+## Computes live KSP snap placement plan (Stack Node magnetic snap OR Radial Surface Raycast!)
+func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
+	_clear_children(ghost_root)
+	_current_placement_plan.clear()
+	_placement_valid = false
+
+	if placing_part_id == "" or camera == null:
+		return
+	var def := PartCatalog.get_part(placing_part_id)
+	if def.is_empty():
+		return
+
+	# Reset green node highlights
+	for nd in _open_stack_nodes:
+		if is_instance_valid(nd["marker"]):
+			nd["marker"].material_override = _snap_node_mat
+
+	# If rocket is completely empty, place root part at (0, 3.0, 0)
+	if blueprint.get("parts", []).is_empty():
+		_current_placement_plan.append({
+			"type": placing_part_id,
+			"pos": Vector3(0.0, 3.0, 0.0),
+			"rot": held_rot_offset,
+			"parent_uid": -1,
+			"attach_kind": "stack",
+		})
+		_placement_valid = true
+		_spawn_ghosts_from_plan()
+		return
+
+	# 1. Check Magnetic Green Stack Node Snapping first (if held part has top or bottom stack node)
+	var can_stack_top: bool = def.get("has_bottom_node", false) # Snaps onto an upward-facing top node!
+	var can_stack_bot: bool = def.get("has_top_node", false)    # Snaps onto a downward-facing bottom node!
+	var best_node: Dictionary = {}
+	var best_px_dist: float = 56.0 # Magnetic pixel snap radius!
+
+	if can_stack_top or can_stack_bot:
+		for nd in _open_stack_nodes:
+			var npos: Vector3 = nd["pos"]
+			if camera.is_position_behind(npos):
+				continue
+			if int(nd["dir_up"]) == 1 and not can_stack_top:
+				continue
+			if int(nd["dir_up"]) == -1 and not can_stack_bot:
+				continue
+			var sp := camera.unproject_position(npos)
+			var d_px: float = sp.distance_to(screen_pos)
+			if d_px < best_px_dist:
+				best_px_dist = d_px
+				best_node = nd
+
+	if not best_node.is_empty():
+		if is_instance_valid(best_node["marker"]):
+			best_node["marker"].material_override = _snap_node_hot_mat
+		var hh: float = float(def["height"]) * 0.5
+		var dir_s: float = float(best_node["dir_up"])
+		var target_pos: Vector3 = best_node["pos"] + Vector3(0.0, dir_s * hh, 0.0)
+
+		# Automatic Symmetry Mirroring if snapping onto a symmetric Side Booster Tank!
+		var p_sg: int = int(best_node["sym_group"])
+		if p_sg >= 0:
+			for sib in blueprint.get("parts", []):
+				if int(sib.get("sym_group", -1)) == p_sg:
+					var sdef := PartCatalog.get_part(sib["type"])
+					var spa: Array = sib["pos"]
+					var spos := Vector3(float(spa[0]), float(spa[1]), float(spa[2]))
+					var shh: float = float(sdef["height"]) * 0.5
+					var s_node_pt := spos + Vector3(0.0, dir_s * shh, 0.0)
+					_current_placement_plan.append({
+						"type": placing_part_id,
+						"pos": s_node_pt + Vector3(0.0, dir_s * hh, 0.0),
+						"rot": Vector3(held_rot_offset.x, float(sib.get("rot_y", 0.0)) + held_rot_offset.y, held_rot_offset.z),
+						"parent_uid": int(sib["uid"]),
+						"attach_kind": "stack",
+					})
+		else:
+			_current_placement_plan.append({
+				"type": placing_part_id,
+				"pos": target_pos,
+				"rot": held_rot_offset,
+				"parent_uid": int(best_node["parent_uid"]),
+				"attach_kind": "stack",
+			})
+		_placement_valid = true
+		_spawn_ghosts_from_plan()
+		return
+
+	# 2. Check Instant Analytical Radial / Surface Raycast onto any existing rocket hull or Radial Decoupler!
+	if def.get("surface_attach", false):
+		var hit_info := _raycast_parts_analytical(screen_pos)
+		if int(hit_info["uid"]) >= 0:
+			var hit_uid: int = int(hit_info["uid"])
+			var parent_entry := _find_part_entry(hit_uid)
+			if not parent_entry.is_empty():
+				var pdef := PartCatalog.get_part(parent_entry["type"])
+				if pdef.get("allow_surface_children", true):
+					_build_radial_surface_plan(def, parent_entry, pdef, hit_info["position"])
+					_placement_valid = _current_placement_plan.size() > 0
+					_spawn_ghosts_from_plan()
+					return
+
+	# 3. Friendly Fallback Preview near cursor ray so player always sees the 3D part in hand!
+	var ro2 := camera.project_ray_origin(screen_pos)
+	var rd2 := camera.project_ray_normal(screen_pos)
+	var cam_fwd := -camera.global_transform.basis.z
+	var plane_n := Vector3(cam_fwd.x, 0.0, cam_fwd.z).normalized()
+	if plane_n.length() < 0.01:
+		plane_n = Vector3.BACK
+	var denom: float = rd2.dot(plane_n)
+	var hover_pt := Vector3(0, 4, 0)
+	if absf(denom) > 1e-4:
+		var t: float = (cam_target - ro2).dot(plane_n) / denom
+		if t > 0.5:
+			hover_pt = ro2 + rd2 * t
+
+	_current_placement_plan.append({
+		"type": placing_part_id,
+		"pos": hover_pt,
+		"rot": held_rot_offset,
+		"parent_uid": -1,
+		"attach_kind": "floating",
+	})
+	_placement_valid = false # Shows red/orange ghost until touching a green node or hull!
+	_spawn_ghosts_from_plan()
+
+
+func _build_radial_surface_plan(def: Dictionary, parent_entry: Dictionary, pdef: Dictionary, hit_pos: Vector3) -> void:
+	var sym_count: int = SYM_MODES[sym_index]
+	var ppa: Array = parent_entry["pos"]
+	var ppos := Vector3(float(ppa[0]), float(ppa[1]), float(ppa[2]))
+	var phh: float = float(pdef["height"]) * 0.5
+	var clamped_y: float = clampf(snappedf(hit_pos.y, 0.05), ppos.y - phh + 0.12, ppos.y + phh - 0.12)
+
+	# Case A: Attaching a Side Fuel Tank or SRB directly onto a TT-38K Radial Decoupler!
+	if pdef.get("is_radial_mount", false):
+		var out_x: float = float(pdef.get("outboard_x", 0.22))
+		var offset_r: float = out_x + (float(def["radius"]) if def.get("attach_mode") == "stack" else 0.0)
+		var p_sg: int = int(parent_entry.get("sym_group", -1))
+		var targets: Array = []
+		if p_sg >= 0:
+			for e in blueprint.get("parts", []):
+				if int(e.get("sym_group", -1)) == p_sg:
+					targets.append(e)
+		else:
+			targets.append(parent_entry)
+		for te in targets:
+			var tpa: Array = te["pos"]
+			var tpos := Vector3(float(tpa[0]), clamped_y, float(tpa[2]))
+			var ta: float = float(te.get("rot_y", 0.0))
+			var out_dir := Vector3(cos(ta), 0.0, -sin(ta))
+			_current_placement_plan.append({
+				"type": def["id"],
+				"pos": tpos + out_dir * offset_r,
+				"rot": Vector3(held_rot_offset.x, ta + held_rot_offset.y, held_rot_offset.z),
+				"parent_uid": int(te["uid"]),
+				"attach_kind": "radial",
+			})
+		return
+
+	# Case B: Standard Radial Surface Attachment around cylindrical parent tank/pod!
+	var local_xz := Vector2(hit_pos.x - ppos.x, hit_pos.z - ppos.z)
+	var base_angle: float = atan2(-local_xz.y, local_xz.x)
+	if angle_snap:
+		var snap_rad: float = deg_to_rad(15.0)
+		base_angle = round(base_angle / snap_rad) * snap_rad
+
+	var attach_r: float = float(pdef.get("radius", PartCatalog.R_STD))
+	if def.get("attach_mode") == "stack":
+		# Side-strapping a cylindrical fuel tank directly to hull
+		attach_r += float(def.get("radius", PartCatalog.R_STD))
+
+	# If parent is centered on rocket axis, revolve sym_count around (0,0); if parent is a symmetric side booster, mirror onto all sibling side boosters!
+	var center_xz := Vector2(ppos.x, ppos.z)
+	var around_origin: bool = center_xz.length() < 0.08
+	var p_sg2: int = int(parent_entry.get("sym_group", -1))
+	if around_origin:
+		for i in range(sym_count):
+			var a: float = base_angle + (TAU * float(i) / float(sym_count))
+			var pos := Vector3(ppos.x + cos(a) * attach_r, clamped_y, ppos.z - sin(a) * attach_r)
+			_current_placement_plan.append({
+				"type": def["id"],
+				"pos": pos,
+				"rot": Vector3(held_rot_offset.x, a + held_rot_offset.y, held_rot_offset.z),
+				"parent_uid": int(parent_entry["uid"]),
+				"attach_kind": "radial",
+			})
+	elif p_sg2 >= 0 and sym_count > 1:
+		var rel_ang: float = base_angle - float(parent_entry.get("rot_y", 0.0))
+		for sib in blueprint.get("parts", []):
+			if int(sib.get("sym_group", -1)) == p_sg2:
+				var spa: Array = sib["pos"]
+				var spos := Vector3(float(spa[0]), clamped_y, float(spa[2]))
+				var sa: float = float(sib.get("rot_y", 0.0)) + rel_ang
+				_current_placement_plan.append({
+					"type": def["id"],
+					"pos": Vector3(spos.x + cos(sa) * attach_r, clamped_y, spos.z - sin(sa) * attach_r),
+					"rot": Vector3(held_rot_offset.x, sa + held_rot_offset.y, held_rot_offset.z),
+					"parent_uid": int(sib["uid"]),
+					"attach_kind": "radial",
+				})
+	else:
+		var pos2 := Vector3(ppos.x + cos(base_angle) * attach_r, clamped_y, ppos.z - sin(base_angle) * attach_r)
+		_current_placement_plan.append({
+			"type": def["id"],
+			"pos": pos2,
+			"rot": Vector3(held_rot_offset.x, base_angle + held_rot_offset.y, held_rot_offset.z),
+			"parent_uid": int(parent_entry["uid"]),
+			"attach_kind": "radial",
+		})
+
+
+func _spawn_ghosts_from_plan() -> void:
+	var gmat := _ghost_valid_mat if _placement_valid else _ghost_invalid_mat
+	for item in _current_placement_plan:
+		var def := PartCatalog.get_part(item["type"])
+		var g := _instantiate_glb(def["model"])
+		if g != null:
+			g.position = item["pos"]
+			g.rotation = item["rot"]
+			_apply_override_recursive(g, gmat)
+			ghost_root.add_child(g)
+
+
+func _commit_current_placement() -> void:
+	if not _placement_valid or _current_placement_plan.is_empty():
+		SoundManager.play_sfx("click", -8.0, 0.65)
+		_show_toast("Move part onto a glowing GREEN stack node or directly onto a tank hull to snap!")
+		return
+
+	_push_undo()
+	var def := PartCatalog.get_part(placing_part_id)
+	var sg: int = next_sym_group if _current_placement_plan.size() > 1 else -1
+	if sg >= 0:
+		next_sym_group += 1
+
+	var bp_parts: Array = blueprint.get("parts", [])
+	for item in _current_placement_plan:
+		var pvec: Vector3 = item["pos"]
+		var rvec: Vector3 = item["rot"]
+		bp_parts.append({
+			"uid": next_uid,
+			"type": item["type"],
+			"pos": [pvec.x, pvec.y, pvec.z],
+			"rot": [rvec.x, rvec.y, rvec.z],
+			"rot_y": rvec.y,
+			"stage": 0,
+			"parent_uid": int(item["parent_uid"]),
+			"sym_group": sg,
+			"attach_kind": item["attach_kind"],
+			"fuel_pct": 1.0,
+			"thrust_limit": 1.0,
+		})
+		next_uid += 1
+
+	SoundManager.play_sfx("stage", -7.0, 1.28)
+	_auto_stage_rocket(true)
+	_rebuild_rocket_3d()
+
+	# Keep single-use stack caps cancelled after snap, or clear hand like KSP so you can inspect or pick next part!
+	_cancel_placing()
+	_refresh_all_ui()
+	_show_toast("Snapped %s%s!" % [def["name"], (" (%dx Symmetry)" % _current_placement_plan.size()) if sg >= 0 else ""])
+
+
+# ---------------------------------------------------------------------------
+# 3D Rocket Assembly, Selection, Duplicate, Detach & PAW Tweakables
+# ---------------------------------------------------------------------------
+
+func _rebuild_rocket_3d() -> void:
+	_normalize_rocket_floor_clearance()
+	_clear_children(rocket_root)
+	part_nodes.clear()
+
+	var bp_list: Array = blueprint.get("parts", [])
+	for entry in bp_list:
+		var def := PartCatalog.get_part(entry.get("type", ""))
+		if def.is_empty():
+			continue
+		var uid: int = int(entry["uid"])
+		var holder := Node3D.new()
+		holder.name = "Part_%d_%s" % [uid, entry["type"]]
+		var pa: Array = entry["pos"]
+		var epos := Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
+		holder.position = epos
+		var ry: float = float(entry.get("rot_y", 0.0))
+		var ra: Array = entry.get("rot", [0.0, ry, 0.0])
+		holder.rotation = Vector3(float(ra[0]), float(ra[1]), float(ra[2]))
+		rocket_root.add_child(holder)
+
+		var model := _instantiate_glb(def["model"])
+		if model != null:
+			holder.add_child(model)
+			var leg_strut := model.find_child("LegStrut", true, false)
+			if leg_strut is Node3D:
+				leg_strut.rotation_degrees.z = 0.0 if preview_gear_down else 152.0
+			var solar_wing := model.find_child("SolarWing", true, false)
+			if solar_wing is Node3D:
+				solar_wing.scale.x = 1.0 if preview_solar_open else 0.08
+
+		# Automatic KSP-style Aerodynamic Interstage Shroud when a stack part is attached below an engine!
+		if def.get("part_role", "") == "liquid_engine":
+			var e_hh: float = float(def.get("height", 1.0)) * 0.5
+			var bot_node := epos - Vector3(0.0, e_hh, 0.0)
+			if _has_part_attached_below(uid, bot_node, bp_list):
+				holder.add_child(_build_interstage_shroud(float(def.get("radius", 0.625)), float(def.get("height", 1.0))))
+
+		# Accurate 3D click & radial surface raycast collider
+		var sb := StaticBody3D.new()
+		sb.set_meta("part_uid", uid)
+		var cs := CollisionShape3D.new()
+		var cyl := CylinderShape3D.new()
+		cyl.radius = maxf(float(def.get("radius", 0.40)), 0.20)
+		cyl.height = maxf(float(def.get("height", 0.60)), 0.26)
+		cs.shape = cyl
+		if def.get("attach_mode") == "radial":
+			cs.position.x = float(def.get("outboard_x", 0.30))
+		sb.add_child(cs)
+		holder.add_child(sb)
+
+		part_nodes[uid] = holder
+
+	_update_selection_highlight()
+	_rebuild_3d_gizmo()
+	_refresh_overlays()
+
+
+func _has_part_attached_below(self_uid: int, bot_node: Vector3, bp_list: Array) -> bool:
+	for other in bp_list:
+		if int(other.get("uid", -1)) == self_uid:
+			continue
+		var od := PartCatalog.get_part(other.get("type", ""))
+		if od.is_empty() or od.get("attach_mode") != "stack":
+			continue
+		var opa: Array = other["pos"]
+		var opos := Vector3(float(opa[0]), float(opa[1]), float(opa[2]))
+		var ohh: float = float(od.get("height", 0.4)) * 0.5
+		if absf(opos.x - bot_node.x) < 0.16 and absf(opos.z - bot_node.z) < 0.16:
+			if absf((opos.y + ohh) - bot_node.y) < 0.16:
+				return true
+	return false
+
+
+func _build_interstage_shroud(rad: float, h: float) -> Node3D:
+	var root := Node3D.new()
+	root.name = "InterstageShroud"
+	var shell := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = rad * 1.004
+	cm.bottom_radius = rad * 1.004
+	cm.height = h
+	cm.radial_segments = 28
+	cm.cap_top = false
+	cm.cap_bottom = false
+	shell.mesh = cm
+	var smat := StandardMaterial3D.new()
+	smat.albedo_color = Color(0.86, 0.88, 0.91)
+	smat.metallic = 0.25
+	smat.roughness = 0.38
+	smat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	shell.material_override = smat
+	root.add_child(shell)
+
+	var rmat := StandardMaterial3D.new()
+	rmat.albedo_color = Color(0.14, 0.16, 0.19)
+	rmat.metallic = 0.72
+	rmat.roughness = 0.42
+	for sy in [-h * 0.5 + 0.04, h * 0.5 - 0.04]:
+		var band := MeshInstance3D.new()
+		var bm := CylinderMesh.new()
+		bm.top_radius = rad * 1.014
+		bm.bottom_radius = rad * 1.014
+		bm.height = 0.075
+		bm.radial_segments = 28
+		band.mesh = bm
+		band.position.y = sy
+		band.material_override = rmat
+		root.add_child(band)
+	return root
+
+
+func _normalize_rocket_floor_clearance() -> void:
+	var b := _get_rocket_y_bounds()
+	# Keep bottom nozzle resting cleanly ~0.14m above the circular turntable rubber blast pad!
+	var shift_y: float = 0.14 - b.x
+	if absf(shift_y) > 0.01:
+		for e in blueprint.get("parts", []):
+			e["pos"][1] = float(e["pos"][1]) + shift_y
+
+
+func _get_rocket_y_bounds() -> Vector2:
+	var min_y: float = INF
+	var max_y: float = -INF
+	for e in blueprint.get("parts", []):
+		var def := PartCatalog.get_part(e.get("type", ""))
+		if def.is_empty():
+			continue
+		var py: float = float(e["pos"][1])
+		var hh: float = float(def["height"]) * 0.5
+		min_y = minf(min_y, py - hh)
+		max_y = maxf(max_y, py + hh)
+	if min_y > max_y:
+		return Vector2(0.5, 3.5)
+	return Vector2(min_y, max_y)
+
+
+func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
+	var entry := _find_part_entry(uid)
+	if entry.is_empty():
+		paw_panel.visible = false
+		return
+	selected_uid = uid
+	_update_selection_highlight()
+	_rebuild_3d_gizmo()
+
+	var def := PartCatalog.get_part(entry["type"])
+	paw_title_lbl.text = "%s  (#%d)" % [def["name"], uid]
+	_clear_children(paw_body_box)
+
+	var sg: int = int(entry.get("sym_group", -1))
+	var sym_cnt: int = _count_sym_members(sg)
+	var fpct: float = clampf(float(entry.get("fuel_pct", 1.0)), 0.0, 1.0)
+	var cur_mass: float = float(def["dry_mass"]) + float(def["fuel_mass"]) * fpct
+	paw_body_box.add_child(UITheme.make_label("Mass: %.2f t  |  Cost: ₡ %d%s" % [
+		cur_mass, int(def.get("cost", 0)), ("  |  %dx Sym" % sym_cnt) if sym_cnt > 1 else ""
+	], 11, Color(0.76, 0.86, 0.96)))
+
+	# Fuel Fill Tweakable Slider (0% - 100%)
+	if float(def.get("fuel_mass", 0.0)) > 0.0:
+		var f_lbl := UITheme.make_label("Propellant Fill: %d%% (%.2f t)" % [int(round(fpct * 100.0)), float(def["fuel_mass"]) * fpct], 12, Color(1.0, 0.76, 0.36))
+		paw_body_box.add_child(f_lbl)
+		var f_sl := HSlider.new()
+		f_sl.min_value = 0.0; f_sl.max_value = 100.0; f_sl.step = 5.0
+		f_sl.value = fpct * 100.0
+		f_sl.value_changed.connect(func(v: float):
+			_set_entry_and_sym_prop(uid, "fuel_pct", v / 100.0)
+			f_lbl.text = "Propellant Fill: %d%% (%.2f t)" % [int(round(v)), float(def["fuel_mass"]) * (v / 100.0)]
+			_refresh_all_ui()
+		)
+		paw_body_box.add_child(f_sl)
+
+	# Engine Thrust Limiter Slider (5% - 100%)
+	if float(def.get("thrust_kn", 0.0)) > 0.0:
+		var tlim: float = clampf(float(entry.get("thrust_limit", 1.0)), 0.05, 1.0)
+		var t_lbl := UITheme.make_label("Thrust Limiter: %d%% (%.0f kN)" % [int(round(tlim * 100.0)), float(def["thrust_kn"]) * tlim], 12, Color(1.0, 0.56, 0.32))
+		paw_body_box.add_child(t_lbl)
+		var t_sl := HSlider.new()
+		t_sl.min_value = 5.0; t_sl.max_value = 100.0; t_sl.step = 5.0
+		t_sl.value = tlim * 100.0
+		t_sl.value_changed.connect(func(v: float):
+			_set_entry_and_sym_prop(uid, "thrust_limit", v / 100.0)
+			t_lbl.text = "Thrust Limiter: %d%% (%.0f kN)" % [int(round(v)), float(def["thrust_kn"]) * (v / 100.0)]
+			_refresh_all_ui()
+		)
+		paw_body_box.add_child(t_sl)
+
+	# Stage selector if stageable
+	if def.get("stageable", false):
+		var s_row := HBoxContainer.new()
+		paw_body_box.add_child(s_row)
+		var s_lbl := UITheme.make_label("Firing Stage: %d" % int(entry.get("stage", 0)), 12, Color(0.56, 0.88, 1.0))
+		s_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		s_row.add_child(s_lbl)
+		var sm_b := Button.new(); sm_b.text = " - "; UITheme.style_button(sm_b)
+		sm_b.pressed.connect(func():
+			var ns := maxi(0, int(entry.get("stage", 0)) - 1)
+			_set_entry_and_sym_prop(uid, "stage", ns)
+			s_lbl.text = "Firing Stage: %d" % ns
+			_refresh_all_ui()
+		)
+		s_row.add_child(sm_b)
+		var sp_b := Button.new(); sp_b.text = " + "; UITheme.style_button(sp_b)
+		sp_b.pressed.connect(func():
+			var ns := mini(9, int(entry.get("stage", 0)) + 1)
+			_set_entry_and_sym_prop(uid, "stage", ns)
+			s_lbl.text = "Firing Stage: %d" % ns
+			_refresh_all_ui()
+		)
+		s_row.add_child(sp_b)
+
+	# Deploy preview toggle for Legs / Solar Panels
+	var role: String = def.get("part_role", "")
+	if role == "landing_leg" or role == "solar_panel":
+		var dep_b := Button.new()
+		dep_b.text = "Toggle Deploy Preview"
+		UITheme.style_button(dep_b, Color(0.14, 0.28, 0.36), Color(0.35, 0.78, 0.92))
+		dep_b.pressed.connect(_toggle_deploy_preview)
+		paw_body_box.add_child(dep_b)
+
+	# Action buttons: Re-attach (Pick Up), Duplicate, Delete
+	var act_h := HBoxContainer.new()
+	act_h.add_theme_constant_override("separation", 5)
+	paw_body_box.add_child(act_h)
+
+	var grab_b := Button.new(); grab_b.text = "Move [G]"; grab_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(grab_b, Color(0.15, 0.28, 0.42), Color(0.38, 0.72, 1.0))
+	grab_b.pressed.connect(func(): paw_panel.visible = false; _pickup_existing_part(uid, false))
+	act_h.add_child(grab_b)
+
+	var dup_b := Button.new(); dup_b.text = "Clone"; dup_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(dup_b, Color(0.14, 0.34, 0.24), Color(0.36, 0.86, 0.56))
+	dup_b.pressed.connect(func(): paw_panel.visible = false; _pickup_existing_part(uid, true))
+	act_h.add_child(dup_b)
+
+	var del_b := Button.new(); del_b.text = "Scrap"; del_b.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	UITheme.style_button(del_b, Color(0.42, 0.13, 0.14), Color(0.92, 0.32, 0.32))
+	del_b.pressed.connect(func(): paw_panel.visible = false; _delete_part_and_children(uid))
+	act_h.add_child(del_b)
+
+	var vp_size := get_viewport().get_visible_rect().size
+	paw_panel.position = Vector2(
+		clampf(screen_pos.x + 16.0, 332.0, vp_size.x - 570.0),
+		clampf(screen_pos.y - 20.0, 62.0, vp_size.y - 260.0)
+	)
+	paw_panel.visible = true
+
+
+func _pickup_existing_part(uid: int, duplicate_only: bool) -> void:
+	var entry := _find_part_entry(uid)
+	if entry.is_empty():
+		return
+	var ptype: String = entry["type"]
+	if not duplicate_only:
+		if not _can_delete_part(uid):
+			_show_toast("Cannot detach the root Command Pod! Add another pod or delete child parts first.")
+			return
+		_delete_part_and_children(uid, true)
+	placing_part_id = ptype
+	held_rot_offset = Vector3.ZERO
+	_rebuild_open_stack_nodes()
+	_rebuild_part_grid()
+	_update_ghost_from_mouse(_last_mouse_pos)
+	_show_toast("%s %s — Snap onto a green node or hull, or press [Esc]!" % [
+		"Cloned" if duplicate_only else "Picked up", PartCatalog.get_part(ptype).get("name", "Part")
+	])
+
+
+func _can_delete_part(uid: int) -> bool:
+	var entry := _find_part_entry(uid)
+	if entry.is_empty():
+		return false
+	var def := PartCatalog.get_part(entry["type"])
+	if def.get("is_pod", false):
+		var pod_cnt: int = 0
+		for e in blueprint.get("parts", []):
+			if PartCatalog.get_part(e["type"]).get("is_pod", false):
+				pod_cnt += 1
+		if pod_cnt <= 1:
+			return false
+	return true
+
+
+func _collect_subtree_uids(seed_uids: Array[int]) -> Dictionary:
+	var to_remove: Dictionary = {}
+	for u in seed_uids:
+		to_remove[u] = true
+	var changed: bool = true
+	while changed:
+		changed = false
+		for e in blueprint.get("parts", []):
+			var eu: int = int(e["uid"])
+			var pu: int = int(e.get("parent_uid", -1))
+			if not to_remove.has(eu) and pu >= 0 and to_remove.has(pu):
+				to_remove[eu] = true
+				changed = true
+	return to_remove
+
+
+func _delete_part_and_children(uid: int, silent: bool = false) -> void:
+	if not _can_delete_part(uid):
+		_show_toast("Keep at least one Command Pod / Probe Core as the vessel root!")
+		return
+	_push_undo()
+	var entry := _find_part_entry(uid)
+	var sg: int = int(entry.get("sym_group", -1))
+	var seeds: Array[int] = [uid]
+	if sg >= 0:
+		for e in blueprint.get("parts", []):
+			if int(e.get("sym_group", -1)) == sg and not seeds.has(int(e["uid"])):
+				seeds.append(int(e["uid"]))
+	var rem_set := _collect_subtree_uids(seeds)
+	var kept: Array = []
+	for e in blueprint.get("parts", []):
+		if not rem_set.has(int(e["uid"])):
+			kept.append(e)
+	blueprint["parts"] = kept
+	selected_uid = -1
+	paw_panel.visible = false
+	if not silent:
+		SoundManager.play_sfx("click", -6.0, 0.72)
+		_show_toast("Scrapped %d part(s). ([Ctrl+Z] to Undo)" % rem_set.size())
+	_rebuild_rocket_3d()
+	_refresh_all_ui()
+
+
+# ---------------------------------------------------------------------------
+# Input Handling: Camera, Gizmo Dragging, Hotkeys, Undo/Redo
+# ---------------------------------------------------------------------------
+
+func _process(delta: float) -> void:
+	if _toast_timer > 0.0:
+		_toast_timer -= delta
+		if _toast_timer <= 0.0:
+			toast_lbl.text = ""
+	if toast_lbl != null and toast_lbl.get_parent() is Control:
+		(toast_lbl.get_parent() as Control).visible = (toast_lbl.text != "")
+
+	# Keyboard vertical pan along rocket stack when not typing in LineEdit
+	if not _is_typing_text():
+		var vpan: float = 0.0
+		if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+			vpan += 1.0
+		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+			vpan -= 1.0
+		if absf(vpan) > 0.01:
+			_cam_target_goal.y = clampf(_cam_target_goal.y + vpan * 9.0 * delta, 0.5, 32.0)
+
+	# Smooth critically-damped camera interpolation
+	var t_lerp: float = minf(delta * 14.0, 1.0)
+	cam_yaw = lerpf(cam_yaw, _cam_yaw_goal, t_lerp)
+	cam_pitch = lerpf(cam_pitch, _cam_pitch_goal, t_lerp)
+	cam_dist = lerpf(cam_dist, _cam_dist_goal, t_lerp)
+	cam_target = cam_target.lerp(_cam_target_goal, t_lerp)
+	_apply_camera_immediate()
+
+
+func _is_typing_text() -> bool:
+	return (craft_name_edit != null and craft_name_edit.has_focus()) or (search_edit != null and search_edit.has_focus())
+
+
+func _is_over_dock(pos: Vector2) -> bool:
+	if left_dock_rect != null and left_dock_rect.get_global_rect().has_point(pos):
+		return true
+	if right_dock_rect != null and right_dock_rect.get_global_rect().has_point(pos):
+		return true
+	if paw_panel != null and paw_panel.visible and paw_panel.get_global_rect().has_point(pos):
+		return true
+	var vp_h: float = get_viewport().get_visible_rect().size.y
+	return pos.y < 52.0 or pos.y > (vp_h - 34.0)
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if _is_typing_text():
+		if event is InputEventKey and event.pressed and event.keycode == KEY_ESCAPE:
+			get_viewport().gui_release_focus()
+		return
+
+	if event is InputEventKey and event.pressed and not event.echo:
+		# Ctrl+Z / Ctrl+Y Undo-Redo
+		if event.ctrl_pressed and event.keycode == KEY_Z:
+			if event.shift_pressed:
+				_redo()
+			else:
+				_undo()
+			return
+		elif event.ctrl_pressed and event.keycode == KEY_Y:
+			_redo()
+			return
+
+		match event.keycode:
+			KEY_1: _set_build_tool(BuildTool.PLACE)
+			KEY_2: _set_build_tool(BuildTool.MOVE)
+			KEY_3: _set_build_tool(BuildTool.ROTATE)
+			KEY_4: _set_build_tool(BuildTool.FOCUS)
+			KEY_X:
+				if event.shift_pressed:
+					_cycle_symmetry(-1)
+				else:
+					_cycle_symmetry(1)
+			KEY_C:
+				_toggle_angle_snap()
+			KEY_F:
+				_frame_rocket(false)
+			KEY_Q:
+				_rotate_held_or_selected(Vector3(0, deg_to_rad(-15.0 if event.shift_pressed else -45.0), 0))
+			KEY_E:
+				_rotate_held_or_selected(Vector3(0, deg_to_rad(15.0 if event.shift_pressed else 45.0), 0))
+			KEY_R:
+				_rotate_held_or_selected(Vector3(0, 0, deg_to_rad(15.0 if event.shift_pressed else 45.0)))
+			KEY_SPACE:
+				if placing_part_id != "":
+					held_rot_offset = Vector3.ZERO
+					_update_ghost_from_mouse(_last_mouse_pos)
+			KEY_G:
+				if selected_uid >= 0 and placing_part_id == "":
+					_pickup_existing_part(selected_uid, false)
+			KEY_DELETE, KEY_BACKSPACE:
+				if placing_part_id != "":
+					_cancel_placing()
+				elif selected_uid >= 0:
+					_delete_part_and_children(selected_uid)
+			KEY_ESCAPE:
+				if placing_part_id != "":
+					_cancel_placing()
+				else:
+					selected_uid = -1
+					paw_panel.visible = false
+					_update_selection_highlight()
+					_rebuild_3d_gizmo()
+
+	elif event is InputEventMouseButton:
+		_last_mouse_pos = event.position
+		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed and not _is_over_dock(event.position):
+			_cam_dist_goal = clampf(_cam_dist_goal * 0.89, 2.8, 38.0)
+		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed and not _is_over_dock(event.position):
+			_cam_dist_goal = clampf(_cam_dist_goal * 1.12, 2.8, 38.0)
+
+		elif event.button_index == MOUSE_BUTTON_RIGHT:
+			if event.pressed:
+				_rmb_down = true
+				_rmb_dragged = false
+				_rmb_down_pos = event.position
+			else:
+				_rmb_down = false
+				# Quick Right-Click (without orbit drag!) cancels held part OR opens KSP Part Action Window!
+				if not _rmb_dragged and not _is_over_dock(event.position):
+					if placing_part_id != "":
+						_cancel_placing()
+					else:
+						var hit_uid := _raycast_part_uid(event.position)
+						if hit_uid >= 0:
+							SoundManager.play_sfx("click", -9.0)
+							_open_paw_for_part(hit_uid, event.position)
+						else:
+							paw_panel.visible = false
+
+		elif event.button_index == MOUSE_BUTTON_MIDDLE:
+			_mmb_down = event.pressed
+
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			if event.pressed:
+				if _is_over_dock(event.position):
+					# Dropping a held part onto left toolbox scraps it like KSP!
+					if placing_part_id != "" and left_dock_rect.get_global_rect().has_point(event.position):
+						_cancel_placing()
+					return
+
+				if placing_part_id != "":
+					_commit_current_placement()
+					return
+
+				# Check 3D Gizmo Arrow Handle first when in MOVE or ROTATE mode!
+				if selected_uid >= 0 and (current_tool == BuildTool.MOVE or current_tool == BuildTool.ROTATE):
+					var g_axis := _raycast_gizmo_axis(event.position)
+					if g_axis >= 0:
+						_push_undo()
+						_dragging_gizmo_axis = g_axis
+						_gizmo_drag_start_mouse = event.position
+						var se := _find_part_entry(selected_uid)
+						_gizmo_drag_start_pos = Vector3(float(se["pos"][0]), float(se["pos"][1]), float(se["pos"][2]))
+						return
+
+				# Pick a part on the rocket
+				var uid := _raycast_part_uid(event.position)
+				if uid >= 0:
+					SoundManager.play_sfx("click", -9.0)
+					if event.alt_pressed:
+						# KSP Alt+Click Subtree Duplicate!
+						_pickup_existing_part(uid, true)
+						return
+					selected_uid = uid
+					paw_panel.visible = false
+					_update_selection_highlight()
+					_rebuild_3d_gizmo()
+					if current_tool == BuildTool.FOCUS:
+						var fe := _find_part_entry(uid)
+						_cam_target_goal = Vector3(float(fe["pos"][0]), float(fe["pos"][1]), float(fe["pos"][2]))
+						_cam_dist_goal = 6.2
+				else:
+					selected_uid = -1
+					paw_panel.visible = false
+					_update_selection_highlight()
+					_rebuild_3d_gizmo()
+			else:
+				_dragging_gizmo_axis = -1
+
+	elif event is InputEventMouseMotion:
+		_last_mouse_pos = event.position
+		if _rmb_down:
+			if event.position.distance_to(_rmb_down_pos) > 4.0:
+				_rmb_dragged = true
+			if event.shift_pressed:
+				_cam_target_goal.y = clampf(_cam_target_goal.y + event.relative.y * 0.024, 0.5, 32.0)
+			else:
+				_cam_yaw_goal -= event.relative.x * 0.0075
+				_cam_pitch_goal = clampf(_cam_pitch_goal - event.relative.y * 0.0075, -1.20, 0.72)
+		elif _mmb_down:
+			_cam_target_goal.y = clampf(_cam_target_goal.y + event.relative.y * 0.026, 0.5, 32.0)
+		elif _dragging_gizmo_axis >= 0 and selected_uid >= 0:
+			_apply_gizmo_drag(event.position, event.relative)
+		elif placing_part_id != "":
+			_update_ghost_from_mouse(event.position)
+
+
+func _apply_gizmo_drag(mouse_pos: Vector2, rel: Vector2) -> void:
+	var entry := _find_part_entry(selected_uid)
+	if entry.is_empty():
+		return
+	if current_tool == BuildTool.MOVE:
+		var delta_m: float = (-rel.y if _dragging_gizmo_axis == 1 else rel.x) * 0.015
+		var dvec := Vector3.ZERO
+		if _dragging_gizmo_axis == 0: dvec.x = delta_m
+		elif _dragging_gizmo_axis == 1: dvec.y = delta_m
+		else: dvec.z = delta_m
+		_translate_part_with_symmetry_and_children(selected_uid, dvec)
+		_rebuild_rocket_3d()
+		_refresh_all_ui()
+	elif current_tool == BuildTool.ROTATE:
+		var dang: float = rel.x * 0.015
+		var rdelta := Vector3.ZERO
+		if _dragging_gizmo_axis == 0: rdelta.x = dang
+		elif _dragging_gizmo_axis == 1: rdelta.y = dang
+		else: rdelta.z = dang
+		_rotate_part_with_symmetry(selected_uid, rdelta)
+		_rebuild_rocket_3d()
+
+
+func _translate_part_with_symmetry_and_children(uid: int, dvec: Vector3) -> void:
+	var entry := _find_part_entry(uid)
+	var sg: int = int(entry.get("sym_group", -1))
+	var base_yaw: float = float(entry.get("rot_y", 0.0))
+	var seeds: Array[int] = [uid]
+	if sg >= 0:
+		for e in blueprint.get("parts", []):
+			if int(e.get("sym_group", -1)) == sg and not seeds.has(int(e["uid"])):
+				seeds.append(int(e["uid"]))
+
+	for s_uid in seeds:
+		var se := _find_part_entry(s_uid)
+		var syaw: float = float(se.get("rot_y", 0.0))
+		# Rotate radial X/Z offset to match each symmetry sibling's radial direction!
+		var local_d := dvec.rotated(Vector3.UP, syaw - base_yaw)
+		var sub := _collect_subtree_uids([s_uid])
+		for e in blueprint.get("parts", []):
+			if sub.has(int(e["uid"])):
+				e["pos"][0] = float(e["pos"][0]) + local_d.x
+				e["pos"][1] = float(e["pos"][1]) + local_d.y
+				e["pos"][2] = float(e["pos"][2]) + local_d.z
+
+
+func _rotate_held_or_selected(rdelta: Vector3) -> void:
+	SoundManager.play_sfx("click", -11.0)
+	if placing_part_id != "":
+		held_rot_offset += rdelta
+		_update_ghost_from_mouse(_last_mouse_pos)
+	elif selected_uid >= 0:
+		_push_undo()
+		_rotate_part_with_symmetry(selected_uid, rdelta)
+		_rebuild_rocket_3d()
+
+
+func _rotate_part_with_symmetry(uid: int, rdelta: Vector3) -> void:
+	var entry := _find_part_entry(uid)
+	var sg: int = int(entry.get("sym_group", -1))
+	for e in blueprint.get("parts", []):
+		if int(e["uid"]) == uid or (sg >= 0 and int(e.get("sym_group", -1)) == sg):
+			var ra: Array = e.get("rot", [0.0, float(e.get("rot_y", 0.0)), 0.0])
+			var nr := Vector3(float(ra[0]), float(ra[1]), float(ra[2])) + rdelta
+			e["rot"] = [nr.x, nr.y, nr.z]
+			e["rot_y"] = nr.y
+
+
+# ---------------------------------------------------------------------------
+# UI Refresh: Vessel Stats, Staging Stack, Overlays, Undo/Redo
+# ---------------------------------------------------------------------------
+
+func _refresh_all_ui() -> void:
+	var env_name: String = ENV_NAMES[ref_env_index]
+	var stats := PartCatalog.analyze_blueprint(blueprint, env_name)
+
+	cost_lbl.text = "₡ %s" % _fmt_thousands(int(stats["cost"]))
+	env_btn.text = "🌍 %s" % env_name
+
+	stats_dv_val.text = "%s m/s" % _fmt_thousands(int(round(float(stats["total_dv"]))))
+	stats_dv_val.add_theme_color_override("font_color", Color(0.46, 0.96, 0.54))
+
+	stats_mass_val.text = "%.1f t" % float(stats["wet_mass"])
+
+	var twr: float = float(stats["twr"])
+	stats_twr_val.text = "%.2f" % twr
+	var twr_c := Color(0.46, 0.96, 0.56) if twr >= 1.15 else (Color(0.98, 0.80, 0.28) if twr >= 0.98 else Color(1.0, 0.40, 0.36))
+	stats_twr_val.add_theme_color_override("font_color", twr_c)
+
+	stats_parts_val.text = "%d" % int(stats["part_count"])
+	var dims: Vector3 = stats["dims"]
+	stats_size_val.text = "%.1fm × %.1fm" % [dims.y, maxf(dims.x, dims.z)]
+
+	# Per-stage Δv mini-rows
+	_clear_children(stage_dv_box)
+	var sbd: Array = stats.get("stage_breakdown", [])
+	for item in sbd:
+		var row := HBoxContainer.new()
+		stage_dv_box.add_child(row)
+		var sl := UITheme.make_label("Stage %d" % int(item["index"]), 11, Color(0.94, 0.72, 0.28))
+		sl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(sl)
+		row.add_child(UITheme.make_label("%.0f m/s (TWR %.2f)" % [float(item["dv"]), float(item["twr"])], 11, Color(0.76, 0.88, 0.98)))
+
+	# Symmetry & Angle Snap buttons
+	var sym_n: int = SYM_MODES[sym_index]
+	sym_btn.text = "%dx Sym" % sym_n
+	UITheme.style_button(sym_btn, Color(0.16, 0.36, 0.24) if sym_n > 1 else Color(0.14, 0.18, 0.25),
+		Color(0.42, 0.86, 0.52) if sym_n > 1 else Color(0.28, 0.38, 0.52), Color.WHITE, 14, 8, 4)
+
+	snap_btn.text = "⬢ 15°" if angle_snap else "● Free"
+	UITheme.style_button(snap_btn, Color(0.16, 0.32, 0.48) if angle_snap else Color(0.14, 0.18, 0.25),
+		Color(0.45, 0.78, 1.0) if angle_snap else Color(0.28, 0.38, 0.52), Color.WHITE, 14, 8, 4)
+
+	undo_btn.disabled = undo_stack.is_empty()
+	redo_btn.disabled = redo_stack.is_empty()
+
+	_refresh_tool_buttons()
+	_refresh_overlays(stats)
+	_rebuild_staging_ui()
+
+
+func _refresh_overlays(precomputed_stats: Dictionary = {}) -> void:
+	var stats := precomputed_stats if not precomputed_stats.is_empty() else PartCatalog.analyze_blueprint(blueprint, ENV_NAMES[ref_env_index])
+	_com_marker.visible = show_com
+	_cot_marker.visible = show_cot and bool(stats.get("has_thrust", false))
+	_col_marker.visible = show_col
+	var com_v: Vector3 = stats.get("com", Vector3.ZERO)
+	var col_v: Vector3 = stats.get("col", Vector3.ZERO)
+	_com_marker.position = com_v
+	_cot_marker.position = stats.get("cot", Vector3.ZERO)
+	_col_marker.position = col_v
+
+	if com_coord_lbl != null:
+		com_coord_lbl.text = "◎ Center of Mass: (%.2f, %.2f, %.2f) m" % [com_v.x, com_v.y, com_v.z]
+	if col_coord_lbl != null:
+		var stable: bool = col_v.y <= com_v.y + 0.35
+		col_coord_lbl.text = "▲ Center of Lift: (%.2f, %.2f, %.2f) m" % [col_v.x, col_v.y, col_v.z]
+		col_coord_lbl.add_theme_color_override("font_color", Color(0.52, 0.88, 1.0) if stable else Color(1.0, 0.62, 0.32))
+	if sym_status_lbl != null:
+		sym_status_lbl.text = "✦ Symmetry: %dx (OK)" % SYM_MODES[sym_index]
+
+	UITheme.style_button(com_btn, Color(0.42, 0.34, 0.08) if show_com else Color(0.12, 0.16, 0.22), Color(0.98, 0.80, 0.16) if show_com else Color(0.25, 0.34, 0.46), Color.WHITE, 5, 4, 3)
+	UITheme.style_button(cot_btn, Color(0.42, 0.12, 0.38) if show_cot else Color(0.12, 0.16, 0.22), Color(0.96, 0.32, 0.88) if show_cot else Color(0.25, 0.34, 0.46), Color.WHITE, 5, 4, 3)
+	UITheme.style_button(col_btn, Color(0.12, 0.34, 0.46) if show_col else Color(0.12, 0.16, 0.22), Color(0.30, 0.86, 1.0) if show_col else Color(0.25, 0.34, 0.46), Color.WHITE, 5, 4, 3)
+
+
+func _rebuild_staging_ui() -> void:
+	_clear_children(staging_list_box)
+
+	var stage_groups: Dictionary = {}
+	var seen_sym: Dictionary = {}
+	for p in blueprint.get("parts", []):
+		var def := PartCatalog.get_part(p["type"])
+		if not def.get("stageable", false):
+			continue
+		var sg: int = int(p.get("sym_group", -1))
+		var sn: int = int(p.get("stage", 0))
+		if sg >= 0:
+			var key := "%d_%d" % [sn, sg]
+			if seen_sym.has(key):
+				seen_sym[key]["count"] += 1
+				continue
+			var item := {"uid": int(p["uid"]), "sym_group": sg, "type": p["type"], "stage": sn, "count": 1}
+			seen_sym[key] = item
+			if not stage_groups.has(sn): stage_groups[sn] = []
+			stage_groups[sn].append(item)
+		else:
+			if not stage_groups.has(sn): stage_groups[sn] = []
+			stage_groups[sn].append({"uid": int(p["uid"]), "sym_group": -1, "type": p["type"], "stage": sn, "count": 1})
+
+	var keys: Array = stage_groups.keys()
+	keys.sort()
+
+	for sn in keys:
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.065, 0.09, 0.13, 0.94), Color(0.24, 0.35, 0.50, 0.75), 6, 1, 5))
+		staging_list_box.add_child(card)
+
+		var cv := VBoxContainer.new()
+		cv.add_theme_constant_override("separation", 4)
+		card.add_child(cv)
+
+		# Iconic KSP Orange Stage Badge Header!
+		var hdr_h := HBoxContainer.new()
+		cv.add_child(hdr_h)
+		var badge := PanelContainer.new()
+		badge.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.84, 0.48, 0.10, 0.98), Color(1.0, 0.72, 0.28), 4, 1, 3))
+		hdr_h.add_child(badge)
+		badge.add_child(UITheme.make_label(" %d ▶ " % sn, 11, Color(0.08, 0.08, 0.10)))
+		hdr_h.add_child(UITheme.make_label("Liftoff Stage" if sn == 0 else ("Stage %d" % sn), 11, Color(0.78, 0.86, 0.96)))
+
+		for item in stage_groups[sn]:
+			var def := PartCatalog.get_part(item["type"])
+			var row := HBoxContainer.new()
+			row.add_theme_constant_override("separation", 4)
+			cv.add_child(row)
+
+			var ltxt := "%s%s" % [def["short_name"], (" ×%d" % item["count"]) if item["count"] > 1 else ""]
+			var lbl := UITheme.make_label(ltxt, 11, def["accent"].lightened(0.32))
+			lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			row.add_child(lbl)
+
+			var bm := Button.new(); bm.text = "▲"; bm.tooltip_text = "Earlier Stage (-)"
+			bm.custom_minimum_size = Vector2(22, 20); bm.add_theme_font_size_override("font_size", 9)
+			UITheme.style_button(bm, Color(0.13, 0.18, 0.26), Color(0.28, 0.38, 0.54), Color.WHITE, 4, 3, 1)
+			bm.pressed.connect(_shift_stage.bind(item["uid"], item["sym_group"], -1))
+			row.add_child(bm)
+
+			var bp := Button.new(); bp.text = "▼"; bp.tooltip_text = "Later Stage (+)"
+			bp.custom_minimum_size = Vector2(22, 20); bp.add_theme_font_size_override("font_size", 9)
+			UITheme.style_button(bp, Color(0.13, 0.18, 0.26), Color(0.28, 0.38, 0.54), Color.WHITE, 4, 3, 1)
+			bp.pressed.connect(_shift_stage.bind(item["uid"], item["sym_group"], 1))
+			row.add_child(bp)
+
+
+# ---------------------------------------------------------------------------
+# Helpers, Undo/Redo, Auto-Staging, Save/Load & Launch
+# ---------------------------------------------------------------------------
+
+func _push_undo() -> void:
+	undo_stack.append(blueprint.duplicate(true))
+	if undo_stack.size() > 40:
+		undo_stack.pop_front()
+	redo_stack.clear()
+
+
+func _undo() -> void:
+	if undo_stack.is_empty():
+		return
+	redo_stack.append(blueprint.duplicate(true))
+	blueprint = undo_stack.pop_back()
+	selected_uid = -1
+	paw_panel.visible = false
+	SoundManager.play_sfx("click", -8.0, 0.85)
+	_sync_uid_counters()
+	craft_name_edit.text = blueprint.get("name", "Craft")
+	_rebuild_rocket_3d()
+	_refresh_all_ui()
+	_show_toast("Undo applied.")
+
+
+func _redo() -> void:
+	if redo_stack.is_empty():
+		return
+	undo_stack.append(blueprint.duplicate(true))
+	blueprint = redo_stack.pop_back()
+	selected_uid = -1
+	paw_panel.visible = false
+	SoundManager.play_sfx("click", -8.0, 1.15)
+	_sync_uid_counters()
+	craft_name_edit.text = blueprint.get("name", "Craft")
+	_rebuild_rocket_3d()
+	_refresh_all_ui()
+	_show_toast("Redo applied.")
+
+
+func _auto_stage_rocket(silent: bool = false) -> void:
+	if not silent:
+		_push_undo()
+	var uid_map: Dictionary = {}
+	var dec_ys: Array[float] = []
+	var has_rdec: bool = false
+	for p in blueprint.get("parts", []):
+		uid_map[int(p["uid"])] = p
+		var role: String = PartCatalog.get_part(p["type"]).get("part_role", "")
+		if role == "decoupler":
+			dec_ys.append(float(p["pos"][1]))
+		elif role == "radial_decoupler":
+			has_rdec = true
+	dec_ys.sort()
+
+	var stage_offset: int = 1 if has_rdec else 0
+	var top_stage: int = dec_ys.size() + stage_offset
+
+	for p in blueprint.get("parts", []):
+		var def := PartCatalog.get_part(p["type"])
+		if not def.get("stageable", false):
+			continue
+		var role: String = def.get("part_role", "")
+		var py: float = float(p["pos"][1])
+		if role == "parachute":
+			p["stage"] = top_stage + 1
+		elif role == "radial_decoupler":
+			p["stage"] = 1
+		elif role == "decoupler":
+			var idx: int = 0
+			for dy in dec_ys:
+				if absf(py - dy) < 0.06:
+					break
+				idx += 1
+			p["stage"] = idx + 1 + stage_offset
+		else:
+			# Engine or SRB: if mounted on radial decoupler OR below lowest stack decoupler -> Stage 0 Liftoff!
+			if PartCatalog._is_attached_to_radial_decoupler(p, uid_map):
+				p["stage"] = 0
+			else:
+				var sec: int = 0
+				for dy in dec_ys:
+					if py > dy + 0.02:
+						sec += 1
+				p["stage"] = 0 if sec == 0 else (sec + stage_offset)
+
+	if not silent:
+		SoundManager.play_sfx("click", -8.0)
+		_refresh_all_ui()
+		_show_toast("Auto-staged boosters, radial decouplers, upper stages, and recovery chutes!")
+
+
+func _shift_stage(uid: int, sym_group: int, delta_s: int) -> void:
+	_push_undo()
+	for p in blueprint.get("parts", []):
+		if int(p["uid"]) == uid or (sym_group >= 0 and int(p.get("sym_group", -1)) == sym_group):
+			p["stage"] = clampi(int(p.get("stage", 0)) + delta_s, 0, 9)
+	SoundManager.play_sfx("click", -10.0)
+	_refresh_all_ui()
+
+
+func _set_build_tool(t: BuildTool) -> void:
+	SoundManager.play_sfx("click", -10.0)
+	current_tool = t
+	if t != BuildTool.PLACE and placing_part_id != "":
+		_cancel_placing()
+	_refresh_tool_buttons()
+	_rebuild_3d_gizmo()
+
+
+func _refresh_tool_buttons() -> void:
+	for t in tool_buttons:
+		var b: Button = tool_buttons[t]
+		if t == current_tool:
+			UITheme.style_button(b, Color(0.18, 0.44, 0.72), Color(0.50, 0.84, 1.0), Color.WHITE, 5, 8, 4)
+		else:
+			UITheme.style_button(b, Color(0.12, 0.16, 0.23), Color(0.24, 0.34, 0.48), Color(0.82, 0.88, 0.96), 5, 8, 4)
+
+
+func _on_select_category(cid: String) -> void:
+	SoundManager.play_sfx("click", -10.0)
+	active_category = cid
+	_rebuild_part_grid()
+
+
+func _cycle_symmetry(step: int = 1) -> void:
+	SoundManager.play_sfx("click", -10.0)
+	sym_index = posmod(sym_index + step, SYM_MODES.size())
+	_refresh_all_ui()
+	if placing_part_id != "":
+		_update_ghost_from_mouse(_last_mouse_pos)
+
+
+func _toggle_angle_snap() -> void:
+	SoundManager.play_sfx("click", -10.0)
+	angle_snap = not angle_snap
+	_refresh_all_ui()
+	if placing_part_id != "":
+		_update_ghost_from_mouse(_last_mouse_pos)
+
+
+func _cycle_ref_env() -> void:
+	SoundManager.play_sfx("click", -10.0)
+	ref_env_index = (ref_env_index + 1) % ENV_NAMES.size()
+	_refresh_all_ui()
+
+
+func _toggle_deploy_preview() -> void:
+	SoundManager.play_sfx("gear", -9.0)
+	preview_gear_down = not preview_gear_down
+	preview_solar_open = preview_gear_down
+	_rebuild_rocket_3d()
+	_show_toast("Landing Gear & Solar Arrays preview: " + ("DEPLOYED" if preview_gear_down else "STOWED"))
+
+
+func _on_cycle_quality() -> void:
+	if hangar_env == null:
+		return
+	SoundManager.play_sfx("click", -9.0)
+	var qname := hangar_env.cycle_quality()
+	quality_btn.text = "⚙ GFX: %s" % qname
+	_show_toast("Graphics Quality Preset switched to: %s" % qname)
+
+
+func _frame_rocket(immediate: bool = false) -> void:
+	var b := _get_rocket_y_bounds()
+	var h: float = maxf(b.y - b.x, 3.2)
+	_cam_target_goal = Vector3(0.0, (b.x + b.y) * 0.5 + 0.15, 0.0)
+	_cam_dist_goal = clampf(h * 1.04 + 2.1, 5.5, 30.0)
+	if immediate:
+		cam_target = _cam_target_goal
+		cam_dist = _cam_dist_goal
+		cam_yaw = _cam_yaw_goal
+		cam_pitch = _cam_pitch_goal
+		_apply_camera_immediate()
+
+
+func _apply_camera_immediate() -> void:
+	if camera == null:
+		return
+	var horiz: float = cos(cam_pitch) * cam_dist
+	var offset := Vector3(sin(cam_yaw) * horiz, -sin(cam_pitch) * cam_dist, cos(cam_yaw) * horiz)
+	var desired := cam_target + offset
+	# Keep camera cleanly inside the 26m x 36m x 28m High-Bay Hangar clear envelope!
+	desired.x = clampf(desired.x, -9.2, 9.2)
+	desired.y = clampf(desired.y, 0.75, 22.8)
+	desired.z = clampf(desired.z, -16.2, 17.5)
+	camera.position = desired
+	camera.look_at(cam_target, Vector3.UP)
+
+
+func _raycast_part_uid(screen_pos: Vector2) -> int:
+	var info := _raycast_parts_analytical(screen_pos)
+	return int(info["uid"])
+
+
+## Zero-latency analytical ray-cylinder intersection against all assembled rocket parts!
+func _raycast_parts_analytical(screen_pos: Vector2) -> Dictionary:
+	var ro := camera.project_ray_origin(screen_pos)
+	var rd := camera.project_ray_normal(screen_pos)
+	var best_t: float = INF
+	var best_uid: int = -1
+	var best_pos := Vector3.ZERO
+
+	for e in blueprint.get("parts", []):
+		var def := PartCatalog.get_part(e.get("type", ""))
+		if def.is_empty():
+			continue
+		var pa: Array = e["pos"]
+		var center := Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
+		if def.get("attach_mode") == "radial":
+			var ry: float = float(e.get("rot_y", 0.0))
+			var out_off: float = float(def.get("outboard_x", 0.30))
+			center += Vector3(cos(ry) * out_off, 0.0, -sin(ry) * out_off)
+		var rad: float = maxf(float(def.get("radius", 0.35)), 0.22)
+		var hh: float = maxf(float(def.get("height", 0.5)) * 0.5, 0.16)
+
+		# Ray-vertical-cylinder intersection in XZ + Y slab + endcaps
+		var ox: float = ro.x - center.x
+		var oz: float = ro.z - center.z
+		var a: float = rd.x * rd.x + rd.z * rd.z
+		var b: float = 2.0 * (ox * rd.x + oz * rd.z)
+		var c: float = ox * ox + oz * oz - rad * rad
+
+		if a > 1e-6:
+			var disc: float = b * b - 4.0 * a * c
+			if disc >= 0.0:
+				var sq: float = sqrt(disc)
+				for t_cand in [(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)]:
+					if t_cand > 0.1 and t_cand < best_t:
+						var hy: float = ro.y + rd.y * t_cand
+						if hy >= center.y - hh and hy <= center.y + hh:
+							best_t = t_cand
+							best_uid = int(e["uid"])
+							best_pos = ro + rd * t_cand
+
+		# Check top/bottom circular caps
+		if absf(rd.y) > 1e-5:
+			for cap_y in [center.y - hh, center.y + hh]:
+				var tc: float = (cap_y - ro.y) / rd.y
+				if tc > 0.1 and tc < best_t:
+					var hx: float = ox + rd.x * tc
+					var hz: float = oz + rd.z * tc
+					if hx * hx + hz * hz <= rad * rad:
+						best_t = tc
+						best_uid = int(e["uid"])
+						best_pos = ro + rd * tc
+
+	return {"uid": best_uid, "position": best_pos, "t": best_t}
+
+
+func _raycast_gizmo_axis(screen_pos: Vector2) -> int:
+	var ro := camera.project_ray_origin(screen_pos)
+	var rd := camera.project_ray_normal(screen_pos)
+	var q := PhysicsRayQueryParameters3D.create(ro, ro + rd * 80.0)
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	if not hit.is_empty() and hit.get("collider") != null and hit["collider"].has_meta("gizmo_axis"):
+		return int(hit["collider"].get_meta("gizmo_axis"))
+	return -1
+
+
+func _find_part_entry(uid: int) -> Dictionary:
+	for e in blueprint.get("parts", []):
+		if int(e.get("uid", -1)) == uid:
+			return e
+	return {}
+
+
+func _count_sym_members(sg: int) -> int:
+	if sg < 0:
+		return 1
+	var c: int = 0
+	for e in blueprint.get("parts", []):
+		if int(e.get("sym_group", -1)) == sg:
+			c += 1
+	return maxi(c, 1)
+
+
+func _set_entry_and_sym_prop(uid: int, key: String, val) -> void:
+	var entry := _find_part_entry(uid)
+	if entry.is_empty():
+		return
+	var sg: int = int(entry.get("sym_group", -1))
+	for e in blueprint.get("parts", []):
+		if int(e["uid"]) == uid or (sg >= 0 and int(e.get("sym_group", -1)) == sg):
+			e[key] = val
+
+
+func _ensure_blueprint_fields() -> void:
+	for e in blueprint.get("parts", []):
+		if not e.has("fuel_pct"): e["fuel_pct"] = 1.0
+		if not e.has("thrust_limit"): e["thrust_limit"] = 1.0
+		if not e.has("rot"): e["rot"] = [0.0, float(e.get("rot_y", 0.0)), 0.0]
+
+
+func _sync_uid_counters() -> void:
+	for e in blueprint.get("parts", []):
+		next_uid = maxi(next_uid, int(e.get("uid", 0)) + 1)
+		next_sym_group = maxi(next_sym_group, int(e.get("sym_group", -1)) + 1)
+
+
+func _instantiate_glb(path: String) -> Node3D:
+	if not model_cache.has(path):
+		if not ResourceLoader.exists(path):
+			return null
+		model_cache[path] = load(path)
+	var sc = model_cache[path]
+	return sc.instantiate() as Node3D if (sc is PackedScene) else null
+
+
+func _update_selection_highlight() -> void:
+	var sel_entry := _find_part_entry(selected_uid)
+	var sel_sg: int = int(sel_entry.get("sym_group", -1)) if not sel_entry.is_empty() else -99
+	for uid in part_nodes:
+		var nd: Node3D = part_nodes[uid]
+		var e := _find_part_entry(uid)
+		var is_hi: bool = (uid == selected_uid) or (sel_sg >= 0 and int(e.get("sym_group", -1)) == sel_sg)
+		_apply_overlay_recursive(nd, _select_mat if is_hi else null)
+
+
+func _apply_overlay_recursive(node: Node, mat: Material) -> void:
+	if node is MeshInstance3D:
+		node.material_overlay = mat
+	for c in node.get_children():
+		_apply_overlay_recursive(c, mat)
+
+
+func _apply_override_recursive(node: Node, mat: Material) -> void:
+	if node is MeshInstance3D:
+		node.material_override = mat
+	for c in node.get_children():
+		_apply_override_recursive(c, mat)
+
+
+func _clear_children(node: Node) -> void:
+	if node == null:
+		return
+	for c in node.get_children():
+		c.queue_free()
+
+
+func _on_load_preset(idx: int) -> void:
+	var presets := PartCatalog.get_presets()
+	if idx < 0 or idx >= presets.size():
+		return
+	_push_undo()
+	SoundManager.play_sfx("click", -8.0)
+	_cancel_placing()
+	selected_uid = -1
+	paw_panel.visible = false
+	blueprint = presets[idx].duplicate(true)
+	_ensure_blueprint_fields()
+	_sync_uid_counters()
+	craft_name_edit.text = blueprint["name"]
+	_rebuild_rocket_3d()
+	_frame_rocket(false)
+	_refresh_all_ui()
+	_rebuild_part_grid()
+	_show_toast("Loaded stock vessel: %s" % blueprint["name"])
+
+
+func _on_new_craft() -> void:
+	_push_undo()
+	SoundManager.play_sfx("click", -8.0)
+	_cancel_placing()
+	selected_uid = -1
+	paw_panel.visible = false
+	blueprint = {
+		"name": "Untitled Space Craft",
+		"parts": [
+			{"uid": 1, "type": "command_pod", "pos": [0.0, 2.5, 0.0], "rot": [0.0, 0.0, 0.0], "rot_y": 0.0,
+			 "stage": 0, "parent_uid": -1, "sym_group": -1, "fuel_pct": 1.0, "thrust_limit": 1.0}
+		]
+	}
+	_sync_uid_counters()
+	craft_name_edit.text = blueprint["name"]
+	_rebuild_rocket_3d()
+	_frame_rocket(false)
+	_refresh_all_ui()
+	_rebuild_part_grid()
+	_show_toast("New craft started with Mk1 Command Pod. Pick fuel tanks & engines from the left grid!")
+
+
+func _on_save_craft() -> void:
+	blueprint["name"] = craft_name_edit.text.strip_edges()
+	if GameState.save_blueprint(blueprint["name"], blueprint):
+		SoundManager.play_sfx("science", -9.0)
+		_show_toast("Saved craft '%s'!" % blueprint["name"])
+
+
+func _populate_saved_menu() -> void:
+	var pm := load_menu_btn.get_popup()
+	pm.clear()
+	var saved := GameState.list_saved_blueprints()
+	if saved.is_empty():
+		pm.add_item("(No saved crafts yet)", 9999)
+		pm.set_item_disabled(0, true)
+		return
+	for i in range(saved.size()):
+		pm.add_item(saved[i], i)
+
+
+func _on_load_saved_item(id: int) -> void:
+	if id == 9999:
+		return
+	var pm := load_menu_btn.get_popup()
+	var bname := pm.get_item_text(pm.get_item_index(id))
+	var loaded := GameState.load_saved_blueprint(bname)
+	if not loaded.is_empty():
+		_push_undo()
+		blueprint = loaded
+		_ensure_blueprint_fields()
+		_sync_uid_counters()
+		craft_name_edit.text = blueprint.get("name", bname)
+		_rebuild_rocket_3d()
+		_frame_rocket(false)
+		_refresh_all_ui()
+		_show_toast("Loaded saved craft: %s" % bname)
+
+
+func _on_launch_pressed() -> void:
+	if blueprint.get("parts", []).is_empty():
+		_show_toast("Place at least a Command Pod or Probe Core before launching!")
+		return
+	SoundManager.play_sfx("stage", -5.0, 0.92)
+	blueprint["name"] = craft_name_edit.text.strip_edges()
+	GameState.launch_rocket(blueprint)
+
+
+func _fmt_thousands(n: int) -> String:
+	var s := str(absi(n))
+	var out := ""
+	var cnt := 0
+	for i in range(s.length() - 1, -1, -1):
+		if cnt > 0 and cnt % 3 == 0:
+			out = "," + out
+		out = s[i] + out
+		cnt += 1
+	return ("-" + out) if n < 0 else out
+
+
+func _show_toast(msg: String) -> void:
+	if toast_lbl != null:
+		toast_lbl.text = msg
+		_toast_timer = 5.5

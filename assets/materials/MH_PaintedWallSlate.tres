@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" format=3]
+
+[ext_resource type="Shader" path="res://assets/shaders/pbr_painted_metal.gdshader" id="1_lg5pf"]
+[ext_resource type="Texture2D" path="res://assets/textures/T_MetalImperfection_Roughness.png" id="2_7uk88"]
+[ext_resource type="Texture2D" path="res://assets/textures/T_AeroHull_Normal.png" id="3_geuh0"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_lg5pf")
+shader_parameter/paint_color = Color(0.24, 0.27, 0.32, 1)
+shader_parameter/bare_metal_color = null
+shader_parameter/paint_roughness = 0.54
+shader_parameter/wear_amount = 0.35
+shader_parameter/world_scale = null
+shader_parameter/imperfection_tex = ExtResource("2_7uk88")
+shader_parameter/normal_tex = ExtResource("3_geuh0")
