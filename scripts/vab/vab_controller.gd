@@ -1328,7 +1328,7 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 	if blueprint.get("parts", []).is_empty():
 		_current_placement_plan.append({
 			"type": placing_part_id,
-			"pos": Vector3(0.0, 3.0, 0.0),
+			"pos": Vector3(0.0, _first_part_height(def), 0.0),
 			"rot": held_rot_offset,
 			"parent_uid": -1,
 			"attach_kind": "stack",
@@ -1341,7 +1341,7 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 	var can_stack_top: bool = def.get("has_bottom_node", false) # Snaps onto an upward-facing top node!
 	var can_stack_bot: bool = def.get("has_top_node", false)    # Snaps onto a downward-facing bottom node!
 	var best_node: Dictionary = {}
-	var best_px_dist: float = 56.0 # Magnetic pixel snap radius!
+	var best_px_dist: float = 80.0 # Magnetic pixel snap radius!
 
 	if can_stack_top or can_stack_bot:
 		for nd in _open_stack_nodes:
@@ -1397,7 +1397,7 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 	# 2. Check Instant Analytical Radial / Surface Raycast onto any existing rocket hull or Radial Decoupler!
 	# KSP Rule: Holding [Alt] disables surface attachment so you ONLY snap cleanly to green stack nodes!
 	var node_snap_only: bool = Input.is_key_pressed(KEY_ALT)
-	if def.get("surface_attach", false) and not node_snap_only:
+	if not node_snap_only:
 		var hit_info := _raycast_parts_analytical(screen_pos)
 		if int(hit_info["uid"]) >= 0:
 			var hit_uid: int = int(hit_info["uid"])
@@ -1433,6 +1433,14 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 	})
 	_placement_valid = false # Shows red/orange ghost until touching a green node or hull!
 	_spawn_ghosts_from_plan()
+
+
+func _first_part_height(def: Dictionary) -> float:
+	var lowest: float = -float(def["height"]) * 0.5
+	for ch in held_subtree:
+		var half: float = float(PartCatalog.get_part(ch["type"]).get("height", 0.0)) * 0.5
+		lowest = minf(lowest, (ch["rel_pos"] as Vector3).y - half)
+	return maxf(3.0, 0.8 - lowest)
 
 
 func _build_radial_surface_plan(def: Dictionary, parent_entry: Dictionary, pdef: Dictionary, hit_pos: Vector3) -> void:
@@ -1601,8 +1609,7 @@ func _commit_current_placement() -> void:
 
 	if not _placement_valid or _current_placement_plan.is_empty():
 		# True KSP Subassembly Parking: clicking empty hangar air parks a detached subtree semi-transparently!
-		var parkable: bool = not _held_origin.is_empty() or not held_subtree.is_empty()
-		if parkable and not _current_placement_plan.is_empty():
+		if not _current_placement_plan.is_empty():
 			var park_item: Dictionary = _current_placement_plan[0]
 			_park_held_subassembly(park_item["pos"], park_item["rot"])
 			return
@@ -2129,7 +2136,7 @@ func _pickup_existing_part(uid: int, duplicate_only: bool) -> void:
 		return
 	var ptype: String = entry["type"]
 	if not duplicate_only and not _can_delete_part(uid):
-		_show_toast("Cannot detach the root Command Pod! Use [4: Re-Root] to change root first.")
+		_show_toast("That part cannot be picked up.")
 		return
 
 	# Collect the ENTIRE attached subtree under this picked part (preserving relative positions, rotations, variants & fuel!)
@@ -2218,18 +2225,7 @@ func _scrap_held() -> void:
 
 
 func _can_delete_part(uid: int) -> bool:
-	var entry := _find_part_entry(uid)
-	if entry.is_empty():
-		return false
-	var def := PartCatalog.get_part(entry["type"])
-	if def.get("is_pod", false):
-		var pod_cnt: int = 0
-		for e in blueprint.get("parts", []):
-			if PartCatalog.get_part(e["type"]).get("is_pod", false):
-				pod_cnt += 1
-		if pod_cnt <= 1:
-			return false
-	return true
+	return not _find_part_entry(uid).is_empty() # nothing is locked; launching still needs a pod
 
 
 func _collect_subtree_uids(seed_uids: Array[int]) -> Dictionary:
@@ -2250,7 +2246,7 @@ func _collect_subtree_uids(seed_uids: Array[int]) -> Dictionary:
 
 func _delete_part_and_children(uid: int, silent: bool = false) -> void:
 	if not _can_delete_part(uid):
-		_show_toast("Keep at least one Command Pod / Probe Core as the vessel root!")
+		_show_toast("Nothing to remove there.")
 		return
 	_push_undo()
 	var entry := _find_part_entry(uid)
@@ -3474,20 +3470,14 @@ func _on_new_craft() -> void:
 	SoundManager.play_sfx("click", -8.0)
 	selected_uid = -1
 	paw_panel.visible = false
-	blueprint = {
-		"name": "Untitled Space Craft",
-		"parts": [
-			{"uid": 1, "type": "command_pod", "pos": [0.0, 2.5, 0.0], "rot": [0.0, 0.0, 0.0], "rot_y": 0.0,
-			 "stage": 0, "parent_uid": -1, "sym_group": -1, "fuel_pct": 1.0, "thrust_limit": 1.0}
-		]
-	}
+	blueprint = {"name": "Untitled Space Craft", "parts": []}
 	_sync_uid_counters()
 	craft_name_edit.text = blueprint["name"]
 	_rebuild_rocket_3d()
 	_frame_rocket(false)
 	_refresh_all_ui()
 	_rebuild_part_grid()
-	_show_toast("New craft started with Mk1 Command Pod. Pick fuel tanks & engines from the left grid!")
+	_show_toast("Empty bay. Pick any part to start — add a command pod or probe core before launch.")
 
 
 func _on_save_craft() -> void:
@@ -3540,7 +3530,8 @@ func _on_load_saved_item(id: int) -> void:
 
 func _on_launch_pressed() -> void:
 	_cancel_placing()
-	if blueprint.get("parts", []).is_empty():
+	var has_pod: bool = blueprint.get("parts", []).any(func(e): return PartCatalog.get_part(e["type"]).get("is_pod", false))
+	if not has_pod:
 		_show_toast("Place at least a Command Pod or Probe Core before launching!")
 		return
 	SoundManager.play_sfx("stage", -5.0, 0.92)
