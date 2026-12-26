@@ -22,6 +22,9 @@ var contact_shadow: MeshInstance3D
 var _bounce_lights: Array[OmniLight3D] = []
 var _idle_time := 0.0
 const IDLE_FPS := 30
+# Painted walls replace the built ones when the pictures are in the project
+const SIDE_WALL_IMAGE := "res://assets/textures/walls/1000044972.png"
+const DOOR_WALL_IMAGE := "res://assets/textures/walls/1000044971.png"
 var portal_probe: ReflectionProbe
 
 var _shader_mats: Dictionary = {}
@@ -389,7 +392,7 @@ func _assemble_modular_facility() -> void:
 		sw.mesh = qm
 		sw.position = Vector3(sx * 27.6, 28.0, 0.0)
 		sw.rotation_degrees = Vector3(0.0, 90.0 if sx < 0.0 else -90.0, 0.0)
-		sw.material_override = _shader_mats["MH_FarSideWall"]
+		sw.material_override = _picture_wall(SIDE_WALL_IMAGE, _shader_mats["MH_FarSideWall"])
 		struct_grp.add_child(sw)
 
 	var rear_quad := MeshInstance3D.new()
@@ -439,18 +442,27 @@ func _assemble_modular_facility() -> void:
 	_spawn_module(crane_grp, "cranes/mod_cantilever_jib.glb", Vector3( 24.8, 34.5, -28.0), Vector3(0, 180, 0), Vector3(1.65, 1.35, 1.35))
 
 	# 6. MONUMENTAL HIGH-BAY PORTAL — FULLY CLOSED & SEALED (zero outside light leak!)
-	_spawn_module(door_grp, "doors/mod_door_portal.glb", Vector3(0.0, 0.0, -35.8), Vector3.ZERO, Vector3(2.12, 1.96, 1.4))
-	for dx in [-7.75, 7.75]:
-		_spawn_module(door_grp, "doors/mod_sliding_door_panel.glb", Vector3(dx, 0.0, -36.5), Vector3.ZERO, Vector3(2.68, 1.95, 1.4))
-	_spawn_module(door_grp, "doors/mod_overhead_shutter.glb", Vector3(0.0, 37.8, -35.4), Vector3.ZERO, Vector3(2.12, 1.95, 1.4))
-	# Solid dark-steel light-blocker backing right behind closed doors so zero light leaks through seams/slits!
-	var seal := MeshInstance3D.new()
-	var sbox := BoxMesh.new()
-	sbox.size = Vector3(34.0, 46.0, 0.5)
-	seal.mesh = sbox
-	seal.position = Vector3(0.0, 23.0, -37.2)
-	seal.material_override = _shader_mats["MH_DarkForgedSteel"]
-	door_grp.add_child(seal)
+	if ResourceLoader.exists(DOOR_WALL_IMAGE):
+		var front := MeshInstance3D.new()
+		var fqm := QuadMesh.new()
+		fqm.size = Vector2(56.0, 56.5)
+		front.mesh = fqm
+		front.position = Vector3(0.0, 28.0, -35.8)
+		front.material_override = _picture_wall(DOOR_WALL_IMAGE, null)
+		door_grp.add_child(front)
+	else:
+		_spawn_module(door_grp, "doors/mod_door_portal.glb", Vector3(0.0, 0.0, -35.8), Vector3.ZERO, Vector3(2.12, 1.96, 1.4))
+		for dx in [-7.75, 7.75]:
+			_spawn_module(door_grp, "doors/mod_sliding_door_panel.glb", Vector3(dx, 0.0, -36.5), Vector3.ZERO, Vector3(2.68, 1.95, 1.4))
+		_spawn_module(door_grp, "doors/mod_overhead_shutter.glb", Vector3(0.0, 37.8, -35.4), Vector3.ZERO, Vector3(2.12, 1.95, 1.4))
+		# Solid dark-steel light-blocker backing right behind closed doors so zero light leaks through seams/slits!
+		var seal := MeshInstance3D.new()
+		var sbox := BoxMesh.new()
+		sbox.size = Vector3(34.0, 46.0, 0.5)
+		seal.mesh = sbox
+		seal.position = Vector3(0.0, 23.0, -37.2)
+		seal.material_override = _shader_mats["MH_DarkForgedSteel"]
+		door_grp.add_child(seal)
 
 	# 7. OVERHEAD HIGH-BAY LED LUMINAIRES & SAFETY BEACONS
 	for lz in [-24.0, -8.0, 8.0, 24.0]:
@@ -506,6 +518,18 @@ func _weld_group(group: Node3D) -> void:
 		welded.material_override = materials[key]
 		welded.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		group.add_child(welded)
+
+
+# One flat textured quad, with the light already painted into the picture
+func _picture_wall(path: String, fallback: Material) -> Material:
+	if not ResourceLoader.exists(path):
+		return fallback
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_texture = load(path)
+	mat.albedo_color = Color(0.72, 0.74, 0.78)  # keep the rocket the brightest thing
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	return mat
 
 
 # ---------------------------------------------------------------------------
