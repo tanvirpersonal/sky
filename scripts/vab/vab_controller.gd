@@ -62,6 +62,8 @@ var held_rot_offset := Vector3.ZERO
 var held_subtree: Array[Dictionary] = []            # Relative children attached to placing_part_id!
 var parked_subtrees: Array[Dictionary] = []         # { id, root_type, pos, rot, subtree, node }
 var _next_parked_id: int = 1
+# Where the held part came from, so cancelling can put it back: {} = fresh from the catalog
+var _held_origin: Dictionary = {}                   # { kind: "rocket", parts, undo_top } | { kind: "parked", item }
 var _compound_start_active: bool = false
 var _compound_start_pos := Vector3.ZERO
 var _compound_start_uid: int = -1
@@ -401,7 +403,7 @@ func _setup_ui() -> void:
 	menu_btn.tooltip_text = "Open Space Center Main Menu"
 	menu_btn.add_theme_font_size_override("font_size", 12)
 	UITheme.style_button(menu_btn, Color(0.14, 0.20, 0.28), Color(0.34, 0.54, 0.78), Color.WHITE, 6, 7, 4)
-	menu_btn.pressed.connect(func(): GameState.active_blueprint = blueprint.duplicate(true); GameState.open_main_menu())
+	menu_btn.pressed.connect(func(): _cancel_placing(); GameState.active_blueprint = blueprint.duplicate(true); GameState.open_main_menu())
 	top_h.add_child(menu_btn)
 
 	var tab_defs := [
@@ -980,8 +982,8 @@ func _on_tile_clicked(part_id: String) -> void:
 		_cancel_placing()
 		return
 	current_tool = BuildTool.PLACE
+	_cancel_placing() # put back whatever was already in hand
 	placing_part_id = part_id
-	held_subtree.clear()
 	held_rot_offset = Vector3.ZERO
 	selected_uid = -1
 	paw_panel.visible = false
@@ -994,7 +996,9 @@ func _on_tile_clicked(part_id: String) -> void:
 	_show_toast("Holding %s — Snap onto green node or hull (hold [Alt] for Node-Only snap, [W/A/S/D/Q/E] rotate, [R] Radial/Mirror)!" % def["name"])
 
 
-func _cancel_placing() -> void:
+func _cancel_placing(restore: bool = true) -> void:
+	var origin := _held_origin
+	_held_origin = {}
 	placing_part_id = ""
 	held_subtree.clear()
 	_compound_start_active = false
@@ -1003,7 +1007,23 @@ func _cancel_placing() -> void:
 	_placement_valid = false
 	_clear_children(ghost_root)
 	_clear_children(snap_nodes_root)
+	if restore and not origin.is_empty():
+		_restore_held(origin)
 	_rebuild_part_grid()
+
+
+func _restore_held(origin: Dictionary) -> void:
+	if origin["kind"] == "parked":
+		_add_parked(origin["item"])
+		return
+	var parts: Array = blueprint.get("parts", [])
+	parts.append_array(origin["parts"])
+	blueprint["parts"] = parts
+	# The detach never happened, so drop its undo step too
+	if not undo_stack.is_empty() and is_same(undo_stack.back(), origin["undo_top"]):
+		undo_stack.pop_back()
+	_rebuild_rocket_3d()
+	_refresh_all_ui()
 
 
 ## Discovers every unoccupied top & bottom stack node across the entire rocket (including side tanks!)
@@ -1411,7 +1431,8 @@ func _commit_current_placement() -> void:
 
 	if not _placement_valid or _current_placement_plan.is_empty():
 		# True KSP Subassembly Parking: clicking empty hangar air parks a detached subtree semi-transparently!
-		if not _current_placement_plan.is_empty():
+		var parkable: bool = not _held_origin.is_empty() or not held_subtree.is_empty()
+		if parkable and not _current_placement_plan.is_empty():
 			var park_item: Dictionary = _current_placement_plan[0]
 			_park_held_subassembly(park_item["pos"], park_item["rot"])
 			return
@@ -1419,7 +1440,9 @@ func _commit_current_placement() -> void:
 		_show_toast("Move part onto a glowing GREEN stack node or directly onto a tank hull to snap!")
 		return
 
-	_push_undo()
+	var moving: bool = _held_origin.get("kind", "") == "rocket" and not undo_stack.is_empty() and is_same(undo_stack.back(), _held_origin["undo_top"])
+	if not moving:
+		_push_undo()
 	var def := PartCatalog.get_part(placing_part_id)
 	var sg: int = next_sym_group if _current_placement_plan.size() > 1 else -1
 	if sg >= 0:
@@ -1484,24 +1507,40 @@ func _commit_current_placement() -> void:
 	if held_subtree.is_empty():
 		_auto_stage_rocket(true)
 	_rebuild_rocket_3d()
-	_cancel_placing()
+	_cancel_placing(false)
 	_refresh_all_ui()
 	_show_toast("Snapped %s%s!" % [def["name"], (" (%dx Symmetry)" % _current_placement_plan.size()) if sg >= 0 else ""])
 
 
 func _park_held_subassembly(park_pos: Vector3, park_rot: Vector3) -> void:
+	# A detach already has its undo step; anything else needs one before it lands in the hangar
+	if _held_origin.get("kind", "") != "rocket":
+		_push_undo()
 	var pid: int = _next_parked_id
 	_next_parked_id += 1
+	_add_parked({
+		"id": pid,
+		"root_type": placing_part_id,
+		"pos": park_pos,
+		"rot": park_rot,
+		"subtree": held_subtree.duplicate(true),
+	})
+	SoundManager.play_sfx("click", -10.0, 0.90)
+	_cancel_placing(false)
+	_show_toast("Subassembly parked in hangar! Click it anytime to pick back up and snap onto your rocket.")
+
+
+func _add_parked(item: Dictionary) -> void:
 	var holder := Node3D.new()
-	holder.name = "Parked_%d" % pid
-	holder.position = park_pos
-	holder.rotation = park_rot
-	var pdef := PartCatalog.get_part(placing_part_id)
+	holder.name = "Parked_%d" % int(item["id"])
+	holder.position = item["pos"]
+	holder.rotation = item["rot"]
+	var pdef := PartCatalog.get_part(item["root_type"])
 	var rg := _instantiate_glb(pdef["model"])
 	if rg != null:
 		_apply_override_recursive(rg, _ghost_invalid_mat)
 		holder.add_child(rg)
-	for ch in held_subtree:
+	for ch in item["subtree"]:
 		var cdef := PartCatalog.get_part(ch["type"])
 		if cdef.is_empty():
 			continue
@@ -1512,17 +1551,15 @@ func _park_held_subassembly(park_pos: Vector3, park_rot: Vector3) -> void:
 			_apply_override_recursive(cg, _ghost_invalid_mat)
 			holder.add_child(cg)
 	parked_root.add_child(holder)
-	parked_subtrees.append({
-		"id": pid,
-		"root_type": placing_part_id,
-		"pos": park_pos,
-		"rot": park_rot,
-		"subtree": held_subtree.duplicate(true),
-		"node": holder,
-	})
-	SoundManager.play_sfx("click", -10.0, 0.90)
-	_cancel_placing()
-	_show_toast("Subassembly parked in hangar! Click it anytime to pick back up and snap onto your rocket.")
+	item["node"] = holder
+	parked_subtrees.append(item)
+
+
+func _clear_parked() -> void:
+	for pk in parked_subtrees:
+		if is_instance_valid(pk.get("node")):
+			pk["node"].queue_free()
+	parked_subtrees.clear()
 
 
 func _try_pickup_parked_subassembly(screen_pos: Vector2) -> bool:
@@ -1542,13 +1579,15 @@ func _try_pickup_parked_subassembly(screen_pos: Vector2) -> bool:
 			best_idx = i
 	if best_idx < 0:
 		return false
+	_cancel_placing()
 	var pk_pick: Dictionary = parked_subtrees[best_idx]
 	parked_subtrees.remove_at(best_idx)
 	if is_instance_valid(pk_pick["node"]):
 		pk_pick["node"].queue_free()
 	placing_part_id = pk_pick["root_type"]
-	held_subtree = pk_pick["subtree"]
+	held_subtree.assign((pk_pick["subtree"] as Array).duplicate(true))
 	held_rot_offset = pk_pick["rot"]
+	_held_origin = {"kind": "parked", "item": pk_pick}
 	_rebuild_open_stack_nodes()
 	_rebuild_part_grid()
 	_update_ghost_from_mouse(screen_pos)
@@ -1910,6 +1949,7 @@ func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
 
 
 func _pickup_existing_part(uid: int, duplicate_only: bool) -> void:
+	_cancel_placing() # put back whatever was already in hand
 	var entry := _find_part_entry(uid)
 	if entry.is_empty():
 		return
@@ -1961,9 +2001,29 @@ func _pickup_existing_part(uid: int, duplicate_only: bool) -> void:
 				})
 				bfs_q.append(cand_u)
 
+	var origin: Dictionary = {}
 	if not duplicate_only:
+		# Remember exactly what leaves the rocket (symmetry partners included)
+		var sg: int = int(entry.get("sym_group", -1))
+		var sym_seeds: Array[int] = [uid]
+		if sg >= 0:
+			for e in blueprint.get("parts", []):
+				if int(e.get("sym_group", -1)) == sg and int(e["uid"]) != uid:
+					sym_seeds.append(int(e["uid"]))
+		var leaving := _collect_subtree_uids(sym_seeds)
+		var removed: Array = []
+		for e in blueprint.get("parts", []):
+			if leaving.has(int(e["uid"])):
+				removed.append((e as Dictionary).duplicate(true))
 		_delete_part_and_children(uid, true)
+		origin = {"kind": "rocket", "parts": removed, "undo_top": undo_stack.back()}
+		# Keep the same symmetry count so re-attaching brings every side back
+		var mode: int = SYM_MODES.find(sym_seeds.size())
+		if mode >= 0:
+			sym_index = mode
+			_refresh_all_ui()
 
+	_held_origin = origin
 	placing_part_id = ptype
 	held_subtree = ordered_children
 	held_rot_offset = Vector3.ZERO
@@ -1975,6 +2035,12 @@ func _pickup_existing_part(uid: int, duplicate_only: bool) -> void:
 		"Cloned" if duplicate_only else "Picked up", PartCatalog.get_part(ptype).get("name", "Part"),
 		tot_cnt, "s" if tot_cnt > 1 else ""
 	])
+
+
+func _scrap_held() -> void:
+	if _held_origin.get("kind", "") == "parked":
+		_push_undo()
+	_cancel_placing(false)
 
 
 func _can_delete_part(uid: int) -> bool:
@@ -2157,7 +2223,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					_pickup_existing_part(selected_uid, false)
 			KEY_DELETE, KEY_BACKSPACE:
 				if placing_part_id != "":
-					_cancel_placing()
+					_scrap_held()
 				elif selected_uid >= 0:
 					_delete_part_and_children(selected_uid)
 			KEY_ESCAPE:
@@ -2209,7 +2275,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if _is_over_dock(event.position):
 					# Dropping a held part onto left toolbox scraps it like KSP!
 					if placing_part_id != "" and left_dock_rect.get_global_rect().has_point(event.position):
-						_cancel_placing()
+						_scrap_held()
 					return
 
 				if placing_part_id != "":
@@ -2551,18 +2617,47 @@ func _rebuild_staging_ui() -> void:
 # Helpers, Undo/Redo, Auto-Staging, Save/Load & Launch
 # ---------------------------------------------------------------------------
 
+func _snapshot() -> Dictionary:
+	var snap: Dictionary = blueprint.duplicate(true)
+	var parked: Array = []
+	for pk in parked_subtrees:
+		var copy: Dictionary = (pk as Dictionary).duplicate(true)
+		copy.erase("node")
+		parked.append(copy)
+	if _held_origin.get("kind", "") == "parked":
+		var held: Dictionary = (_held_origin["item"] as Dictionary).duplicate(true)
+		held.erase("node")
+		parked.append(held)
+	snap["_parked"] = parked
+	return snap
+
+
+func _apply_snapshot(snap: Dictionary) -> void:
+	blueprint = snap.duplicate(true)
+	blueprint.erase("_parked")
+	_clear_parked()
+	for item in snap.get("_parked", []):
+		_add_parked((item as Dictionary).duplicate(true))
+
+
 func _push_undo() -> void:
-	undo_stack.append(blueprint.duplicate(true))
+	undo_stack.append(_snapshot())
 	if undo_stack.size() > 40:
 		undo_stack.pop_front()
 	redo_stack.clear()
 
 
 func _undo() -> void:
+	# Ctrl+Z with something in hand just puts it back
+	if not _held_origin.is_empty():
+		_cancel_placing()
+		_show_toast("Undo applied.")
+		return
+	_cancel_placing()
 	if undo_stack.is_empty():
 		return
-	redo_stack.append(blueprint.duplicate(true))
-	blueprint = undo_stack.pop_back()
+	redo_stack.append(_snapshot())
+	_apply_snapshot(undo_stack.pop_back())
 	selected_uid = -1
 	paw_panel.visible = false
 	SoundManager.play_sfx("click", -8.0, 0.85)
@@ -2574,10 +2669,11 @@ func _undo() -> void:
 
 
 func _redo() -> void:
+	_cancel_placing()
 	if redo_stack.is_empty():
 		return
-	undo_stack.append(blueprint.duplicate(true))
-	blueprint = redo_stack.pop_back()
+	undo_stack.append(_snapshot())
+	_apply_snapshot(redo_stack.pop_back())
 	selected_uid = -1
 	paw_panel.visible = false
 	SoundManager.play_sfx("click", -8.0, 1.15)
@@ -2952,6 +3048,7 @@ func _rebuild_subasm_tab() -> void:
 		lb.pressed.connect(func():
 			var data := GameState.load_subassembly(sn)
 			if data.is_empty(): return
+			_cancel_placing() # put back whatever was already in hand
 			placing_part_id = str(data.get("root_type", ""))
 			held_subtree.clear()
 			for ch in data.get("children", []):
@@ -3126,9 +3223,10 @@ func _on_load_preset(idx: int) -> void:
 	var presets := PartCatalog.get_presets()
 	if idx < 0 or idx >= presets.size():
 		return
-	_push_undo()
-	SoundManager.play_sfx("click", -8.0)
 	_cancel_placing()
+	_push_undo()
+	_clear_parked()
+	SoundManager.play_sfx("click", -8.0)
 	selected_uid = -1
 	paw_panel.visible = false
 	blueprint = presets[idx].duplicate(true)
@@ -3143,9 +3241,10 @@ func _on_load_preset(idx: int) -> void:
 
 
 func _on_new_craft() -> void:
-	_push_undo()
-	SoundManager.play_sfx("click", -8.0)
 	_cancel_placing()
+	_push_undo()
+	_clear_parked()
+	SoundManager.play_sfx("click", -8.0)
 	selected_uid = -1
 	paw_panel.visible = false
 	blueprint = {
@@ -3165,6 +3264,7 @@ func _on_new_craft() -> void:
 
 
 func _on_save_craft() -> void:
+	_cancel_placing()
 	blueprint["name"] = craft_name_edit.text.strip_edges()
 	if GameState.save_blueprint(blueprint["name"], blueprint):
 		SoundManager.play_sfx("science", -9.0)
@@ -3190,7 +3290,9 @@ func _on_load_saved_item(id: int) -> void:
 	var bname := pm.get_item_text(pm.get_item_index(id))
 	var loaded := GameState.load_saved_blueprint(bname)
 	if not loaded.is_empty():
+		_cancel_placing()
 		_push_undo()
+		_clear_parked()
 		blueprint = loaded
 		_ensure_blueprint_fields()
 		_sync_uid_counters()
@@ -3202,6 +3304,7 @@ func _on_load_saved_item(id: int) -> void:
 
 
 func _on_launch_pressed() -> void:
+	_cancel_placing()
 	if blueprint.get("parts", []).is_empty():
 		_show_toast("Place at least a Command Pod or Probe Core before launching!")
 		return
