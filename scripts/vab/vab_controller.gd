@@ -390,126 +390,129 @@ func _setup_ui() -> void:
 	ui_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	layer.add_child(ui_root)
 
-	# ===================== 1. TOP KSP HEADER BAR =====================
+	# ===================== 1. TOP COMPACT AEROSPACE BAR =====================
 	var top_bar := PanelContainer.new()
 	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top_bar.offset_bottom = 50
-	top_bar.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.075, 0.10, 0.14, 0.97), Color(0.24, 0.34, 0.48, 0.9), 0, 1, 6))
+	top_bar.offset_bottom = 46
+	top_bar.mouse_filter = Control.MOUSE_FILTER_STOP
+	top_bar.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.065, 0.09, 0.13, 0.95), Color(0.24, 0.34, 0.46, 0.88), 0, 1, 5))
 	ui_root.add_child(top_bar)
 
 	var top_h := HBoxContainer.new()
-	top_h.add_theme_constant_override("separation", 6)
+	top_h.add_theme_constant_override("separation", 5)
 	top_bar.add_child(top_h)
 
-	# KSP Top-Left Editor Mode Tabs: Menu | Parts | Subasm | Actions | Crew
-	var menu_btn := Button.new()
-	menu_btn.text = "🏛"
-	menu_btn.tooltip_text = "Open Space Center Main Menu"
-	menu_btn.add_theme_font_size_override("font_size", 12)
-	UITheme.style_button(menu_btn, Color(0.14, 0.20, 0.28), Color(0.34, 0.54, 0.78), Color.WHITE, 6, 7, 4)
-	menu_btn.pressed.connect(func(): _cancel_placing(); GameState.active_blueprint = blueprint.duplicate(true); GameState.open_main_menu())
-	top_h.add_child(menu_btn)
-
+	# Top Left: Small Mode Tabs (Parts, Subassemblies, Actions, Crew) + Undo/Redo icons
 	var tab_defs := [
-		[EditorTab.PARTS,   "🔧 Parts"],
-		[EditorTab.SUBASM,  "📦 Subasm"],
-		[EditorTab.ACTIONS, "⚡ Actions"],
-		[EditorTab.CREW,    "👨‍🚀 Crew"],
+		[EditorTab.PARTS,   "Parts",   "tab_parts",   "Parts Catalog"],
+		[EditorTab.SUBASM,  "Subasm",  "tab_subasm",  "Saved Subassemblies"],
+		[EditorTab.ACTIONS, "Actions", "tab_actions", "Action Groups"],
+		[EditorTab.CREW,    "Crew",    "tab_crew",    "Crew Roster"],
 	]
 	for td_m in tab_defs:
 		var mtb := Button.new()
 		mtb.text = td_m[1]
-		mtb.add_theme_font_size_override("font_size", 11)
+		mtb.icon = VABIcons.get_icon(td_m[2], Color(0.88, 0.94, 1.0), 16)
+		mtb.tooltip_text = td_m[3]
+		mtb.add_theme_font_size_override("font_size", 13)
 		mtb.pressed.connect(_set_editor_tab.bind(td_m[0]))
 		top_h.add_child(mtb)
 		tab_buttons[td_m[0]] = mtb
 
 	top_h.add_child(VSeparator.new())
 
-	# 4 True KSP Gizmo Tool Pills ([1] Place, [2] Offset, [3] Rotate, [4] Re-Root)
-	var tool_defs := [
-		[BuildTool.PLACE,  "1: Place"],
-		[BuildTool.MOVE,   "2: Offset"],
-		[BuildTool.ROTATE, "3: Rotate"],
-		[BuildTool.REROOT, "4: Re-Root"],
-	]
-	for td in tool_defs:
-		var tb := Button.new()
-		tb.text = td[1]
-		tb.add_theme_font_size_override("font_size", 12)
-		tb.pressed.connect(_set_build_tool.bind(td[0]))
-		top_h.add_child(tb)
-		tool_buttons[td[0]] = tb
-
-	top_h.add_child(VSeparator.new())
-
-	undo_btn = Button.new(); undo_btn.text = "↶ Undo"; undo_btn.add_theme_font_size_override("font_size", 12)
-	UITheme.style_button(undo_btn)
+	undo_btn = Button.new()
+	undo_btn.custom_minimum_size = Vector2(34, 32)
+	undo_btn.icon = VABIcons.get_icon("undo", Color(0.88, 0.94, 1.0), 18)
+	undo_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	undo_btn.tooltip_text = "Undo [Ctrl+Z]"
+	UITheme.style_button(undo_btn, Color(0.11, 0.15, 0.22), Color(0.24, 0.34, 0.48), Color.WHITE, 5, 4, 4)
 	undo_btn.pressed.connect(_undo)
 	top_h.add_child(undo_btn)
 
-	redo_btn = Button.new(); redo_btn.text = "↷ Redo"; redo_btn.add_theme_font_size_override("font_size", 12)
-	UITheme.style_button(redo_btn)
+	redo_btn = Button.new()
+	redo_btn.custom_minimum_size = Vector2(34, 32)
+	redo_btn.icon = VABIcons.get_icon("redo", Color(0.88, 0.94, 1.0), 18)
+	redo_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	redo_btn.tooltip_text = "Redo [Ctrl+Y]"
+	UITheme.style_button(redo_btn, Color(0.11, 0.15, 0.22), Color(0.24, 0.34, 0.48), Color.WHITE, 5, 4, 4)
 	redo_btn.pressed.connect(_redo)
 	top_h.add_child(redo_btn)
 
 	var sp_l := Control.new(); sp_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_h.add_child(sp_l)
 
-	# Center Framed "Vehicle Assembly" Plaque + Craft Name Input!
-	var title_plaque := PanelContainer.new()
-	title_plaque.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.05, 0.07, 0.10, 0.95), Color(0.26, 0.38, 0.54, 0.85), 5, 1, 5))
-	top_h.add_child(title_plaque)
-	var tp_h := HBoxContainer.new()
-	tp_h.add_theme_constant_override("separation", 8)
-	title_plaque.add_child(tp_h)
-	tp_h.add_child(UITheme.make_label("Vehicle Assembly", 15, Color(0.92, 0.95, 1.0)))
-	tp_h.add_child(VSeparator.new())
+	# Top Centre: Clean Craft Name Field
 	craft_name_edit = LineEdit.new()
-	craft_name_edit.custom_minimum_size = Vector2(175, 28)
+	craft_name_edit.custom_minimum_size = Vector2(230, 32)
+	craft_name_edit.alignment = HORIZONTAL_ALIGNMENT_CENTER
 	craft_name_edit.placeholder_text = "Craft Name"
+	craft_name_edit.tooltip_text = "Edit craft name"
+	craft_name_edit.add_theme_font_size_override("font_size", 14)
 	craft_name_edit.text_changed.connect(func(t: String): blueprint["name"] = t)
-	tp_h.add_child(craft_name_edit)
+	top_h.add_child(craft_name_edit)
 
 	var sp_r := Control.new(); sp_r.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	top_h.add_child(sp_r)
 
-	# Graphics Quality Preset Selector (Low / Medium / High / Ultra)
-	quality_btn = Button.new()
-	quality_btn.text = "⚙ GFX: High"
-	quality_btn.tooltip_text = "Cycle Graphics Quality Preset: Low / Medium / High / Ultra"
-	quality_btn.add_theme_font_size_override("font_size", 12)
-	UITheme.style_button(quality_btn, Color(0.13, 0.19, 0.28), Color(0.32, 0.52, 0.76))
-	quality_btn.pressed.connect(_on_cycle_quality)
-	top_h.add_child(quality_btn)
-
-	# Craft File Actions: Stock Designs Dropdown, New, Save, Load
-	preset_menu_btn = MenuButton.new()
-	preset_menu_btn.text = "Stock Designs ▾"
-	preset_menu_btn.flat = false
-	UITheme.style_button(preset_menu_btn, Color(0.14, 0.24, 0.36), Color(0.36, 0.62, 0.90))
-	var pm := preset_menu_btn.get_popup()
-	var presets := PartCatalog.get_presets()
-	for i in range(presets.size()):
-		pm.add_item(presets[i]["name"], i)
-	pm.id_pressed.connect(_on_load_preset)
-	top_h.add_child(preset_menu_btn)
-
-	var new_btn := Button.new(); new_btn.text = "New"
-	UITheme.style_button(new_btn, Color(0.24, 0.14, 0.15), Color(0.68, 0.32, 0.32))
+	# Top Right: Compact Icon Buttons (New, Load [with Stock Designs], Save, Main Menu, GFX, Launch)
+	var new_btn := Button.new()
+	new_btn.custom_minimum_size = Vector2(36, 32)
+	new_btn.icon = VABIcons.get_icon("file_new", Color(0.92, 0.95, 1.0), 18)
+	new_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	new_btn.tooltip_text = "New Vessel"
+	UITheme.style_button(new_btn, Color(0.14, 0.18, 0.25), Color(0.28, 0.38, 0.52), Color.WHITE, 5, 4, 4)
 	new_btn.pressed.connect(_on_new_craft)
 	top_h.add_child(new_btn)
 
-	var save_btn := Button.new(); save_btn.text = "Save"
-	UITheme.style_button(save_btn, Color(0.13, 0.24, 0.32), Color(0.34, 0.66, 0.88))
-	save_btn.pressed.connect(_on_save_craft)
-	top_h.add_child(save_btn)
-
-	load_menu_btn = MenuButton.new(); load_menu_btn.text = "Load ▾"; load_menu_btn.flat = false
-	UITheme.style_button(load_menu_btn, Color(0.13, 0.24, 0.32), Color(0.34, 0.66, 0.88))
+	load_menu_btn = MenuButton.new()
+	load_menu_btn.custom_minimum_size = Vector2(36, 32)
+	load_menu_btn.icon = VABIcons.get_icon("file_load", Color(0.92, 0.95, 1.0), 18)
+	load_menu_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	load_menu_btn.tooltip_text = "Load Craft or Stock Design"
+	load_menu_btn.flat = false
+	UITheme.style_button(load_menu_btn, Color(0.14, 0.18, 0.25), Color(0.28, 0.38, 0.52), Color.WHITE, 5, 4, 4)
 	load_menu_btn.about_to_popup.connect(_populate_saved_menu)
 	load_menu_btn.get_popup().id_pressed.connect(_on_load_saved_item)
 	top_h.add_child(load_menu_btn)
+
+	var save_btn := Button.new()
+	save_btn.custom_minimum_size = Vector2(36, 32)
+	save_btn.icon = VABIcons.get_icon("file_save", Color(0.92, 0.95, 1.0), 18)
+	save_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	save_btn.tooltip_text = "Save Craft"
+	UITheme.style_button(save_btn, Color(0.14, 0.18, 0.25), Color(0.28, 0.38, 0.52), Color.WHITE, 5, 4, 4)
+	save_btn.pressed.connect(_on_save_craft)
+	top_h.add_child(save_btn)
+
+	var menu_btn := Button.new()
+	menu_btn.custom_minimum_size = Vector2(36, 32)
+	menu_btn.icon = VABIcons.get_icon("main_menu", Color(0.92, 0.95, 1.0), 18)
+	menu_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	menu_btn.tooltip_text = "Main Menu"
+	UITheme.style_button(menu_btn, Color(0.14, 0.18, 0.25), Color(0.28, 0.38, 0.52), Color.WHITE, 5, 4, 4)
+	menu_btn.pressed.connect(func(): _cancel_placing(); GameState.active_blueprint = blueprint.duplicate(true); GameState.open_main_menu())
+	top_h.add_child(menu_btn)
+
+	quality_btn = Button.new()
+	quality_btn.custom_minimum_size = Vector2(36, 32)
+	quality_btn.icon = VABIcons.get_icon("gfx_settings", Color(0.92, 0.95, 1.0), 18)
+	quality_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	quality_btn.tooltip_text = "Graphics Quality: High (click to cycle Low / Medium / High / Ultra)"
+	UITheme.style_button(quality_btn, Color(0.14, 0.18, 0.25), Color(0.28, 0.38, 0.52), Color.WHITE, 5, 4, 4)
+	quality_btn.pressed.connect(_on_cycle_quality)
+	top_h.add_child(quality_btn)
+
+	top_h.add_child(VSeparator.new())
+
+	var top_launch_btn := Button.new()
+	top_launch_btn.custom_minimum_size = Vector2(46, 32)
+	top_launch_btn.icon = VABIcons.get_icon("launch", Color(0.06, 0.08, 0.10), 20)
+	top_launch_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	top_launch_btn.tooltip_text = "Launch Vessel to Pad"
+	UITheme.style_button(top_launch_btn, Color(0.28, 0.78, 0.42), Color(0.54, 0.96, 0.64), Color(0.06, 0.08, 0.10), 6, 6, 4)
+	top_launch_btn.pressed.connect(_on_launch_pressed)
+	top_h.add_child(top_launch_btn)
 
 	# ===================== 2. LEFT PART TOOLBOX (VERTICAL CATEGORY RAIL + COLLAPSIBLE 3-COL GRID) =====================
 	left_dock_rect = PanelContainer.new()
@@ -874,15 +877,16 @@ func _setup_ui() -> void:
 	var toast_box := PanelContainer.new()
 	toast_box.anchor_left = 0.5
 	toast_box.anchor_right = 0.5
-	toast_box.offset_left = -315
-	toast_box.offset_right = 315
-	toast_box.offset_top = 56
-	toast_box.offset_bottom = 82
+	toast_box.offset_left = -260
+	toast_box.offset_right = 260
+	toast_box.offset_top = 52
+	toast_box.offset_bottom = 80
 	toast_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	toast_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.05, 0.075, 0.115, 0.84), Color(0.26, 0.40, 0.58, 0.65), 6, 1, 4))
+	toast_box.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.05, 0.075, 0.115, 0.86), Color(0.26, 0.40, 0.58, 0.70), 6, 1, 5))
 	ui_root.add_child(toast_box)
 
-	toast_lbl = UITheme.make_label("", 11, Color(0.95, 0.92, 0.80), HORIZONTAL_ALIGNMENT_CENTER)
+	toast_lbl = UITheme.make_label("", 13, Color(0.95, 0.94, 0.86), HORIZONTAL_ALIGNMENT_CENTER)
+	toast_lbl.clip_text = true
 	toast_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	toast_box.add_child(toast_lbl)
 
@@ -2855,8 +2859,8 @@ func _on_cycle_quality() -> void:
 		return
 	SoundManager.play_sfx("click", -9.0)
 	var qname := hangar_env.cycle_quality()
-	quality_btn.text = "⚙ GFX: %s" % qname
-	_show_toast("Graphics Quality Preset switched to: %s" % qname)
+	quality_btn.tooltip_text = "Graphics Quality: %s (click to cycle Low / Medium / High / Ultra)" % qname
+	_show_toast("Graphics Quality: %s" % qname)
 
 
 func _frame_rocket(immediate: bool = false) -> void:
@@ -3133,12 +3137,21 @@ func _rebuild_subasm_tab() -> void:
 
 
 func _refresh_tab_buttons() -> void:
+	var tab_icons := {
+		EditorTab.PARTS: "tab_parts",
+		EditorTab.SUBASM: "tab_subasm",
+		EditorTab.ACTIONS: "tab_actions",
+		EditorTab.CREW: "tab_crew",
+	}
 	for tid in tab_buttons:
 		var tb: Button = tab_buttons[tid]
+		var ico: String = tab_icons.get(tid, "tab_parts")
 		if tid == current_tab:
-			UITheme.style_button(tb, Color(0.76, 0.50, 0.08), Color(1.0, 0.78, 0.28), Color(0.08, 0.08, 0.10), 6, 8, 4)
+			UITheme.style_button(tb, Color(0.18, 0.42, 0.62), Color(0.48, 0.86, 1.0), Color.WHITE, 5, 8, 4)
+			tb.icon = VABIcons.get_icon(ico, Color(1.0, 0.96, 0.86), 16)
 		else:
-			UITheme.style_button(tb, Color(0.11, 0.15, 0.21), Color(0.24, 0.34, 0.48), Color(0.78, 0.86, 0.96), 6, 8, 4)
+			UITheme.style_button(tb, Color(0.10, 0.14, 0.20), Color(0.22, 0.30, 0.42), Color(0.78, 0.86, 0.96), 5, 8, 4)
+			tb.icon = VABIcons.get_icon(ico, Color(0.72, 0.80, 0.90), 16)
 
 
 func _rebuild_actions_tab() -> void:
@@ -3327,17 +3340,25 @@ func _on_save_craft() -> void:
 func _populate_saved_menu() -> void:
 	var pm := load_menu_btn.get_popup()
 	pm.clear()
+	pm.add_separator("Stock Designs")
+	var presets := PartCatalog.get_presets()
+	for i in range(presets.size()):
+		pm.add_item(presets[i]["name"], i)
+	pm.add_separator("Saved Crafts")
 	var saved := GameState.list_saved_blueprints()
 	if saved.is_empty():
 		pm.add_item("(No saved crafts yet)", 9999)
-		pm.set_item_disabled(0, true)
+		pm.set_item_disabled(pm.get_item_index(9999), true)
 		return
 	for i in range(saved.size()):
-		pm.add_item(saved[i], i)
+		pm.add_item(saved[i], 1000 + i)
 
 
 func _on_load_saved_item(id: int) -> void:
 	if id == 9999:
+		return
+	if id < 1000:
+		_on_load_preset(id)
 		return
 	var pm := load_menu_btn.get_popup()
 	var bname := pm.get_item_text(pm.get_item_index(id))
