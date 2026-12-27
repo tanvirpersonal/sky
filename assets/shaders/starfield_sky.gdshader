@@ -84,8 +84,9 @@ void sky() {
 
 	// Always draw bright Sun disc glare in sky
 	float sun_disc = smoothstep(0.9988, 0.9996, sun_dot);
-	float sun_halo = pow(sun_dot, 48.0) * 0.55;
-	final_col += vec3(1.0, 0.95, 0.80) * (sun_disc * 2.4 + sun_halo);
+	float sun_halo = pow(sun_dot, 900.0) * 0.5 + pow(sun_dot, 80.0) * 0.16;
+	// (the map draws its own sun, so no second one in its sky)
+	final_col += vec3(1.0, 0.96, 0.88) * (sun_disc * 4.0 + sun_halo) * step(1.0, space_dim);
 
 	COLOR = final_col;
 }

@@ -2,8 +2,8 @@ shader_type spatial;
 render_mode unshaded;
 
 uniform sampler2D surface : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
-uniform vec4 limb_color : source_color = vec4(0.85, 0.25, 0.02, 1.0);
-uniform float brightness = 1.15;
+uniform vec4 limb_color : source_color = vec4(1.0, 0.72, 0.38, 1.0);
+uniform float brightness = 1.9;
 
 void fragment() {
 	// slow boiling: the picture is nudged a little over time
@@ -12,5 +12,7 @@ void fragment() {
 	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
 	// darker and redder toward the edge, as on the real Sun
 	col = mix(col * limb_color.rgb, col, pow(ndv, 0.45));
+	// too bright to look at: nearly white, with only a trace of the surface
+	col = mix(col, vec3(1.0, 0.95, 0.85), 0.72 * pow(ndv, 0.3));
 	ALBEDO = col * brightness;
 }

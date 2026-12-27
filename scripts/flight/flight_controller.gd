@@ -809,6 +809,10 @@ func _sync_world_transforms(force_patch: bool) -> void:
 		var pr: PlanetRenderer = planet_renderers[bid]
 		pr.visible = not map_mode
 		pr.position = OrbitalMath.to_vec3(OrbitalMath.sub64(b.pos_d, origin_d))
+		if b.is_star and not dominant_body.is_star:
+			# drawn where the light comes from, so there is only ever one sun
+			pr.position = vessel.position + lit_dir * OrbitalMath.to_vec3(
+					OrbitalMath.sub64(b.pos_d, vessel.pos_d)).length()
 		pr.update_sun_direction(lit_dir)
 		if b == dominant_body and not b.is_star:
 			var ship_dir := OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.pos_d, b.pos_d)).normalized()

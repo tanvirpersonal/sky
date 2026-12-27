@@ -155,6 +155,7 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 		sun_mat.set_shader_parameter("surface", load("res://assets/textures/planet/sun.jpg"))
 		globe.mesh = sm
 		globe.material_override = sun_mat
+		globe.add_child(PlanetRenderer.make_sun_glow(r))
 		return globe
 
 	var mat := ShaderMaterial.new()
