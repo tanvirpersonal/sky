@@ -16,6 +16,9 @@ uniform float map_colour = 0.0; // above 0: keep the picture's own colours at th
 uniform bool has_map = false; // a painted picture of the whole planet, for the distance
 uniform sampler2D grass_picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
 
+uniform sampler2D ground_picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
+uniform bool has_ground = false; // this world's own soil, seen close up
+
 varying vec3 planet_pos;
 varying vec3 world_normal;
 
@@ -71,6 +74,20 @@ void fragment() {
 		vec3 mean = textureLod(grass_picture, vec2(0.5), 12.0).rgb;
 		turf = max(mean + (turf - mean) * 1.4, vec3(0.0)) * mix(vec3(1.0), blades / max(mean, vec3(0.01)), 0.5);
 		land = mix(land, turf * (1.0 + big * 0.4 + mid * 0.3), near);
+	}
+	float close_up = 1.0 - smoothstep(0.08, 0.7, px);
+	if (has_ground && close_up > 0.0) {
+		vec3 w = abs(normalize(planet_pos));
+		w = w * w * w * w;
+		w /= w.x + w.y + w.z;
+		vec3 q = planet_pos / 5.0;
+		vec3 soil = texture(ground_picture, q.yz).rgb * w.x + texture(ground_picture, q.xz).rgb * w.y
+				+ texture(ground_picture, q.xy).rgb * w.z;
+		vec3 r = planet_pos / 47.0; // a second, bigger copy hides the repeating
+		vec3 broad = texture(ground_picture, r.yz).rgb * w.x + texture(ground_picture, r.xz).rgb * w.y
+				+ texture(ground_picture, r.xy).rgb * w.z;
+		vec3 mean = max(textureLod(ground_picture, vec2(0.5), 12.0).rgb, vec3(0.01));
+		land = mix(land, soil * mix(vec3(1.0), broad / mean, 0.6) * (1.0 + big * 0.4 + mid * 0.3), close_up);
 	}
 	float dry = smoothstep(0.0, 0.35, mid * 0.6 + big * 0.8 + small * 0.7 + fine * 0.3);
 	land = mix(land, land * vec3(1.55, 1.12, 0.75), dry * greenness * 0.75);

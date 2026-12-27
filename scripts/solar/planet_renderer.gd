@@ -56,6 +56,10 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		surface_mat.shader = load("res://assets/shaders/planet_surface.gdshader")
 		surface_mat.set_shader_parameter("grass_picture", load("res://assets/textures/T_Grass_Albedo.png"))
 		surface_mat.set_shader_parameter("planet_radius", body.radius)
+		var soil := "res://assets/textures/planet/%s_ground.jpg" % body.id
+		if ResourceLoader.exists(soil):
+			surface_mat.set_shader_parameter("ground_picture", load(soil))
+			surface_mat.set_shader_parameter("has_ground", true)
 		var other: String = GROUND_PICTURES.get(body.id, "")
 		if other != "" and ResourceLoader.exists(other):
 			surface_mat.set_shader_parameter("planet_map", load(other))
