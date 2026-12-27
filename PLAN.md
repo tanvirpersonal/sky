@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 38 of 43 done (88%)**
+**Progress: 39 of 43 done (90%)**
 
 | # | File | Status |
 |---|---|---|
@@ -42,7 +42,7 @@
 | 36 | assets/fonts/ShareTechMono.ttf.import (cockpit HUD) | Done |
 | 37 | scripts/ui/hud_widgets.gd (cockpit HUD) | Done |
 | 38 | scripts/flight/flight_controller.gd (cockpit HUD) | Done |
-| 39 | scripts/solar/solar_system.gd (KSP proportions) | Todo |
+| 39 | scripts/solar/solar_system.gd (KSP proportions) | Done |
 | 40 | scripts/solar/orbital_math.gd (KSP proportions) | Todo |
 | 41 | scripts/flight/flight_controller.gd (KSP proportions) | Todo |
 | 42 | scripts/flight/rocket_vessel.gd (KSP proportions) | Todo |
