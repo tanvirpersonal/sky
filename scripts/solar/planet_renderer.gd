@@ -24,6 +24,7 @@ const TERRA_CLOUDY := "res://assets/textures/planet/file_00000000d070920aab488d6
 # Painted ground of the other worlds (no sea and no clouds on these)
 const GROUND_PICTURES := {
 	"luna": "res://assets/textures/planet/luna.jpg",
+	"ares": "res://assets/textures/planet/ares.jpg",
 }
 
 
@@ -56,6 +57,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			surface_mat.set_shader_parameter("planet_map", load(other))
 			surface_mat.set_shader_parameter("has_map", true)
 			surface_mat.set_shader_parameter("map_has_sea", false)
+			surface_mat.set_shader_parameter("map_grey", body.id == "luna")
 		if body.id == "terra" and ResourceLoader.exists(TERRA_GROUND):
 			surface_mat.set_shader_parameter("planet_map", load(TERRA_GROUND))
 			surface_mat.set_shader_parameter("has_map", true)

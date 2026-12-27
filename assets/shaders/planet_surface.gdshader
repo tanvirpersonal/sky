@@ -10,6 +10,7 @@ uniform sampler2D planet_map : source_color, filter_linear_mipmap, repeat_enable
 uniform sampler2D cloud_picture : source_color, filter_linear_mipmap, repeat_enable, hint_default_black;
 uniform bool has_clouds = false;
 uniform bool map_has_sea = true; // blue in the picture means water
+uniform bool map_grey = false; // an airless grey moon
 uniform bool has_map = false; // a painted picture of the whole planet, for the distance
 uniform sampler2D grass_picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
 
@@ -96,7 +97,10 @@ void fragment() {
 			vec2 at2 = vec2(atan(n2.x, n2.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(n2.z, -1.0, 1.0)) / 3.1415927);
 			float rise = dot(textureLod(planet_map, at2, max(log2(px / texel), 0.0)).rgb - painted, vec3(0.33));
 			muted *= clamp(1.0 - rise * 2.2 * (1.0 - (map_has_sea ? smoothstep(0.0, 0.06, painted.b - painted.r) : 0.0)), 0.6, 1.4);
-			if (!map_has_sea) {
+			if (!map_has_sea && !map_grey) {
+				muted = painted * 0.74; // a dry world keeps its own warm colour
+			}
+			if (map_grey) {
 				// an airless grey world: keep it neutral, with a dark night side
 				muted = vec3(dot(muted, vec3(0.21, 0.72, 0.07)));
 				muted *= mix(0.12, 1.0, smoothstep(-0.05, 0.3, dot(up, normalize(sun_dir))));
