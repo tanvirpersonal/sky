@@ -14,6 +14,7 @@ var show_prograde: bool = false
 var show_target: bool = false
 var heading_deg: float = 0.0
 var pitch_deg: float = 90.0
+var _drawn: Array = []
 
 
 func _ready() -> void:
@@ -43,7 +44,10 @@ func update_navball(basis_world: Basis, up_world: Vector3, pro_world: Vector3, t
 	if nose_h.length() > 0.05:
 		nose_h = nose_h.normalized()
 		heading_deg = fposmod(rad_to_deg(atan2(nose_h.dot(east), nose_h.dot(north))), 360.0)
-	queue_redraw()
+	var now := [ship_basis, radial_up, prograde_dir, target_dir]
+	if now != _drawn:
+		_drawn = now
+		queue_redraw()
 
 
 func _project_dir(world_dir: Vector3, center: Vector2, r: float) -> Dictionary:
@@ -62,8 +66,8 @@ func _draw() -> void:
 	var r: float = minf(size.x, size.y) * 0.44
 
 	# Outer metallic bezel ring
-	draw_circle(c, r + 7.0, Color(0.10, 0.14, 0.20, 0.96))
-	draw_arc(c, r + 6.0, 0.0, TAU, 48, Color(0.32, 0.56, 0.84, 0.85), 2.2)
+	draw_circle(c, r + 6.0, Color(0.035, 0.055, 0.09, 0.90), true, -1.0, true)
+	draw_arc(c, r + 5.0, 0.0, TAU, 64, Color(0.42, 0.72, 1.0, 0.40), 1.4, true)
 
 	# Determine horizon line in navball 2D screen coordinates
 	# Up vector in ship local space: local_up = ship_basis.inverse() * radial_up
@@ -171,6 +175,6 @@ func _draw() -> void:
 	# Outer rim shading & heading text pill at bottom
 	draw_arc(c, r, 0.0, TAU, 48, Color(0.18, 0.28, 0.42, 0.95), 3.0)
 	var font := ThemeDB.fallback_font
-	var hdg_txt := "HDG %03d°  PIT %+03d°" % [int(round(heading_deg)) % 360, int(round(pitch_deg))]
-	draw_rect(Rect2(c.x - 62, c.y + r - 18, 124, 20), Color(0.04, 0.07, 0.12, 0.88), true)
-	draw_string(font, Vector2(c.x - 56, c.y + r - 4), hdg_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.75, 0.92, 1.0))
+	var hdg_txt := "%03d°   %+03d°" % [int(round(heading_deg)) % 360, int(round(pitch_deg))]
+	draw_rect(Rect2(c.x - 42, c.y + r - 18, 84, 18), Color(0.04, 0.07, 0.12, 0.88), true)
+	draw_string(font, Vector2(c.x - 36, c.y + r - 5), hdg_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.75, 0.92, 1.0))
