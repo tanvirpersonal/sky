@@ -34,13 +34,25 @@ float fbm(vec3 p) {
 	return sum;
 }
 
+float white(sampler2D map, vec2 at) {
+	vec3 c = textureLod(map, at, 0.5).rgb;
+	return min(c.r, min(c.g, c.b));
+}
+
 float painted(vec3 d) {
 	vec2 at = vec2(atan(d.x, d.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(d.z, -1.0, 1.0)) / 3.1415927);
-	vec3 a = textureLod(clear_map, at, 0.5).rgb;
-	vec3 b = textureLod(cloudy_map, at, 0.5).rgb;
-	float under = min(a.r, min(a.g, a.b));
-	float over = min(b.r, min(b.g, b.b));
-	return clamp((over - under - 0.04) / max(0.92 - under, 0.3), 0.0, 1.0);
+	// The two pictures do not line up to the pixel, so shores would show up as thin clouds.
+	// A real cloud is wider than such a line: take the darkest of the cloudy picture around this
+	// spot, and the brightest of the clear one.
+	vec2 px = 2.0 / vec2(textureSize(clear_map, 0));
+	float over = white(cloudy_map, at);
+	float under = white(clear_map, at);
+	vec2 around[4] = { vec2(1.0, 0.0), vec2(-1.0, 0.0), vec2(0.0, 1.0), vec2(0.0, -1.0) };
+	for (int i = 0; i < 4; i++) {
+		over = min(over, white(cloudy_map, at + around[i] * px));
+		under = max(under, white(clear_map, at + around[i] * px));
+	}
+	return clamp((over - under * 0.8 - 0.02) / max(0.9 - under, 0.3) * 1.6, 0.0, 1.0) * smoothstep(0.14, 0.36, over);
 }
 
 void fragment() {
@@ -56,10 +68,7 @@ void fragment() {
 		cover = smoothstep(0.04, 0.75, cover * (0.45 + 1.3 * grain));
 		float fields = smoothstep(0.32, 0.62, noise(dir * 6.0 + 11.0));
 		float puffs = smoothstep(0.54, 0.72, fbm(dir * 48.0 + vec3(noise(dir * 14.0) * 2.0)) * 0.65 + grain * 0.35);
-		cover = max(cover, puffs * fields * 0.95);
-		// and a few broad swirled banks
-		vec3 w = dir * 4.5 + vec3(noise(dir * 5.0), noise(dir * 5.0 + 4.0), noise(dir * 5.0 + 9.0)) * 2.2;
-		cover = max(cover, smoothstep(0.52, 0.74, fbm(w)) * smoothstep(0.28, 0.7, grain) * 0.95);
+		cover = max(cover, puffs * fields * 0.55);
 	} else {
 		vec3 p = dir * 9.0 + vec3(TIME * 0.0015, 0.0, 0.0);
 		p += vec3(noise(p * 0.8), noise(p * 0.8 + 4.0), noise(p * 0.8 + 9.0)) * 1.6; // swirls

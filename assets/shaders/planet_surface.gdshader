@@ -85,7 +85,7 @@ void fragment() {
 			vec2 at = vec2(atan(d.x, d.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(d.z, -1.0, 1.0)) / 3.1415927);
 			// picked by distance, not by screen slope, so no line shows where the picture wraps
 			float texel = 6.2831853 * planet_radius / float(textureSize(planet_map, 0).x);
-			vec3 painted = textureLod(planet_map, at, max(log2(px / texel), 0.0) + 0.9).rgb; // a little soft: no drawn outlines
+			vec3 painted = textureLod(planet_map, at, max(log2(px / texel), 0.0) + 0.3).rgb;
 			// real planets look muted from orbit: less colour, darker ground and sea
 			vec3 muted = mix(vec3(dot(painted, vec3(0.21, 0.72, 0.07))), painted, 0.62) * vec3(0.66, 0.69, 0.76);
 			muted *= 1.0 - 0.3 * smoothstep(0.02, 0.2, painted.g - painted.r) * smoothstep(0.0, 0.08, painted.b - painted.r); // calmer shallows
@@ -103,7 +103,7 @@ void fragment() {
 				vec2 cat = vec2(atan(c.x, c.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(c.z, -1.0, 1.0)) / 3.1415927);
 				vec3 cloudy = textureLod(cloud_picture, cat, 1.0).rgb;
 				vec3 clear = textureLod(planet_map, cat, 1.0).rgb;
-				float shade = clamp((min(cloudy.r, min(cloudy.g, cloudy.b)) - min(clear.r, min(clear.g, clear.b))) * 1.6, 0.0, 1.0);
+				float shade = clamp((min(cloudy.r, min(cloudy.g, cloudy.b)) - min(clear.r, min(clear.g, clear.b))) * 1.6, 0.0, 1.0) * smoothstep(0.14, 0.36, min(cloudy.r, min(cloudy.g, cloudy.b))); // not from shores
 				ALBEDO *= 1.0 - shade * 0.45 * far_off;
 			}
 			water = mix(water, smoothstep(0.0, 0.06, painted.b - painted.r) * (1.0 - smoothstep(0.3, 0.6, painted.r)), far_off);
