@@ -1,8 +1,8 @@
 extends RefCounted
 ## Small flight HUD widgets. They only redraw when their value changes, so they cost almost nothing.
 
-const INK := Color(0.035, 0.055, 0.09, 0.80)
-const LINE := Color(0.42, 0.72, 1.0, 0.28)
+const INK := Color(0.045, 0.050, 0.110, 0.92)
+const LINE := Color(0.40, 0.36, 0.92, 0.75)
 const CYAN := Color(0.38, 0.84, 1.0)
 const AMBER := Color(1.0, 0.70, 0.22)
 const GREEN := Color(0.40, 0.95, 0.52)
@@ -31,10 +31,13 @@ class Arc extends Control:
 		var c := size * 0.5
 		var a := deg_to_rad(from_deg)
 		var b := deg_to_rad(to_deg)
-		draw_arc(c, radius, a, b, 32, Color(0.035, 0.055, 0.09, 0.85), width + 5.0, true)
-		draw_arc(c, radius, a, b, 32, Color(1, 1, 1, 0.09), width, true)
-		if value > 0.004:
-			draw_arc(c, radius, a, lerpf(a, b, value), 32, color, width, true)
+		# chunky blocks, lit up to the value
+		draw_arc(c, radius, a, b, 32, Color(0.03, 0.03, 0.09, 0.95), width + 7.0, true)
+		var count := 10
+		var step := (b - a) / count
+		for i in count:
+			var lit := value * count > i + 0.15
+			draw_arc(c, radius, a + step * (i + 0.08), a + step * (i + 0.92), 6, color if lit else Color(0.30, 0.30, 0.62, 0.35), width, false)
 
 	func _has_point(p: Vector2) -> bool:
 		if not draggable:
@@ -119,7 +122,7 @@ static func box(pad_h := 12, pad_v := 8, radius := 12, bg := INK) -> StyleBoxFla
 	sb.bg_color = bg
 	sb.border_color = LINE
 	sb.set_border_width_all(1)
-	sb.set_corner_radius_all(radius)
+	sb.set_corner_radius_all(mini(radius, 6))
 	sb.content_margin_left = pad_h
 	sb.content_margin_right = pad_h
 	sb.content_margin_top = pad_v
@@ -141,3 +144,110 @@ static func chip(text: String, col := Color(0.90, 0.95, 1.0), size := 12) -> But
 	b.add_theme_color_override("font_pressed_color", col)
 	b.add_theme_color_override("font_disabled_color", Color(0.45, 0.52, 0.62, 0.7))
 	return b
+
+
+class Readout extends Control:
+	## A framed digital value: header on top, big number, unit below.
+	var header := ""
+	var value := "0"
+	var unit := ""
+	var tint := Color.WHITE
+
+	func set_data(h: String, v: String, u: String) -> void:
+		if h != header or v != value or u != unit:
+			header = h
+			value = v
+			unit = u
+			queue_redraw()
+
+	func _draw() -> void:
+		var font := get_theme_default_font()
+		draw_style_box(box_line(tint), Rect2(Vector2.ZERO, size))
+		draw_rect(Rect2(3, size.y - 4, size.x - 6, 2), tint)
+		draw_string(font, Vector2(0, 13), header, HORIZONTAL_ALIGNMENT_CENTER, size.x, 11, tint)
+		draw_string(font, Vector2(0, 34), value, HORIZONTAL_ALIGNMENT_CENTER, size.x, 22 if value.length() < 7 else 17, Color.WHITE)
+		draw_string(font, Vector2(0, size.y - 7), unit, HORIZONTAL_ALIGNMENT_CENTER, size.x, 11, tint)
+
+	static func box_line(col: Color) -> StyleBoxFlat:
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.035, 0.03, 0.07, 0.94)
+		sb.border_color = col
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(4)
+		return sb
+
+
+class Blocks extends Control:
+	## A row of small blocks showing how full something is.
+	var value := 1.0
+	var color := Color(0.3, 0.95, 0.45)
+
+	func set_value(v: float) -> void:
+		v = clampf(v, 0.0, 1.0)
+		if absf(v - value) > 0.004:
+			value = v
+			queue_redraw()
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(150, 7)
+
+	func _draw() -> void:
+		var count := 18
+		var w := size.x / count
+		for i in count:
+			draw_rect(Rect2(i * w, 0, w - 2.0, size.y), color if value * count > i + 0.2 else Color(1, 1, 1, 0.12))
+
+
+class GMeter extends Control:
+	## Vertical g-force scale with a pointer.
+	var g := 1.0
+
+	func set_value(v: float) -> void:
+		if absf(v - g) > 0.05:
+			g = v
+			queue_redraw()
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(52, 92)
+
+	func _draw() -> void:
+		var font := get_theme_default_font()
+		var top := 6.0
+		var h := size.y - 20.0
+		for i in 16:
+			var at := 15.0 - i
+			var col := Color(1.0, 0.3, 0.25) if at > 9.0 else (Color(1.0, 0.8, 0.25) if at > 5.0 else Color(0.3, 0.95, 0.45))
+			draw_rect(Rect2(24, top + h * i / 16.0, 9, h / 16.0 - 1.0), col if absf(g) >= at or at == 0.0 else Color(col, 0.22))
+		var y := top + h * (1.0 - clampf(absf(g) / 16.0, 0.0, 1.0))
+		draw_colored_polygon(PackedVector2Array([Vector2(35, y), Vector2(44, y - 5), Vector2(44, y + 5)]), Color.WHITE)
+		draw_string(font, Vector2(2, top + 8), "15", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.75, 0.8, 1.0))
+		draw_string(font, Vector2(8, top + h), "0", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.75, 0.8, 1.0))
+		draw_string(font, Vector2(2, size.y - 2), "%.1f G" % g, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color.WHITE)
+
+
+class WarpBar extends Control:
+	## A row of play arrows; click one to choose the time warp.
+	signal picked(index: int)
+	var index := 0
+	var count := 8
+
+	func set_index(i: int) -> void:
+		if i != index:
+			index = i
+			queue_redraw()
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(216, 20)
+
+	func _draw() -> void:
+		var w := size.x / count
+		for i in count:
+			var on := i <= index
+			draw_rect(Rect2(i * w, 0, w - 3.0, size.y), Color(0.25, 0.9, 0.35) if on else Color(0.55, 0.57, 0.68, 0.45))
+			var x := i * w + w * 0.35
+			draw_colored_polygon(PackedVector2Array([Vector2(x, 5), Vector2(x + 8, size.y * 0.5), Vector2(x, size.y - 5)]), Color(0.04, 0.06, 0.1))
+
+	func _gui_input(event: InputEvent) -> void:
+		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			picked.emit(clampi(int(event.position.x / (size.x / count)), 0, count - 1))
+			accept_event()
