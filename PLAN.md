@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 41 of 43 done (95%)**
+**Progress: 42 of 43 done (97%)**
 
 | # | File | Status |
 |---|---|---|
@@ -45,7 +45,7 @@
 | 39 | scripts/solar/solar_system.gd (KSP proportions) | Done |
 | 40 | scripts/solar/orbital_math.gd (KSP proportions) | Done |
 | 41 | scripts/flight/flight_controller.gd (KSP proportions) | Done |
-| 42 | scripts/flight/rocket_vessel.gd (KSP proportions) | Todo |
+| 42 | scripts/flight/rocket_vessel.gd (KSP proportions) | Done |
 | 43 | scripts/flight/map_view.gd (KSP proportions) | Todo |
 
 Resume: push the first Todo file, then mark it Done here.
