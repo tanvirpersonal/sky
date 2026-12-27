@@ -813,6 +813,10 @@ func _sync_world_transforms(force_patch: bool) -> void:
 			# drawn where the light comes from, so there is only ever one sun
 			pr.position = vessel.position + lit_dir * OrbitalMath.to_vec3(
 					OrbitalMath.sub64(b.pos_d, vessel.pos_d)).length()
+		if b.is_star:
+			# seen from a planet it is about 2.5 degrees across (the real sun is half a degree,
+			# too small to read on a screen); close up it has its true size
+			pr.scale = Vector3.ONE * (1.0 if dominant_body.is_star else 0.24)
 		pr.update_sun_direction(lit_dir)
 		if b == dominant_body and not b.is_star:
 			var ship_dir := OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.pos_d, b.pos_d)).normalized()
