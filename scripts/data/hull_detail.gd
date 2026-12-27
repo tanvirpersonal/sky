@@ -17,6 +17,15 @@ const DRESSED := ["fuel_tank_tiny", "fuel_tank_small", "fuel_tank_large", "fuel_
 		"science_lab", "lander_can"]
 const RINGED := ["decoupler", "decoupler_heavy", "reaction_wheel", "fairing_base", "docking_port"]
 
+# materials that are simply a picture: name -> [file, tiles per metre, metallic, roughness]
+const PAINTED := {
+	"M_SolarCell": ["res://assets/textures/T_SolarCell_Albedo.png", 0.9, 0.35, 0.3],
+	"M_SolarBlue": ["res://assets/textures/T_SolarCell_Albedo.png", 0.6, 0.35, 0.3],
+	"M_GoldFoil": ["res://assets/textures/T_GoldFoil_Albedo.png", 1.1, 0.75, 0.34],
+	"gold_foil": ["res://assets/textures/T_GoldFoil_Albedo.png", 1.1, 0.75, 0.34],
+}
+const HULL_PICTURE := "res://assets/textures/T_Hull_Albedo.png"
+
 static var _shader: Shader
 static var _cache := {}
 static var _greebles := {}
@@ -28,10 +37,29 @@ static func apply(root: Node) -> void:
 		for i in mi.mesh.get_surface_count():
 			var source := mi.mesh.surface_get_material(i)
 			var paint := mi.get_active_material(i) as BaseMaterial3D
-			if source != null and paint != null and LOOKS.has(source.resource_name):
+			var look := ""
+			if paint != null and PAINTED.has(paint.resource_name):
+				look = paint.resource_name
+			elif source != null and PAINTED.has(source.resource_name):
+				look = source.resource_name
+			if look != "":
+				mi.set_surface_override_material(i, _picture(look))
+			elif source != null and paint != null and LOOKS.has(source.resource_name):
 				mi.set_surface_override_material(i, _material(paint, source.resource_name))
 	for child in root.get_children():
 		apply(child)
+
+
+static func _picture(look: String) -> StandardMaterial3D:
+	if not _cache.has(look):
+		var mat := StandardMaterial3D.new()
+		mat.albedo_texture = load(PAINTED[look][0])
+		mat.uv1_triplanar = true  # the part's own space; works whatever the model's UVs are
+		mat.uv1_scale = Vector3.ONE * float(PAINTED[look][1])
+		mat.metallic = float(PAINTED[look][2])
+		mat.roughness = float(PAINTED[look][3])
+		_cache[look] = mat
+	return _cache[look]
 
 
 static func _material(paint: BaseMaterial3D, part_name: String) -> ShaderMaterial:
@@ -48,6 +76,9 @@ static func _material(paint: BaseMaterial3D, part_name: String) -> ShaderMateria
 		mat.set_shader_parameter("rough", paint.roughness)
 		mat.set_shader_parameter("panels", LOOKS[part_name][0])
 		mat.set_shader_parameter("ribs", LOOKS[part_name][1])
+		if part_name in ["M_WhiteHull", "M_OffWhite"]:
+			mat.set_shader_parameter("wear_tex", load(HULL_PICTURE))
+			mat.set_shader_parameter("wear", 0.85)
 		if SHINE.has(part_name):
 			mat.set_shader_parameter("metal", SHINE[part_name][0])
 			mat.set_shader_parameter("rough", SHINE[part_name][1])
