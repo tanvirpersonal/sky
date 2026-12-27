@@ -225,7 +225,7 @@ static func compute_transfer_guidance(ship_pos_d: PackedFloat64Array, ship_vel_d
 	# Case 2: Interplanetary transfer (different parent or in solar orbit)
 	var r_sun_ship := to_vec3(sub64(ship_pos_d, sun_body.pos_d))
 	var r1_sun: float = maxf(r_sun_ship.length(), 40000.0)
-	var r2_sun: float = target_body.orbit_radius if target_body.parent_id == "solis" else 260000.0
+	var r2_sun: float = target_body.orbit_radius if target_body.parent_id == "solis" else 22660.0 * 12000.0
 	var v_c: float = sqrt(sun_body.mu / r1_sun)
 	var v_t: float = sqrt(sun_body.mu * (2.0 / r1_sun - 2.0 / (r1_sun + r2_sun)))
 	var inter_dv: float = absf(v_t - v_c)
