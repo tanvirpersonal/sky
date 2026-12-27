@@ -155,6 +155,7 @@ func _setup_world_nodes() -> void:
 			launchpad_node = sc.instantiate() as Node3D
 			launchpad_node.name = "TerraLaunchPad"
 			add_child(launchpad_node)
+			launchpad_node.add_child(SpaceCenter.build())
 
 	flight_camera = Camera3D.new()
 	flight_camera.name = "FlightCamera"
