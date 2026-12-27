@@ -56,6 +56,13 @@ void fragment() {
 	colour = mix(colour, colour.bgr * vec3(1.15, 0.8, 0.55), warm * 0.6);
 	float forward = 1.0 + 0.5 * pow(max(dot(ray, sun), 0.0), 8.0); // glows when the sun is behind it
 	float outside = smoothstep(shell_radius * 0.995, shell_radius * 1.06, length(eye)); // the sky does the inside
-	ALBEDO = colour * day * forward * intensity * 0.88;
+	// sunlight bending through the rim when the sun is behind the planet:
+	// orange where it skims the ground, gold above, fading into the blue
+	float height = sqrt(max(miss2, 0.0)) - planet_radius;
+	float ring = exp(-abs(height) / (scale * (height > 0.0 ? 0.8 : 0.3))) * (1.0 - smoothstep(thickness * 0.6, thickness, height));
+	float toward = pow(max(dot(ray, sun), 0.0), 10.0) * step(0.0, -b); // only ahead of the eye
+	vec3 glow = mix(vec3(1.0, 0.32, 0.06), vec3(1.0, 0.82, 0.55), smoothstep(0.0, scale * 1.2, height));
+	glow = mix(glow, atmo_color.rgb, smoothstep(scale, scale * 2.6, height));
+	ALBEDO = (colour * day * forward * 0.88 + glow * ring * toward * 2.1) * intensity;
 	ALPHA = outside;
 }

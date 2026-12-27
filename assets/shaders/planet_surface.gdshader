@@ -7,6 +7,8 @@ uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
 uniform vec3 haze_color : source_color = vec3(0.45, 0.66, 0.92);
 uniform float haze_amount = 1.0; // 0 on airless worlds
 uniform sampler2D planet_map : source_color, filter_linear_mipmap, repeat_enable, hint_default_black;
+uniform sampler2D cloud_picture : source_color, filter_linear_mipmap, repeat_enable, hint_default_black;
+uniform bool has_clouds = false;
 uniform bool has_map = false; // a painted picture of the whole planet, for the distance
 uniform sampler2D grass_picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
 
@@ -85,6 +87,16 @@ void fragment() {
 			float texel = 6.2831853 * planet_radius / float(textureSize(planet_map, 0).x);
 			vec3 painted = textureLod(planet_map, at, max(log2(px / texel), 0.0)).rgb;
 			ALBEDO = mix(ALBEDO, painted * 0.9, far_off);
+			if (has_clouds) {
+				// soft shadows under the clouds, shifted away from the sun
+				vec3 s = normalize(sun_dir);
+				vec3 c = normalize(d + (s - d * dot(s, d)) * 0.045);
+				vec2 cat = vec2(atan(c.x, c.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(c.z, -1.0, 1.0)) / 3.1415927);
+				vec3 cloudy = textureLod(cloud_picture, cat, 1.0).rgb;
+				vec3 clear = textureLod(planet_map, cat, 1.0).rgb;
+				float shade = clamp((min(cloudy.r, min(cloudy.g, cloudy.b)) - min(clear.r, min(clear.g, clear.b))) * 1.6, 0.0, 1.0);
+				ALBEDO *= 1.0 - shade * 0.45 * far_off;
+			}
 			water = mix(water, smoothstep(0.0, 0.06, painted.b - painted.r) * (1.0 - smoothstep(0.3, 0.6, painted.r)), far_off);
 		}
 	}

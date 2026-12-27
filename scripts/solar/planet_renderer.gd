@@ -49,6 +49,9 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		if body.id == "terra" and ResourceLoader.exists(TERRA_GROUND):
 			surface_mat.set_shader_parameter("planet_map", load(TERRA_GROUND))
 			surface_mat.set_shader_parameter("has_map", true)
+			if ResourceLoader.exists(TERRA_CLOUDY):
+				surface_mat.set_shader_parameter("cloud_picture", load(TERRA_CLOUDY))
+				surface_mat.set_shader_parameter("has_clouds", true)
 		surface_mat.set_shader_parameter("haze_amount", 1.0 if body.has_atmosphere else 0.0)
 		surface_mat.set_shader_parameter("haze_color", body.atmo_color)
 		var terrain := PlanetLOD.new()
@@ -102,7 +105,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 
 func _add_clouds() -> void:
 	var shell := SphereMesh.new()
-	shell.radius = body.radius + 900.0
+	shell.radius = body.radius + 420.0  # low, or the rim shows them hanging in space
 	shell.height = shell.radius * 2.0
 	shell.radial_segments = 96
 	shell.rings = 48

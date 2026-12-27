@@ -34,15 +34,23 @@ float fbm(vec3 p) {
 	return sum;
 }
 
+float painted(vec3 d) {
+	vec2 at = vec2(atan(d.x, d.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(d.z, -1.0, 1.0)) / 3.1415927);
+	vec3 a = textureLod(clear_map, at, 0.5).rgb;
+	vec3 b = textureLod(cloudy_map, at, 0.5).rgb;
+	float under = min(a.r, min(a.g, a.b));
+	float over = min(b.r, min(b.g, b.b));
+	return clamp((over - under - 0.04) / max(0.92 - under, 0.3), 0.0, 1.0);
+}
+
 void fragment() {
 	float cover = 0.0;
+	float relief = 0.0; // thicker cloud towards the sun puts this spot in shade
 	if (has_map) {
-		vec2 at = vec2(atan(dir.x, dir.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(dir.z, -1.0, 1.0)) / 3.1415927);
-		vec3 a = textureLod(clear_map, at, 0.5).rgb;
-		vec3 b = textureLod(cloudy_map, at, 0.5).rgb;
-		float under = min(a.r, min(a.g, a.b));
-		float over = min(b.r, min(b.g, b.b));
-		cover = clamp((over - under - 0.04) / max(0.92 - under, 0.3), 0.0, 1.0);
+		cover = painted(dir);
+		vec3 s = normalize(sun_dir);
+		vec3 along = s - dir * dot(s, dir); // planets do not turn, so world and mesh directions match
+		relief = painted(normalize(dir + along * 0.012)) - cover;
 	} else {
 		vec3 p = dir * 9.0 + vec3(TIME * 0.0015, 0.0, 0.0);
 		p += vec3(noise(p * 0.8), noise(p * 0.8 + 4.0), noise(p * 0.8 + 9.0)) * 1.6; // swirls
@@ -54,9 +62,10 @@ void fragment() {
 	float day = smoothstep(-0.2, 0.3, sun);
 	float dusk = exp(-pow(sun * 5.0, 2.0));
 	vec3 colour = mix(vec3(0.97, 0.98, 1.0), vec3(0.68, 0.73, 0.82), smoothstep(0.35, 0.95, cover));
-	ALBEDO = mix(colour, vec3(1.0, 0.6, 0.35), dusk * 0.6) * (0.05 + 0.95 * day);
+	colour *= clamp(1.0 - relief * 1.1, 0.55, 1.15); // bright sunny sides, shaded far sides
+	ALBEDO = mix(colour, vec3(1.0, 0.6, 0.35), dusk * 0.6) * (0.02 + 0.93 * day);
 	// fade out close by and when seen edge-on, so no hard band sits on the horizon
 	vec3 to_eye = CAMERA_POSITION_WORLD - world_pos;
-	float edge = smoothstep(0.02, 0.22, abs(dot(normalize(to_eye), world_dir)));
+	float edge = smoothstep(0.03, 0.55, abs(dot(normalize(to_eye), world_dir)));
 	ALPHA = cover * 0.9 * edge * smoothstep(250.0, 1800.0, length(to_eye));
 }
