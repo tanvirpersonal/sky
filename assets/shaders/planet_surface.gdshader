@@ -85,8 +85,17 @@ void fragment() {
 			vec2 at = vec2(atan(d.x, d.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(d.z, -1.0, 1.0)) / 3.1415927);
 			// picked by distance, not by screen slope, so no line shows where the picture wraps
 			float texel = 6.2831853 * planet_radius / float(textureSize(planet_map, 0).x);
-			vec3 painted = textureLod(planet_map, at, max(log2(px / texel), 0.0)).rgb;
-			ALBEDO = mix(ALBEDO, painted * 0.9, far_off);
+			vec3 painted = textureLod(planet_map, at, max(log2(px / texel), 0.0) + 0.9).rgb; // a little soft: no drawn outlines
+			// real planets look muted from orbit: less colour, darker ground and sea
+			vec3 muted = mix(vec3(dot(painted, vec3(0.21, 0.72, 0.07))), painted, 0.62) * vec3(0.66, 0.69, 0.76);
+			muted *= 1.0 - 0.3 * smoothstep(0.02, 0.2, painted.g - painted.r) * smoothstep(0.0, 0.08, painted.b - painted.r); // calmer shallows
+			// a little relief: slopes facing the sun are brighter
+			vec3 s0 = normalize(sun_dir);
+			vec3 n2 = normalize(d + (s0 - d * dot(s0, d)) * 0.004);
+			vec2 at2 = vec2(atan(n2.x, n2.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(n2.z, -1.0, 1.0)) / 3.1415927);
+			float rise = dot(textureLod(planet_map, at2, max(log2(px / texel), 0.0)).rgb - painted, vec3(0.33));
+			muted *= clamp(1.0 - rise * 2.2 * (1.0 - smoothstep(0.0, 0.06, painted.b - painted.r)), 0.6, 1.4);
+			ALBEDO = mix(ALBEDO, muted, far_off);
 			if (has_clouds) {
 				// soft shadows under the clouds, shifted away from the sun
 				vec3 s = normalize(sun_dir);
@@ -118,7 +127,11 @@ void fragment() {
 	float thin = mix(1.0, 0.75, smoothstep(1000.0, 8000.0, camera_height));
 	float haze = (1.0 - exp(-low_path * thin / 17000.0)) * haze_amount;
 	float day = smoothstep(-0.15, 0.3, dot(up, normalize(sun_dir)));
-	ALBEDO *= 1.0 - haze;
-	SPECULAR *= 1.0 - haze;
-	EMISSION = haze_color * haze * day * 0.7;
+	// seen from space the night is truly black, and the ground washes into pale blue at the edge
+	float night = mix(1.0, smoothstep(-0.05, 0.4, dot(up, normalize(sun_dir))), from_space * haze_amount);
+	float grazing = pow(1.0 - clamp(dot(to_eye / dist, up), 0.0, 1.0), 2.5) * from_space * haze_amount;
+	haze = mix(haze, 0.85, grazing);
+	ALBEDO *= (1.0 - haze) * night;
+	SPECULAR *= (1.0 - haze) * night;
+	EMISSION = mix(haze_color, vec3(0.72, 0.84, 1.0), grazing) * haze * day * 0.7;
 }

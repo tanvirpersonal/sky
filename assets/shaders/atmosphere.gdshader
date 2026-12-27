@@ -24,7 +24,7 @@ void fragment() {
 	vec3 eye = CAMERA_POSITION_WORLD - centre;
 	float top = shell_radius * 0.996; // just inside the mesh, so its corners never show
 	float thickness = top - planet_radius;
-	float scale = thickness * 0.24; // height over which the air thins to about a third
+	float scale = thickness * 0.15; // height over which the air thins to about a third
 	float b = dot(eye, ray);
 	float miss2 = dot(eye, eye) - b * b;
 	float half_path = sqrt(max(top * top - miss2, 0.0));
@@ -51,7 +51,7 @@ void fragment() {
 	}
 	float day = lit_air / max(air, 0.0001);
 	float warm = warm_air / max(lit_air, 0.0001);
-	vec3 strength = atmo_color.rgb * atmo_color.rgb * 0.2 + 0.015; // the air's own colour scatters most
+	vec3 strength = atmo_color.rgb * atmo_color.rgb * 0.19 + 0.008; // the air's own colour scatters most
 	vec3 colour = 1.0 - exp(-air * strength);
 	colour = mix(colour, colour.bgr * vec3(1.15, 0.8, 0.55), warm * 0.6);
 	float forward = 1.0 + 0.5 * pow(max(dot(ray, sun), 0.0), 8.0); // glows when the sun is behind it
@@ -63,6 +63,6 @@ void fragment() {
 	float toward = pow(max(dot(ray, sun), 0.0), 10.0) * step(0.0, -b); // only ahead of the eye
 	vec3 glow = mix(vec3(1.0, 0.32, 0.06), vec3(1.0, 0.82, 0.55), smoothstep(0.0, scale * 1.2, height));
 	glow = mix(glow, atmo_color.rgb, smoothstep(scale, scale * 2.6, height));
-	ALBEDO = (colour * day * forward * 0.88 + glow * ring * toward * 2.1) * intensity;
+	ALBEDO = (colour * day * forward * 0.92 + glow * ring * toward * 2.1) * intensity;
 	ALPHA = outside;
 }
