@@ -17,6 +17,12 @@ const COLOURS := {
 	"leaf": [Color(0.13, 0.30, 0.10), 0.95],
 }
 
+# painted surfaces: material -> [picture, metres per tile, tint]
+const PICTURES := {
+	"road": ["res://assets/textures/T_Asphalt_Albedo.png", 7.0, Color(0.85, 0.85, 0.85)],
+	"concrete": ["res://assets/textures/T_Concrete_Scorched.png", 16.0, Color(0.95, 0.95, 0.93)],
+}
+
 var _tools := {}
 
 
@@ -40,6 +46,11 @@ func _make() -> Node3D:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = COLOURS[key][0]
 		mat.roughness = COLOURS[key][1]
+		if PICTURES.has(key) and ResourceLoader.exists(PICTURES[key][0]):
+			mat.albedo_texture = load(PICTURES[key][0])
+			mat.albedo_color = PICTURES[key][2]
+			mat.uv1_triplanar = true  # in the site's own space, so it never slides
+			mat.uv1_scale = Vector3.ONE / float(PICTURES[key][1])
 		var node := MeshInstance3D.new()
 		node.name = key
 		node.mesh = _tools[key].commit()
