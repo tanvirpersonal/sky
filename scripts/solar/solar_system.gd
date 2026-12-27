@@ -10,6 +10,8 @@ extends RefCounted
 ##   6. Nehal   — Outermost golden island world (10 km radius, 8.4 m/s^2, rose sky & blue sea)
 ##   7. Laiba   — Nehal's pearl-pink moon (2.6 km radius, 1.8 m/s^2, vacuum landing)
 
+# Proportions follow Kerbal Space Program: the sun is 436 home radii across and the home
+# world circles it 22,660 radii out. Planet sizes themselves are unchanged.
 var bodies: Dictionary = {} # id -> CelestialBody
 var body_order: Array[String] = []
 var sim_time: float = 0.0
@@ -31,9 +33,9 @@ func _build_system() -> void:
 	sol.subtitle = "G-Type Yellow Star"
 	sol.parent_id = ""
 	sol.is_star = true
-	sol.radius = 24000.0
-	sol.gravity_surface = 45.14 # -> mu = 2.6e10 m^3/s^2
-	sol.soi_radius = 2000000.0
+	sol.radius = 436.0 * 12000.0
+	sol.gravity_surface = 17.14 # -> mu = 4.69e14 m^3/s^2
+	sol.soi_radius = 5.0e10
 	sol.color_peak = Color(1.0, 0.94, 0.72)
 	sol.map_color = Color(1.0, 0.88, 0.35)
 	sol.setup_noise()
@@ -45,7 +47,7 @@ func _build_system() -> void:
 	ver.display_name = "Veridia"
 	ver.subtitle = "Emerald Dense-Atmosphere World"
 	ver.parent_id = "solis"
-	ver.orbit_radius = 165000.0
+	ver.orbit_radius = 16400.0 * 12000.0
 	ver.orbit_angle_0 = 2.15
 	ver.radius = 9500.0
 	ver.gravity_surface = 11.2
@@ -77,7 +79,7 @@ func _build_system() -> void:
 	ter.display_name = "Terra"
 	ter.subtitle = "Home World — Space Center"
 	ter.parent_id = "solis"
-	ter.orbit_radius = 260000.0
+	ter.orbit_radius = 22660.0 * 12000.0
 	ter.orbit_angle_0 = 0.0
 	ter.radius = 12000.0
 	ter.gravity_surface = 9.81
@@ -109,7 +111,7 @@ func _build_system() -> void:
 	lun.display_name = "Luna"
 	lun.subtitle = "Terra's Cratered Moon"
 	lun.parent_id = "terra"
-	lun.orbit_radius = 52000.0
+	lun.orbit_radius = 240000.0
 	lun.orbit_angle_0 = 0.62 # Positioned ahead in prograde window for immediate fun launch!
 	lun.radius = 3200.0
 	lun.gravity_surface = 2.4
@@ -135,7 +137,7 @@ func _build_system() -> void:
 	are.display_name = "Ares"
 	are.subtitle = "Red Canyon Planet"
 	are.parent_id = "solis"
-	are.orbit_radius = 405000.0
+	are.orbit_radius = 34500.0 * 12000.0
 	are.orbit_angle_0 = 0.52 # Great early transfer phase angle ahead of Terra!
 	are.radius = 8200.0
 	are.gravity_surface = 4.2
@@ -166,7 +168,7 @@ func _build_system() -> void:
 	cry.display_name = "Cryon"
 	cry.subtitle = "Outer Crystalline Ice World"
 	cry.parent_id = "solis"
-	cry.orbit_radius = 585000.0
+	cry.orbit_radius = 68000.0 * 12000.0
 	cry.orbit_angle_0 = -0.75
 	cry.radius = 5000.0
 	cry.gravity_surface = 3.0
@@ -197,7 +199,7 @@ func _build_system() -> void:
 	neh.display_name = "Nehal"
 	neh.subtitle = "Golden Island World"
 	neh.parent_id = "solis"
-	neh.orbit_radius = 760000.0
+	neh.orbit_radius = 114600.0 * 12000.0
 	neh.orbit_angle_0 = 1.35
 	neh.radius = 10000.0
 	neh.gravity_surface = 8.4
@@ -229,7 +231,7 @@ func _build_system() -> void:
 	lai.display_name = "Laiba"
 	lai.subtitle = "Nehal's Pearl Moon"
 	lai.parent_id = "nehal"
-	lai.orbit_radius = 38000.0
+	lai.orbit_radius = 220000.0
 	lai.orbit_angle_0 = 2.4
 	lai.radius = 2600.0
 	lai.gravity_surface = 1.8
@@ -255,6 +257,8 @@ func _build_system() -> void:
 		if b.parent_id != "" and bodies.has(b.parent_id):
 			var p: CelestialBody = bodies[b.parent_id]
 			b.orbit_angular_speed = sqrt(p.mu / pow(b.orbit_radius, 3.0))
+			# sphere of influence from the two masses, as in patched conics
+			b.soi_radius = b.orbit_radius * pow(b.mu / p.mu, 0.4)
 
 
 func _add(b: CelestialBody) -> void:
