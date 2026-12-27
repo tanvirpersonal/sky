@@ -49,6 +49,7 @@ var _guidance_info: Dictionary = {}
 # HUD Nodes
 var ui_root: Control
 var navball: NavballControl
+var vs_arc: Control
 var alt_lbl: Label
 var vspeed_lbl: Label
 var soi_lbl: Label
@@ -286,18 +287,20 @@ func _hud_top() -> void:
 func _hud_cluster() -> void:
 	# navball with the throttle arc on its left and the air arc on its right
 	var cluster := Control.new()
-	cluster.custom_minimum_size = Vector2(250, 250)
+	cluster.custom_minimum_size = Vector2(290, 290)
 	cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_place(cluster, 0.0, 1.0, Vector2(10, -8))
 
 	navball = NavballControl.new()
 	cluster.add_child(navball)
-	navball.position = Vector2(31, 31)
-	navball.size = Vector2(188, 188)
+	navball.position = Vector2.ZERO
+	navball.size = Vector2(290, 290)
 
 	throttle_arc = Hud.Arc.new()
-	throttle_arc.from_deg = 130.0
-	throttle_arc.to_deg = 230.0
+	throttle_arc.from_deg = 146.0
+	throttle_arc.to_deg = 214.0
+	throttle_arc.radius = 135.5
+	throttle_arc.width = 7.0
 	throttle_arc.color = Hud.AMBER
 	throttle_arc.draggable = true
 	throttle_arc.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -309,24 +312,36 @@ func _hud_cluster() -> void:
 	throttle_arc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	atmo_arc = Hud.Arc.new()
-	atmo_arc.from_deg = 50.0
-	atmo_arc.to_deg = -50.0
+	atmo_arc.from_deg = 35.0
+	atmo_arc.to_deg = 5.0
+	atmo_arc.radius = 135.5
+	atmo_arc.width = 7.0
 	atmo_arc.color = Hud.CYAN
 	atmo_arc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cluster.add_child(atmo_arc)
 	atmo_arc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
+	vs_arc = Hud.Arc.new()
+	vs_arc.from_deg = -5.0
+	vs_arc.to_deg = -35.0
+	vs_arc.radius = 135.5
+	vs_arc.width = 7.0
+	vs_arc.color = Hud.GREEN
+	vs_arc.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	cluster.add_child(vs_arc)
+	vs_arc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
 	throttle_pct_lbl = UITheme.make_label("0%", 13, Hud.AMBER)
-	throttle_pct_lbl.position = Vector2(6, 226)
+	throttle_pct_lbl.position = Vector2(6, 262)
 	cluster.add_child(throttle_pct_lbl)
 	var air := UITheme.make_label("AIR", 10, Hud.CYAN)
-	air.position = Vector2(222, 228)
+	air.position = Vector2(262, 264)
 	cluster.add_child(air)
 
 	# speed, above the ball
 	var spd := PanelContainer.new()
 	spd.add_theme_stylebox_override("panel", Hud.box(6, 3, 18))
-	_place(spd, 0.0, 1.0, Vector2(56, -262))
+	_place(spd, 0.0, 1.0, Vector2(76, -302))
 	var row := _hbox(spd, 8)
 	speed_mode_btn = Hud.chip("SRF", Hud.CYAN, 10)
 	speed_mode_btn.tooltip_text = "Surface or orbit speed"
@@ -339,7 +354,7 @@ func _hud_cluster() -> void:
 	# autopilot markers, in a column beside the ball
 	var sas := VBoxContainer.new()
 	sas.add_theme_constant_override("separation", 3)
-	_place(sas, 0.0, 1.0, Vector2(268, -8))
+	_place(sas, 0.0, 1.0, Vector2(308, -8))
 	var defs := [
 		[RocketVessel.SASMode.STAB, "stab", Hud.GREEN, "Hold attitude"],
 		[RocketVessel.SASMode.PROGRADE, "pro", Color(0.62, 1.0, 0.30), "Prograde"],
@@ -833,6 +848,10 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	if dominant_body.has_atmosphere:
 		atmo = vessel.current_atmo_density / maxf(dominant_body.atmo_density_sl, 0.1)
 	atmo_arc.set_value(atmo)
+	# vertical speed: middle of the gauge is level flight
+	vs_arc.color = Hud.GREEN if vspeed >= 0.0 else Color(1.0, 0.35, 0.25)
+	vs_arc.set_value(0.5 + clampf(vspeed / 200.0, -0.5, 0.5))
+	vs_arc.queue_redraw()
 
 	speed_lbl.text = "%.1f m/s" % speed
 	throttle_pct_lbl.text = "%d%%" % int(round(vessel.throttle * 100.0))
