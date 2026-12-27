@@ -60,6 +60,7 @@ func setup(solar_system: SolarSystem) -> void:
 		lbl.outline_size = 6
 		lbl.modulate = b.map_color.lightened(0.25)
 		lbl.position = Vector3(0.0, r_vis + 2.2, 0.0)
+		lbl.offset = Vector2(0.0, 30.0)  # clear of the ship and AP markers
 		holder.add_child(lbl)
 
 		# Faint SOI ring around non-star bodies
@@ -275,7 +276,7 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 
 	if orb.get("valid", false):
 		var msc: float = clampf(cam_dist * 0.007, 0.5, 6.0)
-		if is_finite(orb["ap_alt"]) and orb["ap_alt"] > 0.0:
+		if is_finite(orb["ap_alt"]) and orb["ap_alt"] > 500.0:  # not while sitting on the ground
 			ap_marker.visible = true
 			ap_marker.position = dom_pos + orb["ap_pos"] * MAP_SCALE
 			ap_marker.scale = Vector3(msc, msc, msc)

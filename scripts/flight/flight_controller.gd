@@ -847,6 +847,7 @@ func _sync_world_transforms(force_patch: bool) -> void:
 	sky_mat.set_shader_parameter("planet_up", planet_up)
 	sky_mat.set_shader_parameter("sun_dir", lit_dir)
 	sky_mat.set_shader_parameter("atmo_blend", 0.0 if map_mode else atmo_blend)
+	sky_mat.set_shader_parameter("space_dim", 0.45 if map_mode else 1.0)
 
 	# Flight Orbit Camera aligned to local planet horizon (level & cinematic!)
 	if not map_mode:

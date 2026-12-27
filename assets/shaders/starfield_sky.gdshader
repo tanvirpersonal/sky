@@ -8,6 +8,7 @@ uniform float atmo_blend = 1.0; // 1.0 = sea level atmosphere, 0.0 = deep space
 // painted panorama of the star sky; no mipmaps, so there is no seam where the picture wraps
 uniform sampler2D space_map : source_color, filter_linear, repeat_enable;
 uniform bool has_space_map = false;
+uniform float space_dim = 1.0; // below 1.0 on the map, so orbit lines stay readable
 
 float hash31(vec3 p) {
 	p = fract(p * vec3(443.8975, 397.2973, 491.1871));
@@ -79,7 +80,7 @@ void sky() {
 
 	// Blend smoothly between atmospheric sky and deep space based on altitude density!
 	float eff_atmo = clamp(atmo_blend, 0.0, 1.0);
-	vec3 final_col = mix(space_col, day_sky, eff_atmo);
+	vec3 final_col = mix(space_col * space_dim, day_sky, eff_atmo);
 
 	// Always draw bright Sun disc glare in sky
 	float sun_disc = smoothstep(0.9988, 0.9996, sun_dot);
