@@ -16,10 +16,41 @@ var heading_deg: float = 0.0
 var pitch_deg: float = 90.0
 var _drawn: Array = []
 
+const BEZEL := "res://assets/textures/hud/navball_bezel.png"
+const BALL := "res://assets/textures/hud/navball_ball.png"
+const BALL_FRACTION := 0.728  # ball radius compared with the bezel's outer radius
+
+var _ball := ColorRect.new()
+var _marks := Control.new()
+var _front := Control.new()  # heading readout, above the bezel
+var _mat := ShaderMaterial.new()
+
 
 func _ready() -> void:
-	custom_minimum_size = Vector2(188, 188)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_mat.shader = load("res://assets/shaders/navball.gdshader")
+	_mat.set_shader_parameter("map", load(BALL))
+	_ball.material = _mat
+	var bezel := TextureRect.new()
+	bezel.texture = load(BEZEL)
+	bezel.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	bezel.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	for node in [_ball, _marks, bezel, _front]:
+		node.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		add_child(node)
+	bezel.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for node in [_marks, _front]:
+		node.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_marks.draw.connect(_draw_marks)
+	_front.draw.connect(_draw_front)
+	resized.connect(_fit)
+	_fit()
+
+
+func _fit() -> void:
+	var d := minf(size.x, size.y) * BALL_FRACTION
+	_ball.size = Vector2(d, d)
+	_ball.position = (size - _ball.size) * 0.5
 
 
 func update_navball(basis_world: Basis, up_world: Vector3, pro_world: Vector3, tgt_world: Vector3) -> void:
@@ -47,134 +78,64 @@ func update_navball(basis_world: Basis, up_world: Vector3, pro_world: Vector3, t
 	var now := [ship_basis, radial_up, prograde_dir, target_dir]
 	if now != _drawn:
 		_drawn = now
-		queue_redraw()
+		_mat.set_shader_parameter("ship", ship_basis)
+		_mat.set_shader_parameter("up_dir", radial_up)
+		_mat.set_shader_parameter("north_dir", north)
+		_mat.set_shader_parameter("east_dir", east)
+		_marks.queue_redraw()
+		_front.queue_redraw()
 
 
-func _project_dir(world_dir: Vector3, center: Vector2, r: float) -> Dictionary:
-	# Convert world direction into ship-local coordinates where +Y is nose (center of navball!)
+# Where a world direction shows on the ball; hidden when it is on the far side
+func _spot(world_dir: Vector3) -> Variant:
 	var local: Vector3 = ship_basis.inverse() * world_dir.normalized()
-	# Front hemisphere: local.y >= 0
-	var visible_front: bool = local.y > -0.18
-	var sx: float = local.x
-	var sy: float = local.z
-	var pt := center + Vector2(sx, sy) * (r * 0.90)
-	return {"pos": pt, "front": visible_front, "depth": local.y}
+	if local.y < -0.05:
+		return null
+	return size * 0.5 + Vector2(local.x, local.z) * (_ball.size.x * 0.5 * 0.96)
 
 
-func _draw() -> void:
-	var c := size * 0.5
-	var r: float = minf(size.x, size.y) * 0.44
+func _ring(at: Vector2, k: float, colour: Color, spokes: Array, dot_: bool) -> void:
+	for width in [[4.6, Color(0, 0, 0, 0.55)], [2.2, colour]]:
+		_marks.draw_arc(at, 7.0 * k, 0.0, TAU, 24, width[1], width[0] * k, true)
+		for a in spokes:
+			var d := Vector2.from_angle(deg_to_rad(a))
+			_marks.draw_line(at + d * 7.0 * k, at + d * 13.0 * k, width[1], width[0] * k, true)
+	if dot_:
+		_marks.draw_circle(at, 2.0 * k, colour)
 
-	# Outer metallic bezel ring
-	draw_circle(c, r + 6.0, Color(0.035, 0.055, 0.09, 0.90), true, -1.0, true)
-	draw_arc(c, r + 5.0, 0.0, TAU, 64, Color(0.42, 0.72, 1.0, 0.40), 1.4, true)
 
-	# Determine horizon line in navball 2D screen coordinates
-	# Up vector in ship local space: local_up = ship_basis.inverse() * radial_up
-	var lup: Vector3 = ship_basis.inverse() * radial_up
-	# Fill sphere base color depending on whether nose points skyward or groundward
-	var sky_col := Color(0.12, 0.44, 0.78)
-	var gnd_col := Color(0.48, 0.28, 0.14)
-	draw_circle(c, r, sky_col if lup.y >= 0.0 else gnd_col)
-
-	# Draw clipped half-plane polygon for opposing hemisphere so pitch & roll rotate smoothly!
-	var horiz_2d := Vector2(lup.x, lup.z)
-	var hlen: float = horiz_2d.length()
-	if hlen > 0.001:
-		var up_2d := horiz_2d / hlen
-		var right_2d := Vector2(-up_2d.y, up_2d.x)
-		# Signed distance from center to horizon chord = lup.y * r
-		var d_off: float = clampf(lup.y, -0.99, 0.99) * r
-		var poly := PackedVector2Array()
-		var steps: int = 36
-		var is_sky_front: bool = lup.y >= 0.0
-		# Draw ground hemisphere polygon when sky is base (or sky polygon when ground is base)
-		var fill_col: Color = gnd_col if is_sky_front else sky_col
-		var sign_dir: float = -1.0 if is_sky_front else 1.0
-		for i in range(steps + 1):
-			var ang: float = (TAU * float(i)) / float(steps)
-			var pt_dir := Vector2(cos(ang), sin(ang))
-			var pt := pt_dir * r
-			var signed_h: float = pt.dot(up_2d) + d_off
-			if signed_h * sign_dir >= 0.0:
-				poly.append(c + pt)
-		# Add horizon chord endpoints for clean straight horizon cut
-		var chord_half: float = sqrt(maxf(r * r - d_off * d_off, 0.0))
-		var p_a := c - up_2d * d_off - right_2d * chord_half
-		var p_b := c - up_2d * d_off + right_2d * chord_half
-		# Rebuild clean ordered polygon for the shaded hemisphere
-		var half_poly := PackedVector2Array()
-		var a0: float = atan2((p_a - c).y, (p_a - c).x)
-		var a1: float = atan2((p_b - c).y, (p_b - c).x)
-		var mid_test: Vector2 = Vector2(cos((a0 + a1) * 0.5), sin((a0 + a1) * 0.5)) * r
-		var sweep: float = a1 - a0
-		if sweep < 0.0:
-			sweep += TAU
-		var test_ang: float = a0 + sweep * 0.5
-		var test_pt := Vector2(cos(test_ang), sin(test_ang)) * r
-		if (test_pt.dot(up_2d) + d_off) * sign_dir < 0.0:
-			a0 = a1
-			sweep = TAU - sweep
-		for i in range(25):
-			var aa: float = a0 + sweep * (float(i) / 24.0)
-			half_poly.append(c + Vector2(cos(aa), sin(aa)) * r)
-		if half_poly.size() >= 3:
-			draw_colored_polygon(half_poly, fill_col)
-		# Crisp white horizon line!
-		draw_line(p_a, p_b, Color(0.95, 0.97, 1.0, 0.92), 2.2)
-
-	# Draw subtle pitch grid rings
-	draw_arc(c, r * 0.35, 0.0, TAU, 24, Color(1, 1, 1, 0.16), 1.0)
-	draw_arc(c, r * 0.70, 0.0, TAU, 32, Color(1, 1, 1, 0.16), 1.0)
-
-	# Radial Out marker (Cyan circle + dot)
-	var rad_p := _project_dir(radial_up, c, r)
-	if rad_p["front"]:
-		draw_arc(rad_p["pos"], 6.0, 0.0, TAU, 16, Color(0.28, 0.92, 1.0), 1.8)
-		draw_circle(rad_p["pos"], 2.0, Color(0.28, 0.92, 1.0))
-
-	# Prograde (Lime Green) & Retrograde (Yellow-Green X)
+func _draw_marks() -> void:
+	var k := size.x / 290.0
+	var out = _spot(radial_up)
+	if out != null:
+		_ring(out, k * 0.75, Color(0.35, 0.95, 1.0), [], true)
 	if show_prograde:
-		var pro := _project_dir(prograde_dir, c, r)
-		if pro["front"]:
-			var pp: Vector2 = pro["pos"]
-			draw_arc(pp, 7.5, 0.0, TAU, 18, Color(0.45, 1.0, 0.25), 2.2)
-			draw_circle(pp, 2.2, Color(0.45, 1.0, 0.25))
-			draw_line(pp + Vector2(-12, 0), pp + Vector2(-7.5, 0), Color(0.45, 1.0, 0.25), 2.0)
-			draw_line(pp + Vector2(7.5, 0), pp + Vector2(12, 0), Color(0.45, 1.0, 0.25), 2.0)
-			draw_line(pp + Vector2(0, -12), pp + Vector2(0, -7.5), Color(0.45, 1.0, 0.25), 2.0)
-
-		var ret := _project_dir(-prograde_dir, c, r)
-		if ret["front"]:
-			var rp: Vector2 = ret["pos"]
-			draw_arc(rp, 7.5, 0.0, TAU, 18, Color(0.88, 1.0, 0.22), 2.2)
-			draw_line(rp + Vector2(-6, -6), rp + Vector2(6, 6), Color(0.88, 1.0, 0.22), 2.0)
-			draw_line(rp + Vector2(-6, 6), rp + Vector2(6, -6), Color(0.88, 1.0, 0.22), 2.0)
-
-	# Target / Transfer Burn Marker (Magenta Diamond!)
+		var pro = _spot(prograde_dir)
+		if pro != null:
+			_ring(pro, k, Color(0.45, 1.0, 0.35), [-90, 0, 180], true)
+		var retro = _spot(-prograde_dir)
+		if retro != null:
+			_ring(retro, k, Color(0.45, 1.0, 0.35), [45, 135, 225, 315], false)
 	if show_target:
-		var tgt := _project_dir(target_dir, c, r)
-		if tgt["front"]:
-			var tp: Vector2 = tgt["pos"]
-			var d := 8.5
-			var pts := PackedVector2Array([
-				tp + Vector2(0, -d), tp + Vector2(d, 0),
-				tp + Vector2(0, d), tp + Vector2(-d, 0), tp + Vector2(0, -d)
-			])
-			draw_polyline(pts, Color(1.0, 0.28, 0.88), 2.4)
-			draw_circle(tp, 2.2, Color(1.0, 0.28, 0.88))
+		var tgt = _spot(target_dir)
+		if tgt != null:
+			_ring(tgt, k, Color(1.0, 0.4, 0.92), [45, 135, 225, 315], true)
+	# the fixed nose sight
+	var c := size * 0.5
+	var gold := Color(1.0, 0.78, 0.25)
+	for width in [[7.0, Color(0.25, 0.1, 0.02, 0.85)], [3.4, gold]]:
+		_marks.draw_arc(c, 10.0 * k, 0.0, TAU, 28, width[1], width[0] * k, true)
+		for d in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
+			var reach := 33.0 if d.x != 0.0 else 22.0
+			_marks.draw_line(c + d * 10.0 * k, c + d * reach * k, width[1], width[0] * k, true)
+	_marks.draw_circle(c, 2.8 * k, gold)
 
-	# Center Aircraft/Rocket Nose Reticle (KSP Orange-Yellow W-wings!)
-	var ret_c := Color(1.0, 0.68, 0.14)
-	draw_line(c + Vector2(-18, 0), c + Vector2(-6, 0), ret_c, 2.8)
-	draw_line(c + Vector2(-6, 0), c + Vector2(0, 5), ret_c, 2.8)
-	draw_line(c + Vector2(0, 5), c + Vector2(6, 0), ret_c, 2.8)
-	draw_line(c + Vector2(6, 0), c + Vector2(18, 0), ret_c, 2.8)
-	draw_circle(c, 2.4, Color(1.0, 0.90, 0.40))
 
-	# Outer rim shading & heading text pill at bottom
-	draw_arc(c, r, 0.0, TAU, 48, Color(0.18, 0.28, 0.42, 0.95), 3.0)
+func _draw_front() -> void:
 	var font := ThemeDB.fallback_font
-	var hdg_txt := "%03d°   %+03d°" % [int(round(heading_deg)) % 360, int(round(pitch_deg))]
-	draw_rect(Rect2(c.x - 42, c.y + r - 18, 84, 18), Color(0.04, 0.07, 0.12, 0.88), true)
-	draw_string(font, Vector2(c.x - 36, c.y + r - 5), hdg_txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.75, 0.92, 1.0))
+	var k := size.x / 290.0
+	var mid := size.x * 0.5
+	_front.draw_string(font, Vector2(mid - 30, size.y * 0.5 - size.y * 0.464 + 5.0 * k),
+			"%03d°" % [int(round(heading_deg)) % 360], HORIZONTAL_ALIGNMENT_CENTER, 60, int(14 * k), Color(0.9, 0.95, 1.0))
+	_front.draw_string(font, Vector2(mid - 30, size.y * 0.5 + _ball.size.y * 0.5 - 8.0 * k),
+			"%+d°" % int(round(pitch_deg)), HORIZONTAL_ALIGNMENT_CENTER, 60, int(12 * k), Color(1, 1, 1, 0.9))
