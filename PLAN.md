@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 29 of 33 done (87%)**
+**Progress: 30 of 33 done (90%)**
 
 | # | File | Status |
 |---|---|---|
@@ -33,7 +33,7 @@
 | 27 | assets/textures/hud/navball_bezel.png (navball) | Done |
 | 28 | assets/textures/hud/navball_bezel.png.import (navball) | Done |
 | 29 | assets/textures/hud/navball_ball.png (navball) | Done |
-| 30 | assets/textures/hud/navball_ball.png.import (navball) | Todo |
+| 30 | assets/textures/hud/navball_ball.png.import (navball) | Done |
 | 31 | assets/shaders/navball.gdshader (navball) | Todo |
 | 32 | scripts/ui/navball.gd (navball) | Todo |
 | 33 | scripts/flight/flight_controller.gd (navball) | Todo |
