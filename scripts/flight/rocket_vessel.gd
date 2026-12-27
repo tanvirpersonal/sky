@@ -631,7 +631,9 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		active_thrust_kn = 0.0
 		_update_all_exhaust(0.0)
 		SoundManager.stop_engine()
-		var substeps: int = clampi(int(warp * 0.25) + 12, 12, 96)
+		# enough steps that each is a small fraction of the time one orbit takes at this height
+		var turn_time: float = sqrt(pow(maxf(OrbitalMath.dist64(rel_pos_d, OrbitalMath.v64(0.0, 0.0, 0.0)), dominant_body.radius), 3.0) / dominant_body.mu)
+		var substeps: int = clampi(int(ceil(dt / (turn_time * 0.05))), 12, 6000)
 		var res := OrbitalMath.integrate_orbit_verlet(rel_pos_d, rel_vel_d, dominant_body.mu, dt, substeps)
 		pos_d = OrbitalMath.add64(dominant_body.pos_d, res[0])
 		vel_d = OrbitalMath.add64(dominant_body.vel_d, res[1])
