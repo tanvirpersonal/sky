@@ -10,7 +10,7 @@ extends Node3D
 
 const Hud := preload("res://scripts/ui/hud_widgets.gd")
 const LAUNCHPAD_GLB: String = "res://assets/models/env/env_launchpad.glb"
-const WARP_LEVELS: Array[float] = [1.0, 2.0, 5.0, 15.0, 50.0, 200.0, 1000.0, 2500.0]
+const WARP_LEVELS: Array[float] = [1.0, 2.0, 5.0, 15.0, 50.0, 200.0, 1000.0, 2500.0, 10000.0, 50000.0, 200000.0]
 
 var solar: SolarSystem
 var planet_renderers: Dictionary = {} # body_id -> PlanetRenderer
@@ -682,12 +682,12 @@ func _unhandled_input(event: InputEvent) -> void:
 				_cam_orbiting = event.pressed
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
 			if map_mode:
-				map_view.cam_dist = clampf(map_view.cam_dist * 0.85, 8.0, 1800.0)
+				map_view.cam_dist = clampf(map_view.cam_dist * 0.85, 8.0, 4.0e6)
 			else:
 				cam_dist = clampf(cam_dist * 0.88, 5.5, 180.0)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
 			if map_mode:
-				map_view.cam_dist = clampf(map_view.cam_dist * 1.18, 8.0, 1800.0)
+				map_view.cam_dist = clampf(map_view.cam_dist * 1.18, 8.0, 4.0e6)
 			else:
 				cam_dist = clampf(cam_dist * 1.14, 5.5, 180.0)
 
@@ -729,6 +729,8 @@ func _physics_process(delta: float) -> void:
 			warp_index = 0
 			warp = 1.0
 
+	if warp > 50.0:
+		warp = minf(warp, _safe_warp(delta))
 	var dt_sim: float = delta * warp
 	sim_time += dt_sim
 	solar.update_positions(sim_time)
@@ -791,6 +793,22 @@ func _physics_process(delta: float) -> void:
 		_update_hud(rel_p, rel_v)
 
 
+# Very high warp must not jump over a sphere of influence or into the ground in one frame
+func _safe_warp(delta: float) -> float:
+	var best := 1.0e9
+	for bid in solar.body_order:
+		var b: CelestialBody = solar.bodies[bid]
+		if b.is_star:
+			continue
+		var gap := absf(OrbitalMath.dist64(vessel.pos_d, b.pos_d) - b.soi_radius)
+		var speed := OrbitalMath.dist64(vessel.vel_d, b.vel_d)
+		best = minf(best, maxf(gap, b.soi_radius * 0.05) * 0.2 / maxf(speed * delta, 0.001))
+	if _orbit_info.get("valid", false) and _orbit_info["pe_alt"] < dominant_body.atmo_height + 1000.0:
+		var speed := OrbitalMath.dist64(vessel.vel_d, dominant_body.vel_d)
+		best = minf(best, (vessel.current_altitude_asl - dominant_body.atmo_height) * 0.1 / maxf(speed * delta, 0.001))
+	return maxf(best, 50.0)
+
+
 func _sync_world_transforms(force_patch: bool) -> void:
 	vessel.position = OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.pos_d, origin_d))
 	vessel.basis = vessel.ship_basis
@@ -813,10 +831,17 @@ func _sync_world_transforms(force_patch: bool) -> void:
 			# drawn where the light comes from, so there is only ever one sun
 			pr.position = vessel.position + lit_dir * OrbitalMath.to_vec3(
 					OrbitalMath.sub64(b.pos_d, vessel.pos_d)).length()
-		if b.is_star:
-			# seen from a planet it is about 2.5 degrees across (the real sun is half a degree,
-			# too small to read on a screen); close up it has its true size
-			pr.scale = Vector3.ONE * (1.0 if dominant_body.is_star else 0.24)
+		# Worlds millions of kilometres off are drawn nearer and smaller, looking exactly the
+		# same size, so they stay inside the camera's range. Nearer ones keep their true place.
+		var away: Vector3 = pr.position - vessel.position
+		var dist := away.length()
+		var shrink := 1.0
+		if dist > 600000.0:
+			shrink = (600000.0 + 300000.0 * (1.0 - 600000.0 / dist)) / dist
+			pr.position = vessel.position + away * shrink
+		pr.scale = Vector3.ONE * shrink
+		if pr.atmo_mesh_inst != null:
+			pr.atmo_mesh_inst.visible = shrink == 1.0
 		pr.update_sun_direction(lit_dir)
 		if b == dominant_body and not b.is_star:
 			var ship_dir := OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.pos_d, b.pos_d)).normalized()
