@@ -52,7 +52,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		sun_mat.shader = load("res://assets/shaders/sun_corona.gdshader")
 		sun_mat.set_shader_parameter("surface", load("res://assets/textures/planet/sun.jpg"))
 		sphere_mesh_inst.material_override = sun_mat
-		sphere_mesh_inst.add_child(make_sun_glow(body.radius))
+		sphere_mesh_inst.add_child(make_sun_glow(body.radius, 16.0))
 	else:
 		surface_mat = ShaderMaterial.new()
 		surface_mat.shader = load("res://assets/shaders/planet_surface.gdshader")
@@ -211,11 +211,13 @@ func _scatter_boulders(center_u: Vector3) -> void:
 		mm.set_instance_color(i, rc)
 
 
-static func make_sun_glow(radius: float) -> MeshInstance3D:
+# reach: how many sun radii the glare spreads from the centre
+static func make_sun_glow(radius: float, reach := 7.0) -> MeshInstance3D:
 	var quad := QuadMesh.new()
-	quad.size = Vector2.ONE * radius * 14.0  # the shader's disc = 1 / 7
+	quad.size = Vector2.ONE * radius * reach * 2.0
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://assets/shaders/sun_glow.gdshader")
+	mat.set_shader_parameter("disc", 1.0 / reach)
 	var glow := MeshInstance3D.new()
 	glow.mesh = quad
 	glow.material_override = mat
