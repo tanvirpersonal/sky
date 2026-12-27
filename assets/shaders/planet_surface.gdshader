@@ -11,6 +11,8 @@ uniform sampler2D cloud_picture : source_color, filter_linear_mipmap, repeat_ena
 uniform bool has_clouds = false;
 uniform bool map_has_sea = true; // blue in the picture means water
 uniform bool map_grey = false; // an airless grey moon
+uniform vec3 sea_key = vec3(-1.0, 0.0, 1.0); // which colour difference means water
+uniform float map_colour = 0.0; // above 0: keep the picture's own colours at this brightness
 uniform bool has_map = false; // a painted picture of the whole planet, for the distance
 uniform sampler2D grass_picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
 
@@ -96,9 +98,12 @@ void fragment() {
 			vec3 n2 = normalize(d + (s0 - d * dot(s0, d)) * 0.004);
 			vec2 at2 = vec2(atan(n2.x, n2.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(n2.z, -1.0, 1.0)) / 3.1415927);
 			float rise = dot(textureLod(planet_map, at2, max(log2(px / texel), 0.0)).rgb - painted, vec3(0.33));
-			muted *= clamp(1.0 - rise * 2.2 * (1.0 - (map_has_sea ? smoothstep(0.0, 0.06, painted.b - painted.r) : 0.0)), 0.6, 1.4);
+			muted *= clamp(1.0 - rise * 2.2 * (1.0 - (map_has_sea ? smoothstep(0.0, 0.06, dot(painted, sea_key)) : 0.0)), 0.6, 1.4);
 			if (!map_has_sea && !map_grey) {
 				muted = painted * 0.74; // a dry world keeps its own warm colour
+			}
+			if (map_colour > 0.0) {
+				muted = painted * map_colour; // an alien world keeps its own colours
 			}
 			if (map_grey) {
 				// an airless grey world: keep it neutral, with a dark night side
@@ -116,7 +121,7 @@ void fragment() {
 				float shade = clamp((min(cloudy.r, min(cloudy.g, cloudy.b)) - min(clear.r, min(clear.g, clear.b))) * 1.6, 0.0, 1.0) * smoothstep(0.14, 0.36, min(cloudy.r, min(cloudy.g, cloudy.b))); // not from shores
 				ALBEDO *= 1.0 - shade * 0.45 * far_off;
 			}
-			if (map_has_sea) water = mix(water, smoothstep(0.0, 0.06, painted.b - painted.r) * (1.0 - smoothstep(0.3, 0.6, painted.r)), far_off);
+			if (map_has_sea) water = mix(water, smoothstep(0.0, 0.06, dot(painted, sea_key)) * (1.0 - smoothstep(0.3, 0.6, painted.r)), far_off);
 		}
 	}
 	ROUGHNESS = mix(1.0, mix(0.16, 0.6, from_space), water);
