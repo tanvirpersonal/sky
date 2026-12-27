@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 25 of 26 done (96%)**
+**Progress: 26 of 26 done (100%)**
 
 | # | File | Status |
 |---|---|---|
@@ -29,6 +29,6 @@
 | 23 | scripts/solar/planet_lod.gd (textures) | Done |
 | 24 | assets/shaders/hull_detail.gdshader (textures) | Done |
 | 25 | scripts/data/hull_detail.gd (textures) | Done |
-| 26 | scripts/data/part_catalog.gd (textures) | Todo |
+| 26 | scripts/data/part_catalog.gd (textures) | Done |
 
 Resume: push the first Todo file, then mark it Done here.
