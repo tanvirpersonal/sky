@@ -54,8 +54,9 @@ void sky() {
 	float sun_dot = max(dot(dir, sdir), 0.0);
 	day_sky += vec3(1.0, 0.72, 0.42) * pow(sun_dot, 12.0) * 0.28 * day_lit;
 	// Ground hemisphere darkening when looking below horizon
+	// (the planet is small, so its real horizon sits below level: keep the horizon colour there)
 	if (elev < 0.0) {
-		day_sky = mix(sky_horizon * 0.6, sky_zenith * 0.15, clamp(-elev * 3.0, 0.0, 1.0));
+		day_sky = mix(day_sky, sky_zenith * 0.3, smoothstep(0.12, 0.6, -elev));
 	}
 	day_sky *= (0.08 + 0.92 * day_lit);
 

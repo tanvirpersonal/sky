@@ -212,6 +212,8 @@ func _trees(root: Node3D) -> void:
 		var mat := StandardMaterial3D.new()
 		mat.albedo_color = COLOURS[part[0]][0]
 		mat.roughness = 0.95
+		mat.backlight_enabled = true # the shaded side would otherwise be black
+		mat.backlight = Color(0.45, 0.55, 0.35)
 		var node := MultiMeshInstance3D.new()
 		node.multimesh = mm
 		node.material_override = mat

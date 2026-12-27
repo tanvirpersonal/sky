@@ -10,6 +10,7 @@ var sphere_mesh_inst: MeshInstance3D
 var surface_mat: ShaderMaterial
 var atmo_mesh_inst: MeshInstance3D
 var atmo_mat: ShaderMaterial
+var cloud_mat: ShaderMaterial
 
 # Dynamic close-up high-res landing patch (activates below 2,500m radar altitude!)
 var scatter_rocks: MultiMeshInstance3D
@@ -39,6 +40,9 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 	else:
 		surface_mat = ShaderMaterial.new()
 		surface_mat.shader = load("res://assets/shaders/planet_surface.gdshader")
+		surface_mat.set_shader_parameter("planet_radius", body.radius)
+		surface_mat.set_shader_parameter("haze_amount", 1.0 if body.has_atmosphere else 0.0)
+		surface_mat.set_shader_parameter("haze_color", body.atmo_color)
 		var terrain := PlanetLOD.new()
 		terrain.name = "Terrain"
 		add_child(terrain)
@@ -50,7 +54,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			atmo_mesh_inst = MeshInstance3D.new()
 			atmo_mesh_inst.name = "AtmosphereShell"
 			var am := SphereMesh.new()
-			var atmo_r: float = body.radius + minf(body.atmo_height * 0.42, body.radius * 0.13)
+			var atmo_r: float = body.radius + minf(body.atmo_height * 0.55, body.radius * 0.16)
 			am.radius = atmo_r
 			am.height = atmo_r * 2.0
 			am.radial_segments = 48
@@ -59,8 +63,9 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			atmo_mat = ShaderMaterial.new()
 			atmo_mat.shader = load("res://assets/shaders/atmosphere.gdshader")
 			atmo_mat.set_shader_parameter("atmo_color", body.atmo_color)
-			atmo_mat.set_shader_parameter("intensity", 1.15 if body.id != "veridia" else 1.40)
-			atmo_mat.set_shader_parameter("power", 2.35)
+			atmo_mat.set_shader_parameter("planet_radius", body.radius)
+			atmo_mat.set_shader_parameter("shell_radius", atmo_r)
+			atmo_mat.set_shader_parameter("intensity", 1.0)
 			atmo_mesh_inst.material_override = atmo_mat
 			add_child(atmo_mesh_inst)
 
@@ -96,6 +101,7 @@ func _add_clouds() -> void:
 	mat.shader = load("res://assets/shaders/planet_clouds.gdshader")
 	var node := MeshInstance3D.new()
 	node.name = "Clouds"
+	cloud_mat = mat
 	node.mesh = shell
 	node.material_override = mat
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -105,6 +111,11 @@ func _add_clouds() -> void:
 func update_sun_direction(sun_dir_world: Vector3) -> void:
 	if atmo_mat != null:
 		atmo_mat.set_shader_parameter("sun_dir", sun_dir_world)
+	if surface_mat != null:
+		surface_mat.set_shader_parameter("sun_dir", sun_dir_world)
+		surface_mat.set_shader_parameter("planet_center", global_position)
+	if cloud_mat != null:
+		cloud_mat.set_shader_parameter("sun_dir", sun_dir_world)
 
 
 ## Keeps boulders scattered under the rocket while it is low.

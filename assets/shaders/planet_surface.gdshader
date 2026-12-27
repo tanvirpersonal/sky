@@ -1,28 +1,73 @@
 shader_type spatial;
 
-uniform float surf_roughness = 0.9;
+uniform float surf_roughness = 0.95;
+uniform vec3 planet_center = vec3(0.0);
+uniform float planet_radius = 12000.0;
+uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+uniform vec3 haze_color : source_color = vec3(0.45, 0.66, 0.92);
+uniform float haze_amount = 1.0; // 0 on airless worlds
 
-varying vec3 local_pos;
+varying vec3 planet_pos;
+varying vec3 world_normal;
 
 void vertex() {
-	local_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - NODE_POSITION_WORLD;
+	planet_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - planet_center;
+	world_normal = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 }
 
-float hash(vec3 p) { return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
+float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
 float noise(vec3 p) {
 	vec3 i = floor(p); vec3 f = fract(p); f = f * f * (3.0 - 2.0 * f);
 	return mix(mix(mix(hash(i), hash(i + vec3(1,0,0)), f.x), mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x), f.y),
 			mix(mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x), mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x), f.y), f.z);
 }
+// noise centred on 0, gone once a cell is smaller than a few pixels
+float detail(vec3 p, float cell, float px) {
+	return (noise(p / cell) - 0.5) * (1.0 - smoothstep(cell * 0.2, cell * 0.6, px));
+}
 
 void fragment() {
-	float water = 1.0 - COLOR.a;
-	// ground grain at two scales, faded out before it can shimmer
-	float px = length(fwidth(local_pos));
-	float grain = (noise(local_pos / 3.0) - 0.5) * (1.0 - smoothstep(0.6, 1.8, px))
-			+ (noise(local_pos / 28.0) - 0.5) * (1.0 - smoothstep(6.0, 16.0, px));
-	float meadow = (noise(local_pos / 90.0) - 0.5) * (1.0 - smoothstep(20.0, 50.0, px));
-	ALBEDO = COLOR.rgb * (1.0 + (grain * 0.55 + meadow * 0.45) * (1.0 - water));
-	ROUGHNESS = mix(surf_roughness, 0.22, water);
-	SPECULAR = mix(0.12, 0.6, water);
+	float water = 1.0 - smoothstep(0.35, 0.65, COLOR.a);
+	float px = max(length(fwidth(planet_pos)), 0.001);
+	float big = detail(planet_pos, 420.0, px);
+	float mid = detail(planet_pos + 31.0, 75.0, px);
+	float small = detail(planet_pos, 13.0, px);
+	float fine = detail(planet_pos, 2.2, px) + detail(planet_pos, 0.5, px) * 0.7;
+
+	// vertex colours are picked by eye (sRGB); the lighting needs them linear or everything washes out
+	vec3 base = pow(COLOR.rgb, vec3(1.75));
+
+	// land: patches of darker and dryer ground, grain underfoot, rock where it is steep
+	vec3 land = base * (1.0 + big * 0.4 + mid * 0.22 + small * 0.3 + fine * 0.7);
+	float greenness = clamp((COLOR.g - max(COLOR.r, COLOR.b)) * 9.0, 0.0, 1.0);
+	float dry = smoothstep(0.0, 0.35, mid * 0.6 + big * 0.8 + small * 0.7 + fine * 0.3);
+	land = mix(land, land * vec3(1.55, 1.12, 0.75), dry * greenness * 0.75);
+	vec3 up = normalize(planet_pos);
+	float slope = 1.0 - clamp(dot(normalize(world_normal), up), 0.0, 1.0);
+	float rock = smoothstep(0.10, 0.28, slope + small * 0.18) * (1.0 - smoothstep(0.6, 0.8, COLOR.g));
+	land = mix(land, vec3(0.17, 0.15, 0.13) * (1.0 + small + fine), rock);
+
+	// sea: deeper in places, with small waves that catch the sun
+	vec3 sea = base * (1.0 + big * 0.35 + mid * 0.2);
+	ALBEDO = mix(land, sea, water);
+	ROUGHNESS = mix(1.0, 0.16, water);
+	SPECULAR = mix(0.0, 0.55, water); // soil has no glancing shine
+	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0 - water); // only the sea mirrors the sky
+	float ripple = (1.0 - smoothstep(1.0, 6.0, px)) * water;
+	vec3 wave = vec3(noise(planet_pos / 7.0 + TIME * 0.25), noise(planet_pos / 7.0 + 19.0 - TIME * 0.2),
+			noise(planet_pos / 7.0 + 47.0 + TIME * 0.22)) - 0.5;
+	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wave, 0.0)).xyz * 0.35 * ripple);
+
+	// haze: the further the eye looks through low air, the bluer and paler the ground
+	float camera_height = max(length(CAMERA_POSITION_WORLD - planet_center) - planet_radius, 0.0);
+	vec3 to_eye = CAMERA_POSITION_WORLD - (planet_center + planet_pos);
+	float dist = length(to_eye);
+	float steep = max(abs(dot(to_eye / dist, up)), 0.12);
+	float low_path = min(dist, 1100.0 / steep);
+	float thin = mix(1.0, 0.75, smoothstep(1000.0, 8000.0, camera_height));
+	float haze = (1.0 - exp(-low_path * thin / 17000.0)) * haze_amount;
+	float day = smoothstep(-0.15, 0.3, dot(up, normalize(sun_dir)));
+	ALBEDO *= 1.0 - haze;
+	SPECULAR *= 1.0 - haze;
+	EMISSION = haze_color * haze * day * 0.7;
 }
