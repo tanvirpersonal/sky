@@ -119,7 +119,9 @@ func _build(c: Chunk) -> void:
 			var h := body.get_terrain_height(u)
 			pos[j * n + i] = u * (body.radius + h) - centre # kept small for precision
 			col[j * n + i] = body.get_surface_color(u, h)
-			col[j * n + i].a = 0.0 if body.has_ocean and h <= 0.6 else 1.0
+			# the flat ground of the launch site is land, although it sits at sea level
+			var site := body.id == "terra" and u.dot(CelestialBody.LAUNCHPAD_NORMAL) > 0.99975
+			col[j * n + i].a = 0.0 if body.has_ocean and h <= 0.6 and not site else 1.0
 
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
