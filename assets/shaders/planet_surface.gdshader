@@ -6,6 +6,7 @@ uniform float planet_radius = 12000.0;
 uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
 uniform vec3 haze_color : source_color = vec3(0.45, 0.66, 0.92);
 uniform float haze_amount = 1.0; // 0 on airless worlds
+uniform sampler2D grass_picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
 
 varying vec3 planet_pos;
 varying vec3 world_normal;
@@ -40,6 +41,23 @@ void fragment() {
 	// land: patches of darker and dryer ground, grain underfoot, rock where it is steep
 	vec3 land = base * (1.0 + big * 0.4 + mid * 0.22 + small * 0.3 + fine * 0.7);
 	float greenness = clamp((COLOR.g - max(COLOR.r, COLOR.b)) * 9.0, 0.0, 1.0);
+	// close to the ground, green land shows real grass and soil
+	float near = (1.0 - smoothstep(0.08, 0.7, px)) * greenness;
+	if (near > 0.0) {
+		vec3 w = abs(normalize(planet_pos));
+		w = w * w * w * w;
+		w /= w.x + w.y + w.z;
+		// two sizes: large dirt patches, with blades on top
+		vec3 q = planet_pos / 17.0;
+		vec3 turf = texture(grass_picture, q.yz).rgb * w.x + texture(grass_picture, q.xz).rgb * w.y
+				+ texture(grass_picture, q.xy).rgb * w.z;
+		vec3 r = planet_pos / 4.3;
+		vec3 blades = texture(grass_picture, r.yz).rgb * w.x + texture(grass_picture, r.xz).rgb * w.y
+				+ texture(grass_picture, r.xy).rgb * w.z;
+		vec3 mean = textureLod(grass_picture, vec2(0.5), 12.0).rgb;
+		turf = max(mean + (turf - mean) * 1.4, vec3(0.0)) * mix(vec3(1.0), blades / max(mean, vec3(0.01)), 0.5);
+		land = mix(land, turf * (1.0 + big * 0.4 + mid * 0.3), near);
+	}
 	float dry = smoothstep(0.0, 0.35, mid * 0.6 + big * 0.8 + small * 0.7 + fine * 0.3);
 	land = mix(land, land * vec3(1.55, 1.12, 0.75), dry * greenness * 0.75);
 	vec3 up = normalize(planet_pos);
