@@ -2,7 +2,7 @@ extends Node3D
 
 ## Complete KSP-Inspired 3D Spaceflight & Interplanetary Exploration Controller.
 ## Manages:
-##   - 6-Body Solar System (Solis, Veridia, Terra, Luna, Ares, Cryon) with Floating Origin
+##   - 8-Body Solar System (Solis, Veridia, Terra, Luna, Ares, Cryon, Nehal, Laiba) with Floating Origin
 ##   - Blender Launchpad on Terra + High-Res Local Landing Patches on every planet
 ##   - RocketVessel 6-DOF physics, SAS autopilot, staging, parachute & landing legs
 ##   - 3D Interactive Solar System Map View [M] with Keplerian Orbit & Target Guidance
@@ -475,7 +475,7 @@ func _setup_hud() -> void:
 	tgt_grid.add_theme_constant_override("v_separation", 4)
 	rv.add_child(tgt_grid)
 
-	for bid in ["luna", "ares", "veridia", "cryon", "terra"]:
+	for bid in ["luna", "ares", "veridia", "cryon", "nehal", "laiba", "terra"]:
 		var b := solar.get_body(bid)
 		var tb := Button.new()
 		tb.text = b.display_name
@@ -512,8 +512,8 @@ func _setup_hud() -> void:
 	map_focus_bar = PanelContainer.new()
 	map_focus_bar.anchor_left = 0.5
 	map_focus_bar.anchor_right = 0.5
-	map_focus_bar.offset_left = -280
-	map_focus_bar.offset_right = 280
+	map_focus_bar.offset_left = -360
+	map_focus_bar.offset_right = 360
 	map_focus_bar.offset_top = 86
 	map_focus_bar.offset_bottom = 128
 	map_focus_bar.visible = false
@@ -524,7 +524,7 @@ func _setup_hud() -> void:
 	mfh.add_theme_constant_override("separation", 6)
 	map_focus_bar.add_child(mfh)
 	mfh.add_child(UITheme.make_label("MAP FOCUS:", 11, Color(0.65, 0.85, 1.0)))
-	for fid in ["ship", "terra", "luna", "ares", "veridia", "cryon", "solis"]:
+	for fid in ["ship", "terra", "luna", "ares", "veridia", "cryon", "nehal", "laiba", "solis"]:
 		var fb := Button.new()
 		fb.text = fid.capitalize()
 		fb.add_theme_font_size_override("font_size", 11)
