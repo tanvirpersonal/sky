@@ -274,7 +274,18 @@ func _console(parent_pos: Vector2, ax: float, ay: float, caption: String) -> VBo
 	var v := _vbox(panel, 3)
 	if caption != "":
 		var inner := _vbox(v, 3)
-		v.add_child(UITheme.make_label(caption, 10, Color(0.55, 0.55, 1.0), HORIZONTAL_ALIGNMENT_CENTER))
+		var foot := _hbox(v, 6)
+		for part in 3:
+			if part == 1:
+				foot.add_child(UITheme.make_label(caption, 11, Color(0.72, 0.72, 1.0)))
+				continue
+			var rule := ColorRect.new()
+			rule.color = Color(Hud.LINE, 0.55)
+			rule.custom_minimum_size = Vector2(8, 2)
+			rule.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			rule.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+			rule.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			foot.add_child(rule)
 		return inner
 	return v
 
@@ -291,18 +302,18 @@ func _hud_cluster() -> void:
 	var cluster := Control.new()
 	cluster.custom_minimum_size = Vector2(290, 290)
 	cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_place(cluster, 0.0, 1.0, Vector2(10, -70))
+	_place(cluster, 0.0, 1.0, Vector2(16, -72))
 
 	navball = NavballControl.new()
 	cluster.add_child(navball)
-	navball.position = Vector2.ZERO
-	navball.size = Vector2(290, 290)
+	navball.position = Vector2(19, 19)
+	navball.size = Vector2(252, 252)
 
 	throttle_arc = Hud.Arc.new()
 	throttle_arc.from_deg = 146.0
 	throttle_arc.to_deg = 214.0
-	throttle_arc.radius = 135.5
-	throttle_arc.width = 7.0
+	throttle_arc.radius = 138.0
+	throttle_arc.width = 9.0
 	throttle_arc.color = Hud.AMBER
 	throttle_arc.draggable = true
 	throttle_arc.mouse_filter = Control.MOUSE_FILTER_STOP
@@ -316,8 +327,8 @@ func _hud_cluster() -> void:
 	atmo_arc = Hud.Arc.new()
 	atmo_arc.from_deg = 35.0
 	atmo_arc.to_deg = 5.0
-	atmo_arc.radius = 135.5
-	atmo_arc.width = 7.0
+	atmo_arc.radius = 138.0
+	atmo_arc.width = 9.0
 	atmo_arc.color = Hud.CYAN
 	atmo_arc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cluster.add_child(atmo_arc)
@@ -326,16 +337,25 @@ func _hud_cluster() -> void:
 	vs_arc = Hud.Arc.new()
 	vs_arc.from_deg = -5.0
 	vs_arc.to_deg = -35.0
-	vs_arc.radius = 135.5
-	vs_arc.width = 7.0
+	vs_arc.radius = 138.0
+	vs_arc.width = 9.0
 	vs_arc.color = Hud.GREEN
 	vs_arc.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cluster.add_child(vs_arc)
 	vs_arc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	throttle_pct_lbl = UITheme.make_label("0%", 13, Hud.AMBER)
-	throttle_pct_lbl.position = Vector2(8, 262)
+	throttle_pct_lbl.position = Vector2(14, 250)
+	throttle_pct_lbl.add_theme_constant_override("outline_size", 6)
+	throttle_pct_lbl.add_theme_color_override("font_outline_color", Color(0, 0, 0.04))
 	cluster.add_child(throttle_pct_lbl)
+	# name each gauge so it can be read at a glance
+	for tag in [["THR", Vector2(2, 40), Hud.AMBER], ["V/S", Vector2(266, 40), Hud.GREEN], ["ATM", Vector2(272, 226), Hud.CYAN]]:
+		var tag_l := UITheme.make_label(tag[0], 11, tag[2])
+		tag_l.position = tag[1]
+		tag_l.add_theme_constant_override("outline_size", 5)
+		tag_l.add_theme_color_override("font_outline_color", Color(0, 0, 0.04))
+		cluster.add_child(tag_l)
 
 	# speed on the left of the ball, altitude on the right
 	speed_box = Hud.Readout.new()
@@ -449,8 +469,7 @@ func _hud_stages() -> void:
 	go_btn.custom_minimum_size = Vector2(0, 58)
 	for st in [["normal", Color(0.22, 0.90, 0.12)], ["hover", Color(0.40, 1.0, 0.28)], ["pressed", Color(0.14, 0.65, 0.08)]]:
 		var face := Hud.box(12, 4, 6, st[1])
-		face.border_color = Color(0.02, 0.20, 0.02)
-		face.set_border_width_all(4)
+		face.rim = Color(0.02, 0.28, 0.04)
 		go_btn.add_theme_stylebox_override(st[0], face)
 	go_btn.add_theme_color_override("font_hover_color", Color(0.02, 0.09, 0.03))
 	go_btn.pressed.connect(func(): vessel.fire_next_stage(debris_root, origin_d))
@@ -477,14 +496,22 @@ func _hud_stages() -> void:
 # The ProgressBar holds the numbers; the blocks draw them
 func _fuel_bar(parent: Control, caption: String, col: Color) -> ProgressBar:
 	var group := _vbox(parent, 2)
-	group.add_child(UITheme.make_label(caption, 11, Hud.DIM))
+	var head := _hbox(group, 6)
+	var name_l := UITheme.make_label(caption, 12, Color(0.86, 0.90, 1.0))
+	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(name_l)
+	var amount := UITheme.make_label("", 12, col.lightened(0.3), HORIZONTAL_ALIGNMENT_RIGHT)
+	head.add_child(amount)
 	var pb := ProgressBar.new()
 	pb.visible = false
 	group.add_child(pb)
 	var blocks := Hud.Blocks.new()
 	blocks.color = col
 	group.add_child(blocks)
-	pb.value_changed.connect(func(v: float): blocks.set_value(v / maxf(pb.max_value, 0.01)))
+	pb.step = 0.01
+	pb.value_changed.connect(func(v: float):
+		blocks.set_value(v / maxf(pb.max_value, 0.01))
+		amount.text = "%.2f/%.2ft" % [v, pb.max_value])
 	return pb
 
 
