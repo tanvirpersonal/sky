@@ -1,6 +1,6 @@
 class_name SpaceCenter
 extends RefCounted
-# The buildings, roads and trees around the launch pad, built from plain boxes and cylinders.
+# The buildings and roads around the launch pad, built from plain boxes and cylinders.
 # Everything of one material is merged into one mesh, so the whole site costs few draw calls.
 # The pad is the origin; the ground falls away with the planet's curve.
 
@@ -13,8 +13,6 @@ const COLOURS := {
 	"concrete": [Color(0.55, 0.54, 0.50), 0.95],
 	"glass": [Color(0.10, 0.22, 0.34), 0.12],
 	"tank": [Color(0.92, 0.93, 0.95), 0.35],
-	"trunk": [Color(0.22, 0.14, 0.08), 0.95],
-	"leaf": [Color(0.13, 0.30, 0.10), 0.95],
 }
 
 # painted surfaces: material -> [picture, metres per tile, tint]
@@ -57,7 +55,6 @@ func _make() -> Node3D:
 		node.material_override = mat
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		root.add_child(node)
-	_trees(root)
 	return root
 
 
@@ -185,48 +182,3 @@ func _fuel_farm(at: Vector2) -> void:
 			var a := PI * 0.25 + PI * 0.5 * leg
 			_cylinder("roof", spot + Vector2(cos(a), sin(a)) * 4.2, 0.4, 0.4, 7.0)
 		_cylinder("tank", at + Vector2(-15 + i * 15.0, 10), 3.0, 3.0, 13.0)
-
-
-func _trees(root: Node3D) -> void:
-	var trunk := CylinderMesh.new()
-	trunk.top_radius = 0.25
-	trunk.bottom_radius = 0.4
-	trunk.height = 2.4
-	trunk.radial_segments = 5
-	trunk.rings = 1
-	var crown := CylinderMesh.new()
-	crown.top_radius = 0.0
-	crown.bottom_radius = 2.4
-	crown.height = 6.0
-	crown.radial_segments = 7
-	crown.rings = 1
-	var rng := RandomNumberGenerator.new()
-	rng.seed = 2026
-	var spots: Array[Transform3D] = []
-	var tries := 0
-	while spots.size() < 650 and tries < 4000:
-		tries += 1
-		var a := rng.randf() * TAU
-		var d := rng.randf_range(175.0, 480.0)
-		var p := Vector2(cos(a), sin(a)) * d
-		if absf(p.y) < 12.0 and p.x < 0.0:
-			continue
-		var size := rng.randf_range(0.7, 1.5)
-		spots.append(Transform3D(Basis(Vector3.UP, a).scaled(Vector3.ONE * size), Vector3(p.x, _ground(p.x, p.y), p.y)))
-	for part in [["trunk", trunk, 1.2], ["leaf", crown, 5.0]]:
-		var mm := MultiMesh.new()
-		mm.transform_format = MultiMesh.TRANSFORM_3D
-		mm.mesh = part[1]
-		mm.instance_count = spots.size()
-		for i in spots.size():
-			mm.set_instance_transform(i, spots[i].translated_local(Vector3(0, part[2], 0)))
-		var mat := StandardMaterial3D.new()
-		mat.albedo_color = COLOURS[part[0]][0]
-		mat.roughness = 0.95
-		mat.backlight_enabled = true # the shaded side would otherwise be black
-		mat.backlight = Color(0.45, 0.55, 0.35)
-		var node := MultiMeshInstance3D.new()
-		node.multimesh = mm
-		node.material_override = mat
-		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		root.add_child(node)
