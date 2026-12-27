@@ -139,7 +139,7 @@ func _draw_front() -> void:
 	var tab := Rect2(mid - 28.0 * k, size.y * 0.5 - size.y * 0.464 - 11.0 * k, 56.0 * k, 21.0 * k)
 	_front.draw_rect(tab.grow(2.0), Color(0, 0, 0.02, 0.95))
 	_front.draw_rect(tab, Color(0.035, 0.040, 0.095))
-	_front.draw_rect(tab, Color(0.52, 0.48, 1.0), false, 2.0)
+	_front.draw_rect(tab, Color(0.45, 0.60, 0.76, 0.7), false, 1.0)
 	_front.draw_string(font, Vector2(mid - 30, size.y * 0.5 - size.y * 0.464 + 5.0 * k),
 			"%03d°" % [int(round(heading_deg)) % 360], HORIZONTAL_ALIGNMENT_CENTER, 60, int(14 * k), Color(0.9, 0.95, 1.0))
 	_front.draw_string(font, Vector2(mid - 30, size.y * 0.5 + _ball.size.y * 0.5 - 8.0 * k),
