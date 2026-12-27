@@ -76,7 +76,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			if ResourceLoader.exists(TERRA_CLOUDY):
 				surface_mat.set_shader_parameter("cloud_picture", load(TERRA_CLOUDY))
 				surface_mat.set_shader_parameter("has_clouds", true)
-		surface_mat.set_shader_parameter("haze_amount", (0.45 if body.id in ["veridia", "cryon"] else 1.0) if body.has_atmosphere else 0.0)
+		surface_mat.set_shader_parameter("haze_amount", (0.45 if body.id in ["veridia", "cryon", "nehal"] else 1.0) if body.has_atmosphere else 0.0)
 		surface_mat.set_shader_parameter("haze_color", body.atmo_color)
 		var terrain := PlanetLOD.new()
 		terrain.name = "Terrain"
@@ -100,8 +100,8 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			atmo_mat.set_shader_parameter("atmo_color", body.atmo_color)
 			atmo_mat.set_shader_parameter("planet_radius", body.radius)
 			atmo_mat.set_shader_parameter("shell_radius", atmo_r)
-			# bright green or icy air would wash out the ground below
-			atmo_mat.set_shader_parameter("intensity", 0.55 if body.id in ["veridia", "cryon"] else 1.0)
+			# bright coloured or icy air would wash out the ground below
+			atmo_mat.set_shader_parameter("intensity", 0.55 if body.id in ["veridia", "cryon", "nehal"] else 1.0)
 			atmo_mat.render_priority = 1  # always after the clouds; they share a centre and would swap
 			atmo_mesh_inst.material_override = atmo_mat
 			add_child(atmo_mesh_inst)
