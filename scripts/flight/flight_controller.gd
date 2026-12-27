@@ -716,7 +716,9 @@ func _physics_process(delta: float) -> void:
 	vessel.step_physics(dt_sim, warp, dominant_body, tgt_burn_dir, origin_d, fx_world_root)
 
 	# Floating Origin Recenter (keeps 32-bit GPU rendering razor-sharp across millions of meters!)
-	if OrbitalMath.dist64(vessel.pos_d, origin_d) > 180.0:
+	# On the pad the origin follows the rocket every frame. Otherwise the planet's spin slides the whole
+	# scene through the shadow map and the shadows crawl over the hull.
+	if vessel.state == RocketVessel.VesselState.LANDED or OrbitalMath.dist64(vessel.pos_d, origin_d) > 180.0:
 		origin_d = vessel.pos_d.duplicate()
 
 	# Compute live Keplerian orbital elements relative to dominant body
