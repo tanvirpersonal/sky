@@ -112,6 +112,35 @@ func setup(solar_system: SolarSystem) -> void:
 	add_child(pe_marker)
 
 
+# Seen from one planet's neighbourhood, everything outside it is only a point of
+# light, as far-off planets are. Focusing on the sun shows the whole system again.
+func _shrink_far_bodies(focus_id: String) -> void:
+	var centre: CelestialBody = solar.bodies[focus_id]
+	if centre.parent_id != "" and centre.parent_id != "solis":
+		centre = solar.bodies[centre.parent_id]
+	for bid in solar.body_order:
+		var b: CelestialBody = solar.bodies[bid]
+		var node: Node3D = body_nodes[bid]
+		var globe: Node3D = node.get_child(0)
+		var label: Label3D = node.get_child(1)
+		var far: bool = centre.id != "solis" and bid != centre.id and b.parent_id != centre.id
+		# moons of far planets cannot be made out at all
+		node.visible = not (far and not b.is_star and b.parent_id != "solis")
+		var r_vis: float = maxf(b.radius * MAP_SCALE, 2.2)
+		var shown := r_vis
+		if far:
+			var away := map_camera.position.distance_to(node.position)
+			shown = minf(r_vis, away * (0.008 if b.is_star else 0.0022))
+		globe.scale = Vector3.ONE * (shown / r_vis)
+		label.position.y = shown + (0.0 if far else 2.2)
+		label.font_size = 17 if far else 24
+		label.modulate.a = 0.65 if far else 1.0
+		# its sphere of influence and moon orbits (the sun keeps the planet orbits)
+		if not b.is_star:
+			for i in range(2, node.get_child_count()):
+				(node.get_child(i) as Node3D).visible = not far
+
+
 # A lit, coloured globe for the chart; the sun itself just glows
 func _make_globe(b: CelestialBody, r: float) -> Node3D:
 	var sm := SphereMesh.new()
@@ -301,3 +330,5 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 	var offset := Vector3(sin(cam_yaw) * horiz, -sin(cam_pitch) * cam_dist, cos(cam_yaw) * horiz)
 	map_camera.position = focus_pos + offset
 	map_camera.look_at(focus_pos, Vector3.UP)
+
+	_shrink_far_bodies(focus_body_id if body_nodes.has(focus_body_id) else dominant.id)
