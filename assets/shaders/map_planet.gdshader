@@ -7,6 +7,7 @@ uniform vec3 sun_dir = vec3(1.0, 0.0, 0.0);
 uniform vec4 air_color : source_color = vec4(0.35, 0.65, 1.0, 1.0);
 uniform float air = 0.0; // 1 for worlds with an atmosphere
 uniform bool has_map = false;
+uniform bool has_clouds = false;
 uniform sampler2D ground_map : filter_linear_mipmap, repeat_enable;
 uniform sampler2D cloudy_map : filter_linear_mipmap, repeat_enable;
 
@@ -47,7 +48,8 @@ void fragment() {
 		float lod = max(log2(length(fwidth(d)) * float(textureSize(ground_map, 0).x) / 6.2831853), 0.0);
 		vec3 g = textureLod(ground_map, at, lod).rgb;
 		g = mix(vec3(dot(g, vec3(0.21, 0.72, 0.07))), g, 0.72);
-		base = mix(linear(g) * 0.85, vec3(0.85), clouds(at) * 0.9);
+		base = linear(g) * 0.85;
+		if (has_clouds) base = mix(base, vec3(0.85), clouds(at) * 0.9);
 	} else {
 		base = linear(COLOR.rgb);
 	}

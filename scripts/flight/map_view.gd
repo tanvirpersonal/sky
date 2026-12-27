@@ -134,10 +134,16 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 	mat.shader = load("res://assets/shaders/map_planet.gdshader")
 	mat.set_shader_parameter("air_color", b.atmo_color)
 	mat.set_shader_parameter("air", 1.0 if b.has_atmosphere else 0.0)
+	var other: String = PlanetRenderer.GROUND_PICTURES.get(b.id, "")
 	if b.id == "terra" and ResourceLoader.exists(PlanetRenderer.TERRA_GROUND) \
 			and ResourceLoader.exists(PlanetRenderer.TERRA_CLOUDY):
 		mat.set_shader_parameter("ground_map", load(PlanetRenderer.TERRA_GROUND))
 		mat.set_shader_parameter("cloudy_map", load(PlanetRenderer.TERRA_CLOUDY))
+		mat.set_shader_parameter("has_map", true)
+		mat.set_shader_parameter("has_clouds", true)
+		globe.mesh = sm
+	elif other != "" and ResourceLoader.exists(other):
+		mat.set_shader_parameter("ground_map", load(other))
 		mat.set_shader_parameter("has_map", true)
 		globe.mesh = sm
 	else:

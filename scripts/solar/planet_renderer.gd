@@ -21,6 +21,11 @@ var _patch_active: bool = false
 const TERRA_GROUND := "res://assets/textures/planet/file_000000008340920ab84aca1c6c45cc28.png"
 const TERRA_CLOUDY := "res://assets/textures/planet/file_00000000d070920aab488d66435b6318.png"
 
+# Painted ground of the other worlds (no sea and no clouds on these)
+const GROUND_PICTURES := {
+	"luna": "res://assets/textures/planet/luna.jpg",
+}
+
 
 func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 	body = celestial_body
@@ -46,6 +51,11 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		surface_mat.shader = load("res://assets/shaders/planet_surface.gdshader")
 		surface_mat.set_shader_parameter("grass_picture", load("res://assets/textures/T_Grass_Albedo.png"))
 		surface_mat.set_shader_parameter("planet_radius", body.radius)
+		var other: String = GROUND_PICTURES.get(body.id, "")
+		if other != "" and ResourceLoader.exists(other):
+			surface_mat.set_shader_parameter("planet_map", load(other))
+			surface_mat.set_shader_parameter("has_map", true)
+			surface_mat.set_shader_parameter("map_has_sea", false)
 		if body.id == "terra" and ResourceLoader.exists(TERRA_GROUND):
 			surface_mat.set_shader_parameter("planet_map", load(TERRA_GROUND))
 			surface_mat.set_shader_parameter("has_map", true)
