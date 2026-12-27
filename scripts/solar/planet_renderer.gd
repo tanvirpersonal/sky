@@ -40,6 +40,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 	else:
 		surface_mat = ShaderMaterial.new()
 		surface_mat.shader = load("res://assets/shaders/planet_surface.gdshader")
+		surface_mat.set_shader_parameter("grass_picture", load("res://assets/textures/T_Grass_Albedo.png"))
 		surface_mat.set_shader_parameter("planet_radius", body.radius)
 		surface_mat.set_shader_parameter("haze_amount", 1.0 if body.has_atmosphere else 0.0)
 		surface_mat.set_shader_parameter("haze_color", body.atmo_color)
