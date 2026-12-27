@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 17 of 26 done (65%)**
+**Progress: 18 of 26 done (69%)**
 
 | # | File | Status |
 |---|---|---|
@@ -21,7 +21,7 @@
 | 15 | assets/textures/T_GoldFoil_Albedo.png.import (textures) | Done |
 | 16 | assets/textures/T_Hull_Albedo.png (textures) | Done |
 | 17 | assets/textures/T_Hull_Albedo.png.import (textures) | Done |
-| 18 | assets/textures/T_Concrete_Scorched.png (textures) | Todo |
+| 18 | assets/textures/T_Concrete_Scorched.png (textures) | Done |
 | 19 | assets/textures/T_Concrete_Scorched.png.import (textures) | Todo |
 | 20 | scripts/flight/space_center.gd (textures) | Todo |
 | 21 | assets/shaders/planet_surface.gdshader (textures) | Todo |
