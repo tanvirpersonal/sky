@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 11 of 26 done (42%)**
+**Progress: 12 of 26 done (46%)**
 
 | # | File | Status |
 |---|---|---|
@@ -15,7 +15,7 @@
 | 9 | assets/textures/T_Grass_Albedo.png.import (textures) | Done |
 | 10 | assets/textures/T_Asphalt_Albedo.png (textures) | Done |
 | 11 | assets/textures/T_Asphalt_Albedo.png.import (textures) | Done |
-| 12 | assets/textures/T_SolarCell_Albedo.png (textures) | Todo |
+| 12 | assets/textures/T_SolarCell_Albedo.png (textures) | Done |
 | 13 | assets/textures/T_SolarCell_Albedo.png.import (textures) | Todo |
 | 14 | assets/textures/T_GoldFoil_Albedo.png (textures) | Todo |
 | 15 | assets/textures/T_GoldFoil_Albedo.png.import (textures) | Todo |
