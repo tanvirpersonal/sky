@@ -6,6 +6,8 @@ uniform float planet_radius = 12000.0;
 uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
 uniform vec3 haze_color : source_color = vec3(0.45, 0.66, 0.92);
 uniform float haze_amount = 1.0; // 0 on airless worlds
+uniform sampler2D planet_map : source_color, filter_linear_mipmap, repeat_enable, hint_default_black;
+uniform bool has_map = false; // a painted picture of the whole planet, for the distance
 uniform sampler2D grass_picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
 
 varying vec3 planet_pos;
@@ -74,6 +76,18 @@ void fragment() {
 	// sea: deeper in places, with small waves that catch the sun
 	vec3 sea = base * (1.0 + big * 0.35 + mid * 0.2);
 	ALBEDO = mix(land, sea, water);
+	if (has_map) {
+		float far_off = smoothstep(3.0, 14.0, px);
+		if (far_off > 0.0) {
+			vec3 d = normalize(planet_pos);
+			vec2 at = vec2(atan(d.x, d.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(d.z, -1.0, 1.0)) / 3.1415927);
+			// picked by distance, not by screen slope, so no line shows where the picture wraps
+			float texel = 6.2831853 * planet_radius / float(textureSize(planet_map, 0).x);
+			vec3 painted = textureLod(planet_map, at, max(log2(px / texel), 0.0)).rgb;
+			ALBEDO = mix(ALBEDO, painted * 0.9, far_off);
+			water = mix(water, smoothstep(0.0, 0.06, painted.b - painted.r) * (1.0 - smoothstep(0.3, 0.6, painted.r)), far_off);
+		}
+	}
 	ROUGHNESS = mix(1.0, mix(0.16, 0.6, from_space), water);
 	SPECULAR = mix(0.0, mix(0.55, 0.12, from_space), water); // soil has no glancing shine
 	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0 - water * (1.0 - from_space)); // only a nearby sea mirrors the sky

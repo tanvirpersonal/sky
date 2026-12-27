@@ -18,6 +18,10 @@ var _last_patch_normal: Vector3 = Vector3.ZERO
 var _patch_active: bool = false
 
 
+const TERRA_GROUND := "res://assets/textures/planet/1000047687.png"
+const TERRA_CLOUDY := "res://assets/textures/planet/1000047688.png"
+
+
 func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 	body = celestial_body
 	name = "Planet_" + body.id
@@ -42,6 +46,9 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		surface_mat.shader = load("res://assets/shaders/planet_surface.gdshader")
 		surface_mat.set_shader_parameter("grass_picture", load("res://assets/textures/T_Grass_Albedo.png"))
 		surface_mat.set_shader_parameter("planet_radius", body.radius)
+		if body.id == "terra" and ResourceLoader.exists(TERRA_GROUND):
+			surface_mat.set_shader_parameter("planet_map", load(TERRA_GROUND))
+			surface_mat.set_shader_parameter("has_map", true)
 		surface_mat.set_shader_parameter("haze_amount", 1.0 if body.has_atmosphere else 0.0)
 		surface_mat.set_shader_parameter("haze_color", body.atmo_color)
 		var terrain := PlanetLOD.new()
@@ -101,6 +108,10 @@ func _add_clouds() -> void:
 	shell.rings = 48
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://assets/shaders/planet_clouds.gdshader")
+	if ResourceLoader.exists(TERRA_GROUND) and ResourceLoader.exists(TERRA_CLOUDY):
+		mat.set_shader_parameter("clear_map", load(TERRA_GROUND))
+		mat.set_shader_parameter("cloudy_map", load(TERRA_CLOUDY))
+		mat.set_shader_parameter("has_map", true)
 	var node := MeshInstance3D.new()
 	node.name = "Clouds"
 	cloud_mat = mat

@@ -2,6 +2,10 @@ shader_type spatial;
 render_mode blend_mix, cull_disabled, depth_draw_never, shadows_disabled, unshaded, fog_disabled;
 
 uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+// painted clouds: whatever is whiter in the second picture than in the first
+uniform sampler2D clear_map : filter_linear_mipmap, repeat_enable, hint_default_black;
+uniform sampler2D cloudy_map : filter_linear_mipmap, repeat_enable, hint_default_black;
+uniform bool has_map = false;
 
 varying vec3 dir;
 varying vec3 world_dir;
@@ -31,11 +35,21 @@ float fbm(vec3 p) {
 }
 
 void fragment() {
-	vec3 p = dir * 9.0 + vec3(TIME * 0.0015, 0.0, 0.0);
-	p += vec3(noise(p * 0.8), noise(p * 0.8 + 4.0), noise(p * 0.8 + 9.0)) * 1.6; // swirls
-	float weather = smoothstep(0.35, 0.65, noise(dir * 3.0 + 2.0)); // some regions stay clear
-	float cover = smoothstep(0.50, 0.70, fbm(p)) * weather;
-	cover *= smoothstep(0.30, 0.75, fbm(dir * 90.0) + cover * 0.4); // broken puffy edges
+	float cover = 0.0;
+	if (has_map) {
+		vec2 at = vec2(atan(dir.x, dir.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(dir.z, -1.0, 1.0)) / 3.1415927);
+		vec3 a = textureLod(clear_map, at, 0.5).rgb;
+		vec3 b = textureLod(cloudy_map, at, 0.5).rgb;
+		float under = min(a.r, min(a.g, a.b));
+		float over = min(b.r, min(b.g, b.b));
+		cover = clamp((over - under - 0.04) / max(0.92 - under, 0.3), 0.0, 1.0);
+	} else {
+		vec3 p = dir * 9.0 + vec3(TIME * 0.0015, 0.0, 0.0);
+		p += vec3(noise(p * 0.8), noise(p * 0.8 + 4.0), noise(p * 0.8 + 9.0)) * 1.6; // swirls
+		float weather = smoothstep(0.35, 0.65, noise(dir * 3.0 + 2.0)); // some regions stay clear
+		cover = smoothstep(0.50, 0.70, fbm(p)) * weather;
+		cover *= smoothstep(0.30, 0.75, fbm(dir * 90.0) + cover * 0.4); // broken puffy edges
+	}
 	float sun = dot(world_dir, normalize(sun_dir));
 	float day = smoothstep(-0.2, 0.3, sun);
 	float dusk = exp(-pow(sun * 5.0, 2.0));
