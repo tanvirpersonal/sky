@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 36 of 38 done (94%)**
+**Progress: 37 of 38 done (97%)**
 
 | # | File | Status |
 |---|---|---|
@@ -40,7 +40,7 @@
 | 34 | assets/fonts/ShareTechMono.ttf (cockpit HUD) | Done |
 | 35 | assets/fonts/ShareTechMono-OFL.txt (cockpit HUD) | Done |
 | 36 | assets/fonts/ShareTechMono.ttf.import (cockpit HUD) | Done |
-| 37 | scripts/ui/hud_widgets.gd (cockpit HUD) | Todo |
+| 37 | scripts/ui/hud_widgets.gd (cockpit HUD) | Done |
 | 38 | scripts/flight/flight_controller.gd (cockpit HUD) | Todo |
 
 Resume: push the first Todo file, then mark it Done here.
