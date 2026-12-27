@@ -98,7 +98,13 @@ func get_terrain_height(n: Vector3) -> float:
 			h = lerpf(maxf(h, 0.0), 0.0, smooth_t)
 		else:
 			h = maxf(h, 0.0)
-	elif id == "luna":
+	elif id == "nehal":
+		# scattered islands and continents above a level sea, with soft hill ridges
+		h = maxf((h_raw - 0.02) * terrain_amp, 0.0)
+		if h > 12.0:
+			var hills: float = 1.0 - absf(_noise.get_noise_3d(u.x * 5.0 + 3.0, u.y * 5.0, u.z * 5.0))
+			h += pow(hills, 3.0) * 60.0 * clampf((h - 12.0) / 40.0, 0.0, 1.0)
+	elif id == "luna" or id == "laiba":
 		# Cratered lunar highlands & maria
 		var c: float = _crater_noise.get_noise_3d(u.x, u.y, u.z) # -1..0ish
 		var crater_bowl: float = clampf(c + 0.72, -0.4, 0.35)
@@ -170,6 +176,16 @@ func get_surface_color(n: Vector3, h: float) -> Color:
 		var rock: float = clampf((h - 70.0) / 70.0, 0.0, 1.0)
 		land = land.lerp(Color(0.34, 0.30, 0.26), rock)
 		return land.lerp(Color(0.93, 0.95, 0.97), clampf((h - 185.0) / 45.0, 0.0, 1.0))
+	elif id == "nehal":
+		var v := n.normalized()
+		var patch2: float = _noise.get_noise_3d(v.x * 8.0, v.y * 8.0, v.z * 8.0)
+		if h <= 0.6:
+			var depth2: float = clampf(-(_noise.get_noise_3d(v.x, v.y, v.z) - 0.02) * 3.5, 0.0, 1.0)
+			return Color(0.08, 0.34, 0.56).lerp(color_low, depth2)
+		if h < 4.0:
+			return Color(0.95, 0.78, 0.68) # rose sand
+		var soil := color_mid.lerp(color_high, clampf(patch2 * 3.0 + (h - 45.0) / 70.0, 0.0, 1.0))
+		return soil.lerp(color_peak, clampf((h - 105.0) / 50.0, 0.0, 1.0))
 	else:
 		var t2: float = clampf((h + terrain_amp * 0.6) / maxf(terrain_amp * 1.4, 1.0), 0.0, 1.0)
 		if t2 < 0.35:

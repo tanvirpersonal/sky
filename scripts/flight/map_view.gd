@@ -232,7 +232,7 @@ func focus_body(bid: String) -> void:
 		cam_dist = 820.0
 	elif bid == "terra":
 		cam_dist = 135.0
-	elif bid == "luna":
+	elif bid == "luna" or bid == "laiba":
 		cam_dist = 38.0
 	else:
 		cam_dist = 95.0

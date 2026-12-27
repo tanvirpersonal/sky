@@ -3,7 +3,7 @@ extends Node3D
 
 ## Builds procedural spherical 3D planetary meshes (Cube-Sphere with biome vertex colors
 ## + Atmosphere Fresnel shell + Sun Corona) AND a dynamic high-resolution LocalTerrainPatch
-## right under the rocket for crisp, tactile planetary landings on Terra, Luna, Ares, Veridia, and Cryon!
+## right under the rocket for crisp, tactile planetary landings on Terra, Luna, Ares, Veridia, Cryon, Nehal, and Laiba!
 
 var body: CelestialBody
 var sphere_mesh_inst: MeshInstance3D
@@ -25,8 +25,10 @@ const TERRA_CLOUDY := "res://assets/textures/planet/file_00000000d070920aab488d6
 const GROUND_PICTURES := {
 	"luna": "res://assets/textures/planet/1798375325128.jpg",
 	"ares": "res://assets/textures/planet/1798375554256.jpg",
-	"veridia": "res://assets/textures/planet/veridia.jpg",
-	"cryon": "res://assets/textures/planet/cryon.jpg",
+	"veridia": "res://assets/textures/planet/1798375776509.jpg",
+	"cryon": "res://assets/textures/planet/1798375960596.jpg",
+	"nehal": "res://assets/textures/planet/nehal.jpg",
+	"laiba": "res://assets/textures/planet/laiba.jpg",
 }
 
 
@@ -61,6 +63,8 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			surface_mat.set_shader_parameter("map_has_sea", body.has_ocean)
 			if body.id == "cryon":
 				surface_mat.set_shader_parameter("map_colour", 0.52) # ice is bright; keep its cracks visible
+			if body.id == "nehal":
+				surface_mat.set_shader_parameter("map_colour", 0.7)
 			if body.id == "veridia":
 				# teal sea and violet land: water is where green beats red, not blue
 				surface_mat.set_shader_parameter("sea_key", Vector3(-1.0, 1.0, 0.0))

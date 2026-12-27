@@ -1,12 +1,14 @@
 class_name SolarSystem
 extends RefCounted
 
-## Complete Star System containing Solis (Sun) + 5 playable worlds:
+## Complete Star System containing Solis (Sun) + 7 playable worlds:
 ##   1. Terra   — Home launch world (12 km radius, 9.81 m/s^2, blue atmosphere & oceans)
 ##   2. Luna    — Terra's cratered moon (3.2 km radius, 2.4 m/s^2, vacuum landing)
 ##   3. Veridia — Inner emerald/violet world (9.5 km radius, 11.2 m/s^2, thick atmosphere)
 ##   4. Ares    — Rusty red desert planet (8.2 km radius, 4.2 m/s^2, thin orange atmosphere)
 ##   5. Cryon   — Outer crystalline ice world (5.0 km radius, 3.0 m/s^2, icy haze)
+##   6. Nehal   — Outermost golden island world (10 km radius, 8.4 m/s^2, rose sky & blue sea)
+##   7. Laiba   — Nehal's pearl-pink moon (2.6 km radius, 1.8 m/s^2, vacuum landing)
 
 var bodies: Dictionary = {} # id -> CelestialBody
 var body_order: Array[String] = []
@@ -188,6 +190,64 @@ func _build_system() -> void:
 	cry.noise_seed = 999
 	cry.setup_noise()
 	_add(cry)
+
+	# 6. Nehal — Golden Island World
+	var neh := CelestialBody.new()
+	neh.id = "nehal"
+	neh.display_name = "Nehal"
+	neh.subtitle = "Golden Island World"
+	neh.parent_id = "solis"
+	neh.orbit_radius = 760000.0
+	neh.orbit_angle_0 = 1.35
+	neh.radius = 10000.0
+	neh.gravity_surface = 8.4
+	neh.soi_radius = 78000.0
+	neh.rotation_speed = 0.0004
+	neh.has_atmosphere = true
+	neh.atmo_height = 3200.0
+	neh.atmo_scale_height = 680.0
+	neh.atmo_density_sl = 1.05
+	neh.atmo_color = Color(1.00, 0.64, 0.70)
+	neh.sky_zenith_color = Color(0.20, 0.16, 0.42)
+	neh.sky_horizon_color = Color(0.98, 0.70, 0.66)
+	neh.terrain_amp = 175.0
+	neh.terrain_freq = 2.7
+	neh.has_ocean = true
+	neh.color_low = Color(0.04, 0.12, 0.34)
+	neh.color_mid = Color(0.80, 0.62, 0.22)
+	neh.color_high = Color(0.62, 0.32, 0.22)
+	neh.color_peak = Color(0.98, 0.90, 0.86)
+	neh.map_color = Color(1.00, 0.76, 0.36)
+	neh.science_multiplier = 4.0
+	neh.noise_seed = 1507
+	neh.setup_noise()
+	_add(neh)
+
+	# 7. Laiba — Nehal's Pearl Moon
+	var lai := CelestialBody.new()
+	lai.id = "laiba"
+	lai.display_name = "Laiba"
+	lai.subtitle = "Nehal's Pearl Moon"
+	lai.parent_id = "nehal"
+	lai.orbit_radius = 38000.0
+	lai.orbit_angle_0 = 2.4
+	lai.radius = 2600.0
+	lai.gravity_surface = 1.8
+	lai.soi_radius = 11000.0
+	lai.rotation_speed = 0.0002
+	lai.has_atmosphere = false
+	lai.atmo_height = 0.0
+	lai.terrain_amp = 90.0
+	lai.terrain_freq = 3.8
+	lai.color_low = Color(0.46, 0.36, 0.44)
+	lai.color_mid = Color(0.72, 0.60, 0.66)
+	lai.color_high = Color(0.88, 0.78, 0.80)
+	lai.color_peak = Color(0.98, 0.94, 0.92)
+	lai.map_color = Color(0.96, 0.78, 0.86)
+	lai.science_multiplier = 4.5
+	lai.noise_seed = 2711
+	lai.setup_noise()
+	_add(lai)
 
 	# Compute true Keplerian angular orbital speeds w = sqrt(mu_parent / r^3)
 	for bid in body_order:
