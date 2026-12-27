@@ -120,12 +120,9 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 	sm.rings = 64
 	var globe := MeshInstance3D.new()
 	if b.is_star:
-		var sun_mat := StandardMaterial3D.new()
-		sun_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		sun_mat.albedo_color = b.map_color
-		sun_mat.emission_enabled = true
-		sun_mat.emission = Color(1.0, 0.86, 0.35)
-		sun_mat.emission_energy_multiplier = 2.0
+		var sun_mat := ShaderMaterial.new()
+		sun_mat.shader = load("res://assets/shaders/sun_corona.gdshader")
+		sun_mat.set_shader_parameter("surface", load("res://assets/textures/planet/sun.jpg"))
 		globe.mesh = sm
 		globe.material_override = sun_mat
 		return globe

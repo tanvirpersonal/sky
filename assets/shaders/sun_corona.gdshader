@@ -1,12 +1,16 @@
 shader_type spatial;
 render_mode unshaded;
 
-uniform vec4 core_color : source_color = vec4(1.0, 0.96, 0.78, 1.0);
-uniform vec4 limb_color : source_color = vec4(1.0, 0.52, 0.10, 1.0);
+uniform sampler2D surface : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform vec4 limb_color : source_color = vec4(0.85, 0.25, 0.02, 1.0);
+uniform float brightness = 1.15;
 
 void fragment() {
+	// slow boiling: the picture is nudged a little over time
+	vec2 flow = vec2(sin(UV.y * 90.0 + TIME * 0.35), cos(UV.x * 140.0 + TIME * 0.3)) * 0.0012;
+	vec3 col = texture(surface, UV + flow * sin(UV.y * PI)).rgb;
 	float ndv = clamp(dot(normalize(NORMAL), normalize(VIEW)), 0.0, 1.0);
-	float pulse = 0.5 + 0.5 * sin(TIME * 1.4 + VERTEX.x * 0.001 + VERTEX.y * 0.001);
-	vec3 col = mix(limb_color.rgb, core_color.rgb, pow(ndv, 0.55));
-	ALBEDO = col * (1.85 + 0.2 * pulse);
+	// darker and redder toward the edge, as on the real Sun
+	col = mix(col * limb_color.rgb, col, pow(ndv, 0.45));
+	ALBEDO = col * brightness;
 }

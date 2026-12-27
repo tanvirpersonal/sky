@@ -50,6 +50,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		sphere_mesh_inst.mesh = sm
 		var sun_mat := ShaderMaterial.new()
 		sun_mat.shader = load("res://assets/shaders/sun_corona.gdshader")
+		sun_mat.set_shader_parameter("surface", load("res://assets/textures/planet/sun.jpg"))
 		sphere_mesh_inst.material_override = sun_mat
 	else:
 		surface_mat = ShaderMaterial.new()
