@@ -143,7 +143,7 @@ func _setup_lighting_and_sky() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.glow_enabled = true
 	env.glow_intensity = 0.55
-	env.glow_bloom = 0.18
+	env.glow_bloom = 0.02
 	world_env.environment = env
 	add_child(world_env)
 
