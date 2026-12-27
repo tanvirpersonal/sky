@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 23 of 26 done (88%)**
+**Progress: 24 of 26 done (92%)**
 
 | # | File | Status |
 |---|---|---|
@@ -27,7 +27,7 @@
 | 21 | assets/shaders/planet_surface.gdshader (textures) | Done |
 | 22 | scripts/solar/planet_renderer.gd (textures) | Done |
 | 23 | scripts/solar/planet_lod.gd (textures) | Done |
-| 24 | assets/shaders/hull_detail.gdshader (textures) | Todo |
+| 24 | assets/shaders/hull_detail.gdshader (textures) | Done |
 | 25 | scripts/data/hull_detail.gd (textures) | Todo |
 | 26 | scripts/data/part_catalog.gd (textures) | Todo |
 
