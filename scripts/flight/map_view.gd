@@ -35,7 +35,7 @@ func setup(solar_system: SolarSystem) -> void:
 	map_camera.name = "MapCamera"
 	map_camera.fov = 52.0
 	map_camera.near = 0.2
-	map_camera.far = 6000.0
+	map_camera.far = 2.0e7
 	add_child(map_camera)
 
 	# Build each celestial body icon + orbit ring + faint SOI halo
@@ -74,7 +74,8 @@ func setup(solar_system: SolarSystem) -> void:
 	for bid in solar.body_order:
 		var b: CelestialBody = solar.bodies[bid]
 		if b.parent_id != "" and body_nodes.has(b.parent_id):
-			var orbit_ring := _make_circle_mesh(b.orbit_radius * MAP_SCALE, Color(b.map_color.r, b.map_color.g, b.map_color.b, 0.55), 128)
+			var orbit_ring := _make_circle_mesh(b.orbit_radius * MAP_SCALE, Color(b.map_color.r, b.map_color.g, b.map_color.b, 0.55),
+					1440 if b.parent_id == "solis" else 128)
 			body_nodes[b.parent_id].add_child(orbit_ring)
 
 	# Rocket Marker (bright pulsing cyan octahedron/sphere)
@@ -126,8 +127,12 @@ func _shrink_far_bodies(focus_id: String) -> void:
 		var far: bool = centre.id != "solis" and bid != centre.id and b.parent_id != centre.id
 		# moons of far planets cannot be made out at all
 		node.visible = not (far and not b.is_star and b.parent_id != "solis")
+		if centre.id == "solis" and not b.is_star and b.parent_id != "solis":
+			node.visible = false  # moons would sit on top of their planets at this distance
 		var r_vis: float = maxf(b.radius * MAP_SCALE, 2.2)
 		var shown := r_vis
+		if centre.id == "solis" and not b.is_star:
+			shown = maxf(r_vis, map_camera.position.distance_to(node.position) * 0.004)
 		if far:
 			var away := map_camera.position.distance_to(node.position)
 			shown = minf(r_vis, away * (0.008 if b.is_star else 0.0022))
@@ -257,13 +262,13 @@ func set_active(enable: bool) -> void:
 func focus_body(bid: String) -> void:
 	focus_body_id = bid
 	if bid == "solis":
-		cam_dist = 820.0
-	elif bid == "terra":
-		cam_dist = 135.0
+		cam_dist = 1.1e6
+	elif bid == "terra" or bid == "nehal":
+		cam_dist = 560.0
 	elif bid == "luna" or bid == "laiba":
-		cam_dist = 38.0
+		cam_dist = 60.0
 	else:
-		cam_dist = 95.0
+		cam_dist = 160.0
 
 
 func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
@@ -271,24 +276,31 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 	if not active:
 		return
 
-	# Position all bodies at MAP_SCALE
+	# Everything is placed relative to what is being looked at, and the camera range follows
+	# the zoom, so the same code works 30 km from a moon and a billion metres from the sun.
+	var origin: PackedFloat64Array = ship_pos_d
+	if focus_body_id != "ship" and solar.bodies.has(focus_body_id):
+		origin = solar.bodies[focus_body_id].pos_d
+	map_camera.near = maxf(cam_dist * 0.002, 0.2)
+	map_camera.far = cam_dist * 30.0 + 4000.0
+
 	for bid in solar.body_order:
 		var b: CelestialBody = solar.bodies[bid]
 		var node: Node3D = body_nodes[bid]
-		node.position = OrbitalMath.to_vec3(b.pos_d) * MAP_SCALE
+		node.position = OrbitalMath.to_vec3(OrbitalMath.sub64(b.pos_d, origin)) * MAP_SCALE
 		if _lit_mats.has(bid):
 			var to_sun := OrbitalMath.to_vec3(solar.bodies["solis"].pos_d) - OrbitalMath.to_vec3(b.pos_d)
 			for m: ShaderMaterial in _lit_mats[bid]:
 				m.set_shader_parameter("sun_dir", to_sun.normalized())
 
-	var ship_map_pos := OrbitalMath.to_vec3(ship_pos_d) * MAP_SCALE
+	var ship_map_pos := OrbitalMath.to_vec3(OrbitalMath.sub64(ship_pos_d, origin)) * MAP_SCALE
 	ship_marker.position = ship_map_pos
 	var marker_sc: float = clampf(cam_dist * 0.0085, 0.65, 9.0)
 	ship_marker.scale = Vector3(marker_sc, marker_sc, marker_sc)
 
 	if target_body != null:
 		target_ring.visible = true
-		target_ring.position = OrbitalMath.to_vec3(target_body.pos_d) * MAP_SCALE
+		target_ring.position = OrbitalMath.to_vec3(OrbitalMath.sub64(target_body.pos_d, origin)) * MAP_SCALE
 		var tr_sc: float = maxf(target_body.radius * MAP_SCALE * 1.65, cam_dist * 0.03) / 16.0
 		target_ring.scale = Vector3(tr_sc, tr_sc, tr_sc)
 	else:
@@ -296,7 +308,7 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 
 	# Redraw live Keplerian predicted trajectory
 	_orbit_im.clear_surfaces()
-	var dom_pos := OrbitalMath.to_vec3(dominant.pos_d) * MAP_SCALE
+	var dom_pos := OrbitalMath.to_vec3(OrbitalMath.sub64(dominant.pos_d, origin)) * MAP_SCALE
 	var pts := OrbitalMath.sample_orbit_points(orb, dominant.soi_radius, dominant.radius, 96)
 	if pts.size() >= 2:
 		_orbit_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
