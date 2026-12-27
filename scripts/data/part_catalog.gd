@@ -80,6 +80,7 @@ func _get_variant_material(variant_id: String) -> StandardMaterial3D:
 	for vt in VARIANT_THEMES:
 		if vt["id"] == variant_id:
 			var mat := StandardMaterial3D.new()
+			mat.resource_name = variant_id
 			mat.albedo_color = vt["color"]
 			mat.metallic = float(vt["metallic"])
 			mat.roughness = float(vt["roughness"])
