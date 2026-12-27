@@ -115,6 +115,15 @@ func _ready() -> void:
 	_show_toast("On Terra Launchpad! Hold [Shift] or press [Z] for Full Throttle, then press [SPACE] to Launch!")
 
 
+# the first picture in assets/textures/sky, whatever its file name
+func _space_picture() -> Texture2D:
+	var dir := "res://assets/textures/sky/"
+	for f in ResourceLoader.list_directory(dir):
+		if f.get_extension().to_lower() in ["jpg", "jpeg", "png", "webp"]:
+			return load(dir + f)
+	return null
+
+
 func _setup_lighting_and_sky() -> void:
 	world_env = WorldEnvironment.new()
 	var env := Environment.new()
@@ -122,6 +131,10 @@ func _setup_lighting_and_sky() -> void:
 	var sky := Sky.new()
 	sky_mat = ShaderMaterial.new()
 	sky_mat.shader = load("res://assets/shaders/starfield_sky.gdshader")
+	var panorama := _space_picture()
+	if panorama:
+		sky_mat.set_shader_parameter("space_map", panorama)
+		sky_mat.set_shader_parameter("has_space_map", true)
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR

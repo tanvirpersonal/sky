@@ -5,6 +5,9 @@ uniform vec3 sun_dir = vec3(0.7, 0.5, 0.5);
 uniform vec3 sky_zenith : source_color = vec3(0.06, 0.22, 0.56);
 uniform vec3 sky_horizon : source_color = vec3(0.56, 0.78, 0.98);
 uniform float atmo_blend = 1.0; // 1.0 = sea level atmosphere, 0.0 = deep space
+// painted panorama of the star sky; no mipmaps, so there is no seam where the picture wraps
+uniform sampler2D space_map : source_color, filter_linear, repeat_enable;
+uniform bool has_space_map = false;
 
 float hash31(vec3 p) {
 	p = fract(p * vec3(443.8975, 397.2973, 491.1871));
@@ -22,6 +25,14 @@ void sky() {
 	float gal = exp(-pow(abs(dot(dir, normalize(vec3(0.32, 0.88, -0.35)))), 1.5) * 9.0);
 	space_col += vec3(0.028, 0.036, 0.068) * gal;
 
+	// with a panorama the drawn stars stay, fainter, to keep pin-sharp points on top
+	float star_gain = 1.0;
+	if (has_space_map) {
+		vec2 at = vec2(atan(dir.x, -dir.z) / TAU + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / PI);
+		space_col = pow(texture(space_map, at).rgb, vec3(1.15)) * 0.7;
+		star_gain = 0.45;
+	}
+
 	// Sharp round pinpoint stars (two parallax densities)
 	vec3 p1 = dir * 130.0;
 	vec3 c1 = floor(p1);
@@ -32,7 +43,7 @@ void sky() {
 		float d1 = length(f1 - jit);
 		float star1 = smoothstep(0.16, 0.02, d1) * ((r1 - 0.94) / 0.06);
 		vec3 tint1 = mix(vec3(0.76, 0.88, 1.0), vec3(1.0, 0.90, 0.72), fract(r1 * 137.0));
-		space_col += tint1 * star1 * 1.55;
+		space_col += tint1 * star1 * 1.55 * star_gain;
 	}
 	vec3 p2 = dir * 58.0;
 	vec3 c2 = floor(p2);
@@ -42,7 +53,7 @@ void sky() {
 		vec3 jit2 = (vec3(fract(r2 * 23.1), fract(r2 * 61.9), fract(r2 * 97.3)) - 0.5) * 0.5;
 		float d2 = length(f2 - jit2);
 		float star2 = smoothstep(0.14, 0.015, d2) * ((r2 - 0.975) / 0.025);
-		space_col += vec3(1.0, 0.97, 0.92) * star2 * 2.1;
+		space_col += vec3(1.0, 0.97, 0.92) * star2 * 2.1 * star_gain;
 	}
 
 	// Atmospheric sky gradient modulated by sun elevation
