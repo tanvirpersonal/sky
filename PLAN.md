@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 33 of 33 done (100%)**
+**Progress: 33 of 38 done (86%)**
 
 | # | File | Status |
 |---|---|---|
@@ -37,5 +37,10 @@
 | 31 | assets/shaders/navball.gdshader (navball) | Done |
 | 32 | scripts/ui/navball.gd (navball) | Done |
 | 33 | scripts/flight/flight_controller.gd (navball) | Done |
+| 34 | assets/fonts/ShareTechMono.ttf (cockpit HUD) | Todo |
+| 35 | assets/fonts/ShareTechMono-OFL.txt (cockpit HUD) | Todo |
+| 36 | assets/fonts/ShareTechMono.ttf.import (cockpit HUD) | Todo |
+| 37 | scripts/ui/hud_widgets.gd (cockpit HUD) | Todo |
+| 38 | scripts/flight/flight_controller.gd (cockpit HUD) | Todo |
 
 Resume: push the first Todo file, then mark it Done here.
