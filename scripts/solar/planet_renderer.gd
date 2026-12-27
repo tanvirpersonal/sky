@@ -26,6 +26,7 @@ const GROUND_PICTURES := {
 	"luna": "res://assets/textures/planet/1798375325128.jpg",
 	"ares": "res://assets/textures/planet/1798375554256.jpg",
 	"veridia": "res://assets/textures/planet/veridia.jpg",
+	"cryon": "res://assets/textures/planet/cryon.jpg",
 }
 
 
@@ -58,6 +59,8 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			surface_mat.set_shader_parameter("planet_map", load(other))
 			surface_mat.set_shader_parameter("has_map", true)
 			surface_mat.set_shader_parameter("map_has_sea", body.has_ocean)
+			if body.id == "cryon":
+				surface_mat.set_shader_parameter("map_colour", 0.52) # ice is bright; keep its cracks visible
 			if body.id == "veridia":
 				# teal sea and violet land: water is where green beats red, not blue
 				surface_mat.set_shader_parameter("sea_key", Vector3(-1.0, 1.0, 0.0))
@@ -69,7 +72,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			if ResourceLoader.exists(TERRA_CLOUDY):
 				surface_mat.set_shader_parameter("cloud_picture", load(TERRA_CLOUDY))
 				surface_mat.set_shader_parameter("has_clouds", true)
-		surface_mat.set_shader_parameter("haze_amount", (0.45 if body.id == "veridia" else 1.0) if body.has_atmosphere else 0.0)
+		surface_mat.set_shader_parameter("haze_amount", (0.45 if body.id in ["veridia", "cryon"] else 1.0) if body.has_atmosphere else 0.0)
 		surface_mat.set_shader_parameter("haze_color", body.atmo_color)
 		var terrain := PlanetLOD.new()
 		terrain.name = "Terrain"
@@ -93,8 +96,8 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			atmo_mat.set_shader_parameter("atmo_color", body.atmo_color)
 			atmo_mat.set_shader_parameter("planet_radius", body.radius)
 			atmo_mat.set_shader_parameter("shell_radius", atmo_r)
-			# Veridia's bright green air would wash out the ground below
-			atmo_mat.set_shader_parameter("intensity", 0.55 if body.id == "veridia" else 1.0)
+			# bright green or icy air would wash out the ground below
+			atmo_mat.set_shader_parameter("intensity", 0.55 if body.id in ["veridia", "cryon"] else 1.0)
 			atmo_mat.render_priority = 1  # always after the clouds; they share a centre and would swap
 			atmo_mesh_inst.material_override = atmo_mat
 			add_child(atmo_mesh_inst)
