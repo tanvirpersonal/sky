@@ -29,8 +29,14 @@ void sky() {
 	float star_gain = 1.0;
 	if (has_space_map) {
 		vec2 at = vec2(atan(dir.x, -dir.z) / TAU + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / PI);
-		space_col = pow(texture(space_map, at).rgb, vec3(1.15)) * 0.7;
-		star_gain = 0.45;
+		// soften the picture's grain for the dust, push faint noise to black,
+		// and keep only its bright stars sharp
+		vec2 px = 0.55 / vec2(textureSize(space_map, 0));
+		vec3 soft = (texture(space_map, at + px).rgb + texture(space_map, at - px).rgb
+				+ texture(space_map, at + vec2(px.x, -px.y)).rgb + texture(space_map, at - vec2(px.x, -px.y)).rgb) * 0.25;
+		vec3 sharp = texture(space_map, at).rgb;
+		space_col = pow(soft, vec3(1.45)) * 0.75 + max(sharp - vec3(0.22), vec3(0.0)) * 0.8;
+		star_gain = 0.0;
 	}
 
 	// Sharp round pinpoint stars (two parallax densities)

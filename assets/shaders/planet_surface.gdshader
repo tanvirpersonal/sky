@@ -24,6 +24,10 @@ varying vec3 world_normal;
 
 void vertex() {
 	planet_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - planet_center;
+	// a flattened triangle has no normal, which turns into a glaring white blot: use "up" there
+	if (!(dot(NORMAL, NORMAL) > 0.25)) {
+		NORMAL = normalize(inverse(mat3(MODEL_MATRIX)) * planet_pos);
+	}
 	world_normal = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
 }
 
@@ -39,6 +43,7 @@ float detail(vec3 p, float cell, float px) {
 }
 
 void fragment() {
+	vec4 tint = clamp(COLOR, vec4(0.0), vec4(1.0));
 	float px = max(length(fwidth(planet_pos)), 0.001);
 	float big = detail(planet_pos, 420.0, px);
 	float mid = detail(planet_pos + 31.0, 75.0, px);
@@ -46,18 +51,18 @@ void fragment() {
 	float fine = detail(planet_pos, 2.2, px) + detail(planet_pos, 0.5, px) * 0.7;
 
 	// a soft shore, broken up so it does not follow the triangles
-	float shore = COLOR.a + (big + mid) * 1.6 * COLOR.a * (1.0 - COLOR.a);
+	float shore = tint.a + (big + mid) * 1.6 * tint.a * (1.0 - tint.a);
 	float water = 1.0 - smoothstep(0.05, 0.95, shore);
 	// from high up the sea must not mirror the sky: flat triangles would flash as bright patches
 	float camera_height = max(length(CAMERA_POSITION_WORLD - planet_center) - planet_radius, 0.0);
 	float from_space = smoothstep(800.0, 5000.0, camera_height);
 
 	// vertex colours are picked by eye (sRGB); the lighting needs them linear or everything washes out
-	vec3 base = pow(COLOR.rgb, vec3(1.75));
+	vec3 base = pow(max(tint.rgb, vec3(0.0)), vec3(1.75)); // edge smoothing can dip below zero
 
 	// land: patches of darker and dryer ground, grain underfoot, rock where it is steep
 	vec3 land = base * (1.0 + big * 0.4 + mid * 0.22 + small * 0.3 + fine * 0.7);
-	float greenness = clamp((COLOR.g - max(COLOR.r, COLOR.b)) * 9.0, 0.0, 1.0);
+	float greenness = clamp((tint.g - max(tint.r, tint.b)) * 9.0, 0.0, 1.0);
 	// close to the ground, green land shows real grass and soil
 	float near = (1.0 - smoothstep(0.08, 0.7, px)) * greenness;
 	if (near > 0.0) {
@@ -93,7 +98,7 @@ void fragment() {
 	land = mix(land, land * vec3(1.55, 1.12, 0.75), dry * greenness * 0.75);
 	vec3 up = normalize(planet_pos);
 	float slope = 1.0 - clamp(dot(normalize(world_normal), up), 0.0, 1.0);
-	float rock = smoothstep(0.10, 0.28, slope + small * 0.18) * (1.0 - smoothstep(0.6, 0.8, COLOR.g));
+	float rock = smoothstep(0.10, 0.28, slope + small * 0.18) * (1.0 - smoothstep(0.6, 0.8, tint.g));
 	land = mix(land, vec3(0.17, 0.15, 0.13) * (1.0 + small + fine), rock);
 
 	// sea: deeper in places, with small waves that catch the sun
@@ -166,4 +171,14 @@ void fragment() {
 	ALBEDO *= (1.0 - haze) * night;
 	SPECULAR *= (1.0 - haze) * night;
 	EMISSION = mix(haze_color, vec3(0.72, 0.84, 1.0), grazing) * haze * day * 0.7;
+	// along very thin slivers every blended value can come out broken (not a number), and the
+	// glow then blows that into a glaring white blot: give such pixels plain safe values
+	if (any(isnan(COLOR))) {
+		ALBEDO = vec3(0.02, 0.06, 0.14);
+		EMISSION = vec3(0.0);
+		NORMAL = vec3(0.0, 0.0, 1.0);
+		ROUGHNESS = 1.0;
+		SPECULAR = 0.0;
+		RADIANCE = vec4(0.0, 0.0, 0.0, 1.0);
+	}
 }

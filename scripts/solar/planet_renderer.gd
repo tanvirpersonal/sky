@@ -105,7 +105,9 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			atmo_mat.set_shader_parameter("planet_radius", body.radius)
 			atmo_mat.set_shader_parameter("shell_radius", atmo_r)
 			# bright coloured or icy air would wash out the ground below
-			atmo_mat.set_shader_parameter("intensity", 0.55 if body.id in ["veridia", "cryon", "nehal"] else 1.0)
+			# Forward+ adds light in linear space, which makes the same air look far thicker
+			var gain := 1.0 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 0.45
+			atmo_mat.set_shader_parameter("intensity", gain * (0.55 if body.id in ["veridia", "cryon", "nehal"] else 1.0))
 			atmo_mat.render_priority = 1  # always after the clouds; they share a centre and would swap
 			atmo_mesh_inst.material_override = atmo_mat
 			add_child(atmo_mesh_inst)
