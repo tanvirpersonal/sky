@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 31 of 33 done (93%)**
+**Progress: 32 of 33 done (96%)**
 
 | # | File | Status |
 |---|---|---|
@@ -35,7 +35,7 @@
 | 29 | assets/textures/hud/navball_ball.png (navball) | Done |
 | 30 | assets/textures/hud/navball_ball.png.import (navball) | Done |
 | 31 | assets/shaders/navball.gdshader (navball) | Done |
-| 32 | scripts/ui/navball.gd (navball) | Todo |
+| 32 | scripts/ui/navball.gd (navball) | Done |
 | 33 | scripts/flight/flight_controller.gd (navball) | Todo |
 
 Resume: push the first Todo file, then mark it Done here.
