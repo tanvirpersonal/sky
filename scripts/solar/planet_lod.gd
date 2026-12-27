@@ -3,10 +3,11 @@ extends Node3D
 # KSP-style terrain: a cube-sphere quadtree. Chunks split as the camera comes close and merge
 # again as it leaves. Only a couple are built per frame, so a slow PC never stalls.
 
-const CELLS := 16             # quads along one chunk edge
+const CELLS := 24             # quads along one chunk edge
+const ROOT_CELLS := 48        # the six whole faces seen from space: as fine as the first split
 const SPLIT := 2.2            # split while the camera is closer than chunk size x this
 const MIN_CHUNK := 170.0      # metres: the finest chunk (about 10 m per quad)
-const BUILDS_PER_FRAME := 2
+const BUILDS_PER_FRAME := 1
 const FACES := [
 	[Vector3.UP, Vector3.RIGHT, Vector3.BACK], [Vector3.DOWN, Vector3.RIGHT, Vector3.FORWARD],
 	[Vector3.RIGHT, Vector3.FORWARD, Vector3.UP], [Vector3.LEFT, Vector3.BACK, Vector3.UP],
@@ -106,8 +107,9 @@ func _chunk(face: int, from: Vector2, span: float) -> Chunk:
 
 func _build(c: Chunk) -> void:
 	# one extra ring of samples, so the light matches across chunk borders
-	var n := CELLS + 3
-	var step := c.span / CELLS
+	var cells := ROOT_CELLS if c.span >= 2.0 else CELLS
+	var n := cells + 3
+	var step := c.span / cells
 	var centre := c.dir * body.radius
 	var pos := PackedVector3Array()
 	var col := PackedColorArray()
@@ -127,7 +129,7 @@ func _build(c: Chunk) -> void:
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
 	var index := PackedInt32Array()
-	var side := CELLS + 1
+	var side := cells + 1
 	for j in side:
 		for i in side:
 			var at := (j + 1) * n + i + 1
@@ -137,21 +139,21 @@ func _build(c: Chunk) -> void:
 			verts.append(pos[at])
 			norms.append(normal)
 			cols.append(col[at])
-	for j in CELLS:
-		for i in CELLS:
+	for j in cells:
+		for i in cells:
 			var a := j * side + i
 			_triangle(index, verts, centre, a, a + 1, a + side)
 			_triangle(index, verts, centre, a + 1, a + side + 1, a + side)
 	# skirts hang from the four edges and hide the cracks between different detail levels
 	var drop := c.size * 0.03
-	for edge in [[0, 1], [side * CELLS, 1], [0, side], [CELLS, side]]:
+	for edge in [[0, 1], [side * cells, 1], [0, side], [cells, side]]:
 		var base := verts.size()
 		for k in side:
 			var top: int = edge[0] + edge[1] * k
-			verts.append(verts[top] - c.dir * drop)
+			verts.append(verts[top] - (verts[top] + centre).normalized() * drop) # straight down
 			norms.append(norms[top])
 			cols.append(cols[top])
-		for k in CELLS:
+		for k in cells:
 			var a: int = edge[0] + edge[1] * k
 			var b: int = edge[0] + edge[1] * (k + 1)
 			index.append_array([a, b, base + k, b, base + k + 1, base + k])

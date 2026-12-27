@@ -67,6 +67,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			atmo_mat.set_shader_parameter("planet_radius", body.radius)
 			atmo_mat.set_shader_parameter("shell_radius", atmo_r)
 			atmo_mat.set_shader_parameter("intensity", 1.0)
+			atmo_mat.render_priority = 1  # always after the clouds; they share a centre and would swap
 			atmo_mesh_inst.material_override = atmo_mat
 			add_child(atmo_mesh_inst)
 

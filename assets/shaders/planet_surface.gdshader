@@ -28,12 +28,18 @@ float detail(vec3 p, float cell, float px) {
 }
 
 void fragment() {
-	float water = 1.0 - smoothstep(0.35, 0.65, COLOR.a);
 	float px = max(length(fwidth(planet_pos)), 0.001);
 	float big = detail(planet_pos, 420.0, px);
 	float mid = detail(planet_pos + 31.0, 75.0, px);
 	float small = detail(planet_pos, 13.0, px);
 	float fine = detail(planet_pos, 2.2, px) + detail(planet_pos, 0.5, px) * 0.7;
+
+	// a soft shore, broken up so it does not follow the triangles
+	float shore = COLOR.a + (big + mid) * 1.6 * COLOR.a * (1.0 - COLOR.a);
+	float water = 1.0 - smoothstep(0.05, 0.95, shore);
+	// from high up the sea must not mirror the sky: flat triangles would flash as bright patches
+	float camera_height = max(length(CAMERA_POSITION_WORLD - planet_center) - planet_radius, 0.0);
+	float from_space = smoothstep(800.0, 5000.0, camera_height);
 
 	// vertex colours are picked by eye (sRGB); the lighting needs them linear or everything washes out
 	vec3 base = pow(COLOR.rgb, vec3(1.75));
@@ -68,16 +74,17 @@ void fragment() {
 	// sea: deeper in places, with small waves that catch the sun
 	vec3 sea = base * (1.0 + big * 0.35 + mid * 0.2);
 	ALBEDO = mix(land, sea, water);
-	ROUGHNESS = mix(1.0, 0.16, water);
-	SPECULAR = mix(0.0, 0.55, water); // soil has no glancing shine
-	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0 - water); // only the sea mirrors the sky
+	ROUGHNESS = mix(1.0, mix(0.16, 0.6, from_space), water);
+	SPECULAR = mix(0.0, mix(0.55, 0.12, from_space), water); // soil has no glancing shine
+	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0 - water * (1.0 - from_space)); // only a nearby sea mirrors the sky
+	// the sea is level: without this the slope of the shore tilts whole triangles into mirrors
+	NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(up, 0.0)).xyz, water));
 	float ripple = (1.0 - smoothstep(1.0, 6.0, px)) * water;
 	vec3 wave = vec3(noise(planet_pos / 7.0 + TIME * 0.25), noise(planet_pos / 7.0 + 19.0 - TIME * 0.2),
 			noise(planet_pos / 7.0 + 47.0 + TIME * 0.22)) - 0.5;
 	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wave, 0.0)).xyz * 0.35 * ripple);
 
 	// haze: the further the eye looks through low air, the bluer and paler the ground
-	float camera_height = max(length(CAMERA_POSITION_WORLD - planet_center) - planet_radius, 0.0);
 	vec3 to_eye = CAMERA_POSITION_WORLD - (planet_center + planet_pos);
 	float dist = length(to_eye);
 	float steep = max(abs(dot(to_eye / dist, up)), 0.12);
