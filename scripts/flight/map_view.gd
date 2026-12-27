@@ -18,6 +18,7 @@ var cam_pitch: float = -0.58
 var cam_dist: float = 160.0
 
 var body_nodes: Dictionary = {} # id -> Node3D
+var _lit_mats: Dictionary = {}  # id -> materials that need the sun direction
 var ship_marker: MeshInstance3D
 var target_ring: MeshInstance3D
 var ship_orbit_line: MeshInstance3D
@@ -44,24 +45,9 @@ func setup(solar_system: SolarSystem) -> void:
 		holder.name = "MapBody_" + bid
 		add_child(holder)
 
-		var sph := MeshInstance3D.new()
-		var sm := SphereMesh.new()
 		# Slightly exaggerated radius when zoomed out so planets are easy to see, accurate scale close up
 		var r_vis: float = maxf(b.radius * MAP_SCALE, 2.2)
-		sm.radius = r_vis
-		sm.height = r_vis * 2.0
-		sm.radial_segments = 24
-		sm.rings = 12
-		sph.mesh = sm
-		var mat := StandardMaterial3D.new()
-		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-		mat.albedo_color = b.map_color
-		if b.is_star:
-			mat.emission_enabled = true
-			mat.emission = Color(1.0, 0.86, 0.35)
-			mat.emission_energy_multiplier = 2.0
-		sph.material_override = mat
-		holder.add_child(sph)
+		holder.add_child(_make_globe(b, r_vis))
 
 		# 3D floating name label above each planet!
 		var lbl := Label3D.new()
@@ -123,6 +109,66 @@ func setup(solar_system: SolarSystem) -> void:
 	pe_marker = _make_marker_dot("PE", Color(1.0, 0.72, 0.22))
 	add_child(ap_marker)
 	add_child(pe_marker)
+
+
+# A lit, coloured globe for the chart; the sun itself just glows
+func _make_globe(b: CelestialBody, r: float) -> Node3D:
+	var sm := SphereMesh.new()
+	sm.radius = r
+	sm.height = r * 2.0
+	sm.radial_segments = 96
+	sm.rings = 64
+	var globe := MeshInstance3D.new()
+	if b.is_star:
+		var sun_mat := StandardMaterial3D.new()
+		sun_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		sun_mat.albedo_color = b.map_color
+		sun_mat.emission_enabled = true
+		sun_mat.emission = Color(1.0, 0.86, 0.35)
+		sun_mat.emission_energy_multiplier = 2.0
+		globe.mesh = sm
+		globe.material_override = sun_mat
+		return globe
+
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://assets/shaders/map_planet.gdshader")
+	mat.set_shader_parameter("air_color", b.atmo_color)
+	mat.set_shader_parameter("air", 1.0 if b.has_atmosphere else 0.0)
+	if b.id == "terra" and ResourceLoader.exists(PlanetRenderer.TERRA_GROUND) \
+			and ResourceLoader.exists(PlanetRenderer.TERRA_CLOUDY):
+		mat.set_shader_parameter("ground_map", load(PlanetRenderer.TERRA_GROUND))
+		mat.set_shader_parameter("cloudy_map", load(PlanetRenderer.TERRA_CLOUDY))
+		mat.set_shader_parameter("has_map", true)
+		globe.mesh = sm
+	else:
+		# paint each corner with the colour the real ground has there
+		var arrays := sm.get_mesh_arrays()
+		var colors := PackedColorArray()
+		for v: Vector3 in arrays[Mesh.ARRAY_VERTEX]:
+			var u := v.normalized()
+			colors.append(b.get_surface_color(u, b.get_terrain_height(u)))
+		arrays[Mesh.ARRAY_COLOR] = colors
+		var am := ArrayMesh.new()
+		am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		globe.mesh = am
+	globe.material_override = mat
+	_lit_mats[b.id] = [mat]
+
+	if b.has_atmosphere:
+		var halo := MeshInstance3D.new()
+		var hm := SphereMesh.new()
+		hm.radius = r * 1.09
+		hm.height = r * 2.18
+		hm.radial_segments = 64
+		hm.rings = 32
+		halo.mesh = hm
+		var glow := ShaderMaterial.new()
+		glow.shader = load("res://assets/shaders/map_glow.gdshader")
+		glow.set_shader_parameter("air_color", b.atmo_color)
+		halo.material_override = glow
+		globe.add_child(halo)
+		_lit_mats[b.id].append(glow)
+	return globe
 
 
 func _make_marker_dot(tag: String, col: Color) -> MeshInstance3D:
@@ -196,6 +242,10 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 		var b: CelestialBody = solar.bodies[bid]
 		var node: Node3D = body_nodes[bid]
 		node.position = OrbitalMath.to_vec3(b.pos_d) * MAP_SCALE
+		if _lit_mats.has(bid):
+			var to_sun := OrbitalMath.to_vec3(solar.bodies["solis"].pos_d) - OrbitalMath.to_vec3(b.pos_d)
+			for m: ShaderMaterial in _lit_mats[bid]:
+				m.set_shader_parameter("sun_dir", to_sun.normalized())
 
 	var ship_map_pos := OrbitalMath.to_vec3(ship_pos_d) * MAP_SCALE
 	ship_marker.position = ship_map_pos
