@@ -9,6 +9,8 @@ uniform float metal = 0.2;
 uniform float rough = 0.45;
 uniform float ribs = 0.0;    // vertical corrugation, 0..1
 uniform float panels = 1.0;  // seams, rivets and hatches, 0..1
+uniform sampler2D wear_tex : source_color, hint_default_white, filter_linear_mipmap_anisotropic, repeat_enable;
+uniform float wear = 0.0;    // painted plates and rivets, replaces the drawn ones
 
 varying vec3 local_pos;
 varying vec3 local_nrm;
@@ -63,8 +65,14 @@ void fragment() {
 	float lines = max(seam, hatch_line) * panels * side;
 	vec3 col = base_color.rgb * texture(base_tex, UV).rgb;
 	col *= mix(1.0, tone * (1.0 - dirt), side);
-	col *= 1.0 - lines * 0.55 - vent * panels * side * 0.6 - rivet * panels * side * 0.25;
+	col *= 1.0 - (lines * 0.55 + rivet * panels * side * 0.25) * (1.0 - wear) - vent * panels * side * 0.6;
 	col *= 1.0 + rib * 0.10 * side;
+	// plates, rivets and scratches from the picture, wrapped a whole number of times round the hull
+	float tiles = max(1.0, floor(6.2831853 * radius / 1.8 + 0.5));
+	vec2 at = vec2(turns * tiles, -local_pos.y / 1.8);
+	vec2 step_ = vec2(px / 1.8);
+	float plate = textureGrad(wear_tex, at, vec2(step_.x, 0.0), vec2(0.0, step_.y)).r / 0.68;
+	col *= mix(1.0, plate, wear * side);
 	ALBEDO = col;
 	METALLIC = metal;
 	ROUGHNESS = clamp(rough + dirt * side - hatch_fill * 0.1 * side, 0.05, 1.0);
