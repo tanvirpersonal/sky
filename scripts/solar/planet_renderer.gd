@@ -18,8 +18,8 @@ var _last_patch_normal: Vector3 = Vector3.ZERO
 var _patch_active: bool = false
 
 
-const TERRA_GROUND := "res://assets/textures/planet/1000047687.png"
-const TERRA_CLOUDY := "res://assets/textures/planet/1000047688.png"
+const TERRA_GROUND := "res://assets/textures/planet/file_000000003eac920a806e5efd40a6d02c.png"
+const TERRA_CLOUDY := "res://assets/textures/planet/file_000000002230920abe6f99e5e209e04f.png"
 
 
 func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
