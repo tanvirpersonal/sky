@@ -8,7 +8,7 @@ const TALL := 192
 
 
 static func paint(host: Node, body: CelestialBody) -> void:
-	if body.is_star or DisplayServer.get_name() == "headless":
+	if body.is_star or body.is_gas or DisplayServer.get_name() == "headless":
 		return
 	var size := Vector2i(1024, 512) if body.radius < 4000.0 else Vector2i(2048, 1024)
 	var view := SubViewport.new()

@@ -866,7 +866,8 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		var safe_speed: float = 11.5 if (has_landing_legs and gear_anim > 0.6) else 7.2
 		var recently_launched: bool = (Time.get_ticks_msec() * 0.001 - _last_launch_time) < 1.2
 
-		if (not recently_launched) and (v_total > safe_speed or upright_dot < 0.45):
+		# a gas giant has no ground: whatever sinks that deep is crushed
+		if dominant_body.is_gas or ((not recently_launched) and (v_total > safe_speed or upright_dot < 0.45)):
 			# CRASH!
 			state = VesselState.CRASHED
 			throttle = 0.0

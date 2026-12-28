@@ -1,6 +1,8 @@
 class_name SolarSystem
 extends RefCounted
 
+const GasGiant := preload("res://scripts/hyper/gas_giant.gd")
+
 ## Complete Star System containing Solis (Sun) + 7 playable worlds:
 ##   1. Terra   — Home launch world (12 km radius, 9.81 m/s^2, blue atmosphere & oceans)
 ##   2. Luna    — Terra's cratered moon (3.2 km radius, 2.4 m/s^2, vacuum landing)
@@ -161,6 +163,24 @@ func _build_system() -> void:
 	are.noise_seed = 404
 	are.setup_noise()
 	_add(are)
+
+	# Jove — the gas giant, between the desert and the ice
+	var jov := CelestialBody.new()
+	jov.id = "jove"
+	jov.display_name = "Jove"
+	jov.parent_id = "solis"
+	jov.orbit_radius = 600000000.0
+	jov.orbit_angle_0 = 4.1
+	jov.noise_seed = 5150
+	var bands := RandomNumberGenerator.new()
+	bands.seed = 5150
+	GasGiant.make(jov, bands, 0)
+	jov.radius = 90000.0
+	jov.gravity_surface = 7.85
+	jov.atmo_height = 18000.0
+	jov.atmo_scale_height = 3600.0
+	jov.setup_noise()
+	_add(jov)
 
 	# 5. Cryon — Outer Crystalline Ice World
 	var cry := CelestialBody.new()

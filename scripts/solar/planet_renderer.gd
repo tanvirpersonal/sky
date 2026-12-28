@@ -54,6 +54,33 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		sun_mat.set_shader_parameter("surface", load("res://assets/textures/planet/sun.jpg"))
 		sphere_mesh_inst.material_override = sun_mat
 		sphere_mesh_inst.add_child(make_sun_glow(body.radius, 16.0))
+	elif body.is_gas:
+		var ball := SphereMesh.new()
+		ball.radius = body.radius
+		ball.height = body.radius * 2.0
+		ball.radial_segments = 128
+		ball.rings = 64
+		sphere_mesh_inst.mesh = ball
+		var gas := ShaderMaterial.new()
+		gas.shader = load("res://assets/shaders/gas_giant.gdshader")
+		gas.set_shader_parameter("bands", body.painted_map)
+		sphere_mesh_inst.material_override = gas
+		var air := SphereMesh.new()
+		air.radius = body.radius * 1.06
+		air.height = air.radius * 2.0
+		air.radial_segments = 64
+		air.rings = 32
+		atmo_mesh_inst = MeshInstance3D.new()
+		atmo_mesh_inst.mesh = air
+		atmo_mat = ShaderMaterial.new()
+		atmo_mat.shader = load("res://assets/shaders/atmosphere.gdshader")
+		atmo_mat.set_shader_parameter("atmo_color", body.atmo_color)
+		atmo_mat.set_shader_parameter("planet_radius", body.radius)
+		atmo_mat.set_shader_parameter("shell_radius", air.radius)
+		atmo_mat.set_shader_parameter("intensity", 0.4)
+		atmo_mat.render_priority = 1
+		atmo_mesh_inst.material_override = atmo_mat
+		add_child(atmo_mesh_inst)
 	else:
 		surface_mat = ShaderMaterial.new()
 		surface_mat.shader = load("res://assets/shaders/planet_surface.gdshader")

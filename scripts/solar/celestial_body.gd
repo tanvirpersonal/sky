@@ -47,6 +47,7 @@ const Biomes := preload("res://scripts/hyper/biomes.gd")
 var biome_kind: int = -1 # set for generated worlds (see biomes.gd)
 var warmth: float = 0.5
 var leaf_hue: float = 0.28
+var is_gas := false # no ground to stand on
 var painted_map: Texture2D # made by the planet texture engine for worlds with no hand-made picture
 
 # Live 64-bit universal position & velocity [x, y, z]
@@ -78,7 +79,7 @@ func setup_noise() -> void:
 
 ## Exact terrain elevation above mean sea-level radius at unit normal `n`.
 func get_terrain_height(n: Vector3) -> float:
-	if is_star or _noise == null:
+	if is_star or is_gas or _noise == null:
 		return 0.0
 	var u := n.normalized()
 	var h_raw: float = _noise.get_noise_3d(u.x, u.y, u.z) # approx -0.7..+0.7

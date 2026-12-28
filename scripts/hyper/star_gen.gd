@@ -11,6 +11,7 @@ const STARS := [
 	["Blue Giant", Color(0.62, 0.76, 1.0)],
 ]
 const Biomes := preload("res://scripts/hyper/biomes.gd")
+const GasGiant := preload("res://scripts/hyper/gas_giant.gd")
 const ROMAN := ["I", "II", "III", "IV", "V", "VI"]
 
 
@@ -44,6 +45,9 @@ static func build(solar: SolarSystem, seed_value: int) -> void:
 		# inner worlds are hot, outer ones frozen; the home world sits in the mild belt
 		var warmth := 0.55 if i == home else clampf(1.0 - float(i) / (count - 1) + rng.randf_range(-0.1, 0.1), 0.0, 1.0)
 		var p := _world(rng, "x%d" % i, "%s %s" % [sun.display_name, ROMAN[i]], i == home, warmth)
+		# cold outer orbits can hold a gas giant; the last one always does
+		if i != home and warmth < 0.4 and (i == count - 1 or rng.randf() < 0.4):
+			GasGiant.make(p, rng, rng.randi() % GasGiant.PALETTES.size())
 		p.parent_id = "solis"
 		p.orbit_radius = orbit
 		orbit *= rng.randf_range(1.45, 1.8)

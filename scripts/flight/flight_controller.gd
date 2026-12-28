@@ -530,7 +530,7 @@ func _hud_menu() -> void:
 	grid.add_theme_constant_override("h_separation", 4)
 	grid.add_theme_constant_override("v_separation", 4)
 	mv.add_child(grid)
-	for bid in ["luna", "ares", "veridia", "cryon", "nehal", "laiba", "terra"]:
+	for bid in ["luna", "ares", "veridia", "jove", "cryon", "nehal", "laiba", "terra"]:
 		var tb := Button.new()
 		tb.text = solar.get_body(bid).display_name
 		tb.focus_mode = Control.FOCUS_NONE
@@ -568,7 +568,7 @@ func _hud_map_bar() -> void:
 	mfh.add_theme_constant_override("separation", 6)
 	map_focus_bar.add_child(mfh)
 	mfh.add_child(UITheme.make_label("MAP FOCUS:", 11, Color(0.65, 0.85, 1.0)))
-	for fid in ["ship", "terra", "luna", "ares", "veridia", "cryon", "nehal", "laiba", "solis"]:
+	for fid in ["ship", "terra", "luna", "ares", "veridia", "jove", "cryon", "nehal", "laiba", "solis"]:
 		var fb := Button.new()
 		fb.text = fid.capitalize()
 		fb.add_theme_font_size_override("font_size", 11)

@@ -272,6 +272,8 @@ func focus_body(bid: String) -> void:
 	focus_body_id = bid
 	if bid == "solis":
 		cam_dist = 1.1e6
+	elif solar.bodies.has(bid) and solar.bodies[bid].is_gas:
+		cam_dist = 600.0
 	elif bid == "terra" or bid == "nehal":
 		cam_dist = 560.0
 	elif bid == "luna" or bid == "laiba":
@@ -334,6 +336,7 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 			ap_marker.visible = true
 			ap_marker.position = dom_pos + orb["ap_pos"] * MAP_SCALE
 			ap_marker.scale = Vector3(msc, msc, msc)
+			(ap_marker.get_child(0) as Node3D).scale = Vector3.ONE / msc  # the text keeps its size
 		else:
 			ap_marker.visible = false
 
@@ -341,6 +344,7 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 			pe_marker.visible = true
 			pe_marker.position = dom_pos + orb["pe_pos"] * MAP_SCALE
 			pe_marker.scale = Vector3(msc, msc, msc)
+			(pe_marker.get_child(0) as Node3D).scale = Vector3.ONE / msc  # the text keeps its size
 		else:
 			pe_marker.visible = false
 	else:
