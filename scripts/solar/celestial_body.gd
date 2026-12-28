@@ -122,6 +122,8 @@ func get_terrain_height(n: Vector3) -> float:
 		h = h_raw * terrain_amp * 0.5 + fissure * terrain_amp * 0.6
 	else:
 		h = h_raw * terrain_amp
+		if has_ocean and id.begins_with("x"):
+			h = maxf((h_raw + 0.04) * terrain_amp, 0.0) # a level sea
 
 	return h
 
@@ -187,6 +189,8 @@ func get_surface_color(n: Vector3, h: float) -> Color:
 		var soil := color_mid.lerp(color_high, clampf(patch2 * 3.0 + (h - 45.0) / 70.0, 0.0, 1.0))
 		return soil.lerp(color_peak, clampf((h - 105.0) / 50.0, 0.0, 1.0))
 	else:
+		if has_ocean and id.begins_with("x") and h <= 0.6:
+			return color_low
 		var t2: float = clampf((h + terrain_amp * 0.6) / maxf(terrain_amp * 1.4, 1.0), 0.0, 1.0)
 		if t2 < 0.35:
 			return color_low.lerp(color_mid, t2 / 0.35)

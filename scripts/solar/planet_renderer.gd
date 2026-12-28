@@ -89,6 +89,8 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		terrain.name = "Terrain"
 		add_child(terrain)
 		terrain.setup(body, surface_mat)
+		if body.id.begins_with("x") and body.has_ocean:
+			_add_clouds()
 		if body.id == "terra":
 			_add_clouds()
 			aurora = make_aurora(body.radius)
@@ -147,7 +149,7 @@ func _add_clouds() -> void:
 	shell.rings = 48
 	var mat := ShaderMaterial.new()
 	mat.shader = load("res://assets/shaders/planet_clouds.gdshader")
-	if ResourceLoader.exists(TERRA_GROUND) and ResourceLoader.exists(TERRA_CLOUDY):
+	if body.id == "terra" and ResourceLoader.exists(TERRA_GROUND) and ResourceLoader.exists(TERRA_CLOUDY):
 		mat.set_shader_parameter("clear_map", load(TERRA_GROUND))
 		mat.set_shader_parameter("cloudy_map", load(TERRA_CLOUDY))
 		mat.set_shader_parameter("has_map", true)

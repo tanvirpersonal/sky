@@ -324,7 +324,7 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 			_orbit_im.surface_add_vertex(dom_pos + pt * MAP_SCALE)
 		_orbit_im.surface_end()
 
-	if orb.get("valid", false):
+	if orb.get("valid", false) and cam_dist < 3000.0:
 		var msc: float = clampf(cam_dist * 0.007, 0.5, 6.0)
 		if is_finite(orb["ap_alt"]) and orb["ap_alt"] > 500.0:  # not while sitting on the ground
 			ap_marker.visible = true
