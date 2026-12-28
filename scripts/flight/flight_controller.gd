@@ -682,7 +682,8 @@ func _unhandled_input(event: InputEvent) -> void:
 
 	elif event is InputEventMouseButton:
 		if event.button_index == MOUSE_BUTTON_RIGHT or event.button_index == MOUSE_BUTTON_LEFT:
-			if event.button_index == MOUSE_BUTTON_RIGHT:
+			# either button turns the map; in flight the left one stays free for the controls
+			if event.button_index == MOUSE_BUTTON_RIGHT or map_mode:
 				_cam_orbiting = event.pressed
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
 			if map_mode:
