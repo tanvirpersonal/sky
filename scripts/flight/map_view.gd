@@ -7,6 +7,7 @@ extends Node3D
 ## and Target highlight ring!
 
 const MAP_SCALE: float = 0.001 # 1 map unit = 1,000 meters (1 km)
+const MAP_LAYER: int = 1 << 10 # the chart has its own render layer
 
 var solar: SolarSystem
 var active: bool = false
@@ -37,6 +38,8 @@ func setup(solar_system: SolarSystem) -> void:
 	map_camera.fov = 52.0
 	map_camera.near = 0.2
 	map_camera.far = 2.0e7
+	# only the chart is drawn: the real rocket, flames and ground share the same space
+	map_camera.cull_mask = MAP_LAYER
 	add_child(map_camera)
 
 	# Build each celestial body icon + orbit ring + faint SOI halo
@@ -112,6 +115,8 @@ func setup(solar_system: SolarSystem) -> void:
 	pe_marker = _make_marker_dot("PE", Color(1.0, 0.72, 0.22))
 	add_child(ap_marker)
 	add_child(pe_marker)
+	for node in find_children("*", "VisualInstance3D", true, false):
+		(node as VisualInstance3D).layers = MAP_LAYER
 
 
 # Seen from one planet's neighbourhood, everything outside it is only a point of
@@ -145,6 +150,10 @@ func _shrink_far_bodies(focus_id: String) -> void:
 		if not b.is_star:
 			for i in range(2, node.get_child_count()):
 				(node.get_child(i) as Node3D).visible = not far
+		else:
+			# from a planet's neighbourhood these rings are only stray lines across the view
+			for i in range(2, node.get_child_count()):
+				(node.get_child(i) as Node3D).visible = centre.id == "solis"
 
 
 # A lit, coloured globe for the chart; the sun itself just glows
@@ -238,8 +247,8 @@ func _make_marker_dot(tag: String, col: Color) -> MeshInstance3D:
 	l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	l.no_depth_test = true
 	l.fixed_size = true
-	l.pixel_size = 0.002
-	l.font_size = 24
+	l.pixel_size = 0.001
+	l.font_size = 20
 	l.modulate = col
 	l.position = Vector3(0.0, 1.8, 0.0)
 	m.add_child(l)
