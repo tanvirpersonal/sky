@@ -85,8 +85,8 @@ func setup(solar_system: SolarSystem) -> void:
 	# Rocket Marker (bright pulsing cyan octahedron/sphere)
 	ship_marker = MeshInstance3D.new()
 	var shm := SphereMesh.new()
-	shm.radius = 1.15
-	shm.height = 2.3
+	shm.radius = 0.55
+	shm.height = 1.1
 	ship_marker.mesh = shm
 	var shmat := StandardMaterial3D.new()
 	shmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED

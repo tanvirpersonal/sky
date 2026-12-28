@@ -83,6 +83,7 @@ var sas_buttons: Dictionary = {}
 var target_buttons: Dictionary = {}
 var map_focus_bar: PanelContainer
 var map_btn: Button
+var _burn_panels: Array[Control] = [] # navball, autopilot, staging: on the chart only in flight
 var gear_btn: Button
 var chute_btn: Button
 var solar_btn: Button
@@ -321,6 +322,7 @@ func _hud_cluster() -> void:
 	cluster.custom_minimum_size = Vector2(290, 290)
 	cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_place(cluster, 0.0, 1.0, Vector2(16, -10))
+	_burn_panels.append(cluster)
 
 	navball = NavballControl.new()
 	cluster.add_child(navball)
@@ -360,6 +362,7 @@ func _hud_cluster() -> void:
 
 	# autopilot markers beside the ball
 	var sas_panel := _panel(Vector2(314, -12), 0.0, 1.0, 8, 8)
+	_burn_panels.append(sas_panel)
 	var sas := GridContainer.new()
 	sas.columns = 2
 	sas.add_theme_constant_override("h_separation", 6)
@@ -437,6 +440,7 @@ func _hud_cluster() -> void:
 func _hud_stages() -> void:
 	# bottom right: only the stage that fires next, its fuel, and the button
 	var panel := _panel(Vector2(-12, -12), 1.0, 1.0, 16, 12)
+	_burn_panels.append(panel)
 	var v := _vbox(panel, 8)
 	v.custom_minimum_size = Vector2(248, 0)
 
@@ -985,11 +989,17 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 		guidance_lbl.text = "TARGET: %s  [%.1f km]   •   %s" % [target_body.display_name.to_upper(), float(_guidance_info["dist"]) / 1000.0, _guidance_info["status"]]
 	orbit_box.visible = guided
 
-	gear_btn.visible = vessel.has_landing_legs
+	# the chart stays clear of anything that is only about flying the craft
+	for panel in _burn_panels:
+		panel.visible = not map_mode or vessel.state == RocketVessel.VesselState.FLYING
+	speed_box.visible = not map_mode
+	alt_box_r.visible = not map_mode
+	solar_btn.visible = not map_mode
+	gear_btn.visible = vessel.has_landing_legs and not map_mode
 	gear_btn.text = "GEAR ▼" if vessel.gear_deployed else "GEAR ▲"
-	chute_btn.visible = vessel.has_parachutes
+	chute_btn.visible = vessel.has_parachutes and not map_mode
 	chute_btn.text = "CHUTE OPEN" if vessel.chutes_deployed else "CHUTE"
-	flag_btn.visible = vessel.state == RocketVessel.VesselState.LANDED
+	flag_btn.visible = vessel.state == RocketVessel.VesselState.LANDED and not map_mode
 	flag_btn.disabled = not flag_btn.visible
 
 	_rebuild_stage_stack_hud()
@@ -1095,6 +1105,7 @@ func _toggle_map_view() -> void:
 	map_view.set_active(map_mode)
 	map_focus_bar.visible = map_mode
 	if map_mode:
+		toast_lbl.text = "" # the launch pad hint does not belong on the chart
 		map_view.focus_body(dominant_body.id if dominant_body.id != "solis" else "solis")
 		map_btn.text = "BACK  M"
 	else:

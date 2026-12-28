@@ -270,7 +270,7 @@ class WarpBar extends Control:
 			queue_redraw()
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(280, 26)
+		custom_minimum_size = Vector2(326, 26)
 
 	func _draw() -> void:
 		var font := get_theme_default_font()
