@@ -111,6 +111,10 @@ func _ready() -> void:
 	_setup_map_view()
 	_setup_hud()
 
+	var hyper := preload("res://scripts/hyper/hyper_jump.gd").new()
+	add_child(hyper)
+	hyper.setup(self)
+
 	_sync_world_transforms(true)
 	_show_toast("On Terra Launchpad! Hold [Shift] or press [Z] for Full Throttle, then press [SPACE] to Launch!")
 
@@ -850,8 +854,10 @@ func _sync_world_transforms(force_patch: bool) -> void:
 			pr.update_local_patch(Vector3.UP, 99999.0)
 
 	# Position Blender Launchpad cleanly on Terra's flat Space Center plateau
-	if launchpad_node != null:
-		var terra := solar.get_body("terra")
+	var terra := solar.get_body("terra") # not there when we are round another star
+	if launchpad_node != null and terra == null:
+		launchpad_node.visible = false
+	elif launchpad_node != null:
 		var pad_r: float = terra.get_surface_radius(CelestialBody.LAUNCHPAD_NORMAL)
 		var pad_pos_d := OrbitalMath.add64(terra.pos_d, OrbitalMath.v64(0.0, pad_r, 0.0))
 		var pad_rel := OrbitalMath.to_vec3(OrbitalMath.sub64(pad_pos_d, origin_d))

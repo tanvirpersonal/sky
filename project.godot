@@ -21,6 +21,7 @@ boot_splash/bg_color=Color(0.03, 0.05, 0.09, 1)
 PartCatalog="*res://scripts/data/part_catalog.gd"
 GameState="*res://scripts/data/game_state.gd"
 SoundManager="*res://scripts/audio/sound_manager.gd"
+HyperDrive="*res://scripts/hyper/hyper_drive.gd"
 
 [display]
 
