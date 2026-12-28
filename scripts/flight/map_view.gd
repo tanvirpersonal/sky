@@ -19,6 +19,7 @@ var cam_dist: float = 160.0
 
 var body_nodes: Dictionary = {} # id -> Node3D
 var _lit_mats: Dictionary = {}  # id -> materials that need the sun direction
+var _auroras: Dictionary = {}
 var ship_marker: MeshInstance3D
 var target_ring: MeshInstance3D
 var ship_orbit_line: MeshInstance3D
@@ -192,6 +193,10 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 		globe.mesh = am
 	globe.material_override = mat
 	_lit_mats[b.id] = [mat]
+	if b.id == "terra":
+		var lights := PlanetRenderer.make_aurora(r)
+		globe.add_child(lights)
+		_auroras[b.id] = lights
 
 	if b.has_atmosphere:
 		var halo := MeshInstance3D.new()
@@ -293,6 +298,8 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 			for m: ShaderMaterial in _lit_mats[bid]:
 				m.set_shader_parameter("sun_dir", to_sun.normalized())
 				m.set_shader_parameter("pole_turn", PlanetRenderer.pole_turn(b))
+			if _auroras.has(bid):
+				PlanetRenderer.aim_aurora(_auroras[bid], PlanetRenderer.pole_turn(b), to_sun.normalized())
 
 	var ship_map_pos := OrbitalMath.to_vec3(OrbitalMath.sub64(ship_pos_d, origin)) * MAP_SCALE
 	ship_marker.position = ship_map_pos
