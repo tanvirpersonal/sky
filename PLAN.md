@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 54 of 55 done (98%)**
+**Progress: 55 of 55 done (100%)**
 
 | # | File | Status |
 |---|---|---|
@@ -58,6 +58,6 @@
 | 52 | assets/shaders/starfield_sky.gdshader (sharp sky) | Done |
 | 53 | tools/make_sky.py (sharp sky) | Done |
 | 54 | assets/textures/sky/space_panorama.jpg (sharp sky) | Done |
-| 55 | assets/textures/sky/space_panorama.jpg.import (sharp sky) | Todo |
+| 55 | assets/textures/sky/space_panorama.jpg.import (sharp sky) | Done |
 
 Resume: push the first Todo file, then mark it Done here.
