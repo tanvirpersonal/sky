@@ -7,6 +7,8 @@ uniform vec3 offset = vec3(0.0); // where in the noise this world lives
 uniform float amp = 150.0;
 uniform bool has_sea = false;
 uniform bool has_air = false;
+uniform sampler2D biome_map : filter_linear, repeat_enable; // ground colours from the biome engine
+uniform bool has_biomes = false;
 uniform vec3 low_colour = vec3(0.1, 0.2, 0.4);
 uniform vec3 mid_colour = vec3(0.3, 0.4, 0.2);
 uniform vec3 high_colour = vec3(0.5, 0.4, 0.3);
@@ -84,11 +86,19 @@ void fragment() {
 	float slope = clamp(((h - east) + (h - north)) / (amp * 0.22), -1.0, 1.0);
 	colour *= 1.0 + slope * 0.35;
 
+	if (has_biomes) {
+		// the biomes decide the colour; the painting adds grain, ridges and slope light
+		colour = texture(biome_map, at + warp.xy * 0.012).rgb;
+		colour *= 0.82 + 0.36 * grain;
+		colour *= 1.0 + (rough - 0.5) * 0.3 * smoothstep(0.2, 0.6, height);
+		colour *= 1.0 + slope * 0.3;
+	}
+
 	if (!has_air) {
 		float mark = craters(p * 4.0 + warp * 0.3) + craters(p * 11.0 + 4.0) * 0.8 + craters(p * 30.0 + 9.0) * 0.5;
 		colour *= clamp(1.0 + mark * 0.85, 0.35, 1.7);
 		colour *= 1.0 - smoothstep(0.52, 0.64, fbm(p * 2.2 + warp * 2.0)) * 0.35;
-	} else if (!has_sea) {
+	} else if (!has_sea && !has_biomes) {
 		// wind bands and long cracks across a dry world
 		float band = noise(vec3(m.z * 9.0 + warp.x * 5.0, warp.y * 3.0, offset.x));
 		colour *= 0.82 + 0.36 * band;
@@ -108,14 +118,14 @@ void fragment() {
 		sea = mix(sea, low_colour * 1.25 + vec3(0.02, 0.14, 0.12), smoothstep(0.0, 0.6, near_land) * 0.8);
 		float wet = 1.0 - smoothstep(0.2, 1.4, h);
 		vec3 sand = mix(high_colour, vec3(0.82, 0.74, 0.55), 0.5);
-		colour = mix(colour, sand, (1.0 - smoothstep(1.0, 7.0, h)) * 0.7);
+		if (!has_biomes) colour = mix(colour, sand, (1.0 - smoothstep(1.0, 7.0, h)) * 0.7);
 		colour = mix(colour, sea, wet);
 		// thin rivers over the low land
 		float river = 1.0 - abs(noise(p * 11.0 + warp * 9.0) * 2.0 - 1.0);
 		colour = mix(colour, sea * 1.2, smoothstep(0.965, 0.99, river) * (1.0 - wet) * (1.0 - smoothstep(0.25, 0.6, height)));
 	}
 
-	if (has_air) {
+	if (has_air && !has_biomes) {
 		float cold = abs(m.z) + (fbm(p * 8.0) - 0.5) * 0.3 + (fbm(p * 30.0) - 0.5) * 0.12;
 		float ice = smoothstep(0.89, 0.94, cold);
 		colour = mix(colour, vec3(0.90, 0.93, 0.97) * (0.85 + 0.2 * grain), ice);

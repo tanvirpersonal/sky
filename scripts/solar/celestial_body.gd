@@ -43,6 +43,10 @@ var color_peak: Color = Color(0.92, 0.94, 0.96)
 var map_color: Color = Color.WHITE
 var science_multiplier: float = 1.0
 var noise_seed: int = 42
+const Biomes := preload("res://scripts/hyper/biomes.gd")
+var biome_kind: int = -1 # set for generated worlds (see biomes.gd)
+var warmth: float = 0.5
+var leaf_hue: float = 0.28
 var painted_map: Texture2D # made by the planet texture engine for worlds with no hand-made picture
 
 # Live 64-bit universal position & velocity [x, y, z]
@@ -156,6 +160,9 @@ func get_surface_normal(n: Vector3) -> Vector3:
 func get_surface_color(n: Vector3, h: float) -> Color:
 	if is_star:
 		return color_peak
+	if biome_kind >= 0:
+		var at := n.normalized()
+		return Biomes.surface(self, at, h, absf(at.z))
 	if id == "terra":
 		var dot_pad: float = n.normalized().dot(LAUNCHPAD_NORMAL)
 		if dot_pad > 0.99975:

@@ -22,7 +22,11 @@ static func paint(host: Node, body: CelestialBody) -> void:
 	var rng := RandomNumberGenerator.new()
 	rng.seed = body.noise_seed
 	mat.set_shader_parameter("offset", Vector3(rng.randf(), rng.randf(), rng.randf()) * 20.0)
-	mat.set_shader_parameter("height_map", _heights(body))
+	var maps := _maps(body)
+	mat.set_shader_parameter("height_map", maps[0])
+	if maps.size() > 1:
+		mat.set_shader_parameter("biome_map", maps[1])
+		mat.set_shader_parameter("has_biomes", true)
 	mat.set_shader_parameter("amp", body.terrain_amp)
 	mat.set_shader_parameter("has_sea", body.has_ocean)
 	mat.set_shader_parameter("has_air", body.has_atmosphere)
@@ -42,17 +46,26 @@ static func paint(host: Node, body: CelestialBody) -> void:
 
 
 # the terrain under every point of the map, turned the same way the planet shader turns it
-static func _heights(body: CelestialBody) -> ImageTexture:
+static func _maps(body: CelestialBody) -> Array[ImageTexture]:
 	var turn := PlanetRenderer.pole_turn(body)
 	var c := cos(turn)
 	var s := sin(turn)
 	var data := PackedFloat32Array()
 	data.resize(WIDE * TALL)
+	var ground := Image.create(WIDE, TALL, false, Image.FORMAT_RGB8)
 	for j in TALL:
 		var lat := (0.5 - (j + 0.5) / TALL) * PI
 		for i in WIDE:
 			var lon := ((i + 0.5) / WIDE - 0.5) * TAU
 			var m := Vector3(sin(lon) * cos(lat), cos(lon) * cos(lat), sin(lat))
-			data[j * WIDE + i] = body.get_terrain_height(Vector3(m.x * c + m.z * s, m.y, -m.x * s + m.z * c))
+			var at := Vector3(m.x * c + m.z * s, m.y, -m.x * s + m.z * c)
+			var h := body.get_terrain_height(at)
+			data[j * WIDE + i] = h
+			if body.biome_kind >= 0:
+				# latitude from the map, so the painted poles stay where the ice belongs
+				ground.set_pixel(i, j, CelestialBody.Biomes.surface(body, at, h, absf(m.z)))
 	var picture := Image.create_from_data(WIDE, TALL, false, Image.FORMAT_RF, data.to_byte_array())
-	return ImageTexture.create_from_image(picture)
+	var out: Array[ImageTexture] = [ImageTexture.create_from_image(picture)]
+	if body.biome_kind >= 0:
+		out.append(ImageTexture.create_from_image(ground))
+	return out
