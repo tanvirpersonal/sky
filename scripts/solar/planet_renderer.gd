@@ -52,6 +52,9 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		var sun_mat := ShaderMaterial.new()
 		sun_mat.shader = load("res://assets/shaders/sun_corona.gdshader")
 		sun_mat.set_shader_parameter("surface", load("res://assets/textures/planet/sun.jpg"))
+		if body.subtitle != "G-Type Yellow Star":
+			sun_mat.set_shader_parameter("tint", body.color_peak)
+			sun_mat.set_shader_parameter("tint_mix", 1.0)
 		sphere_mesh_inst.material_override = sun_mat
 		sphere_mesh_inst.add_child(make_sun_glow(body.radius, 16.0))
 	elif body.is_gas:

@@ -139,13 +139,19 @@ func _arrive(index: int) -> void:
 	_rebuild_worlds()
 
 	# into a round orbit over the liveliest world, on its day side
-	var world: CelestialBody = solar.get_body("terra")
+	var world: CelestialBody = solar.get_body("terra") if index == 0 else null
 	if index != 0:
 		for bid in solar.body_order:
 			var b: CelestialBody = solar.bodies[bid]
 			if b.has_ocean and b.parent_id == "solis":
 				world = b
 				break
+		if world == null: # no living world here: the first solid planet
+			for bid in solar.body_order:
+				var b: CelestialBody = solar.bodies[bid]
+				if not b.is_star and not b.is_gas and b.parent_id == "solis":
+					world = b
+					break
 	var sunward := -OrbitalMath.to_vec3(world.pos_d).normalized()
 	var out := sunward.rotated(Vector3.UP, 0.9)
 	var r: float = world.radius + maxf(world.atmo_height * 1.5, world.radius * 0.6)
@@ -157,6 +163,7 @@ func _arrive(index: int) -> void:
 	v.ship_basis = Basis(out, along, out.cross(along)).orthonormalized() # nose forward
 	v.ang_vel = Vector3.ZERO
 	v.landed_body = null
+	v.state = RocketVessel.VesselState.FLYING # arriving in orbit, never on the ground
 	v.current_atmo_density = 0.0
 	v.current_altitude_asl = r - world.radius
 	v.current_altitude_agl = r - world.radius
@@ -164,7 +171,7 @@ func _arrive(index: int) -> void:
 	flight.dominant_body = world
 	flight.target_body = null
 	for bid in solar.body_order:
-		if bid != world.id and bid != "solis":
+		if bid != world.id and not solar.get_body(bid).is_star:
 			flight.target_body = solar.get_body(bid)
 			break
 	flight.origin_d = v.pos_d.duplicate()

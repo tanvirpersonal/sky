@@ -159,6 +159,9 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 		var sun_mat := ShaderMaterial.new()
 		sun_mat.shader = load("res://assets/shaders/sun_corona.gdshader")
 		sun_mat.set_shader_parameter("surface", load("res://assets/textures/planet/sun.jpg"))
+		if b.subtitle != "G-Type Yellow Star":
+			sun_mat.set_shader_parameter("tint", b.color_peak)
+			sun_mat.set_shader_parameter("tint_mix", 1.0)
 		globe.mesh = sm
 		globe.material_override = sun_mat
 		globe.add_child(PlanetRenderer.make_sun_glow(r))

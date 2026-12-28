@@ -1,6 +1,8 @@
 shader_type spatial;
 render_mode unshaded;
 
+uniform vec4 tint : source_color = vec4(1.0);
+uniform float tint_mix = 0.0; // 0 keeps the Sun's own colours
 uniform sampler2D surface : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform vec4 limb_color : source_color = vec4(1.0, 0.72, 0.38, 1.0);
 uniform float brightness = 2.4;
@@ -14,5 +16,7 @@ void fragment() {
 	col = mix(col * limb_color.rgb, col, pow(ndv, 0.45));
 	// too bright to look at: nearly white, with only a trace of the surface
 	col = mix(col, vec3(1.0, 0.98, 0.95), 0.92 * pow(ndv, 0.15));
+	float lum = dot(col, vec3(0.3, 0.6, 0.1));
+	col = mix(col, tint.rgb * (0.35 + 1.3 * lum), tint_mix);
 	ALBEDO = col * brightness;
 }
