@@ -16,47 +16,57 @@ float hash31(vec3 p) {
 	return fract((p.x + p.y) * p.z);
 }
 
+// One layer of stars on the faces of a cube. They are drawn straight to the screen,
+// never from a picture, so every one stays a sharp point at any resolution.
+vec3 stars(vec3 dir, float cells, float chance, float power, float px, float size, float crowd) {
+	vec3 a = abs(dir);
+	float face;
+	vec2 uv;
+	float major;
+	if (a.x >= a.y && a.x >= a.z) { face = dir.x > 0.0 ? 0.0 : 1.0; uv = dir.yz / a.x; major = a.x; }
+	else if (a.y >= a.z) { face = dir.y > 0.0 ? 2.0 : 3.0; uv = dir.xz / a.y; major = a.y; }
+	else { face = dir.z > 0.0 ? 4.0 : 5.0; uv = dir.xy / a.z; major = a.z; }
+	vec2 g = uv * cells;
+	vec2 cell = floor(g);
+	vec3 key = vec3(cell, face * 17.0 + cells);
+	float r = hash31(key);
+	if (r > chance * crowd) {
+		return vec3(0.0);
+	}
+	vec2 at = 0.15 + 0.7 * vec2(hash31(key + 3.1), hash31(key + 7.7));
+	// distance to the star, as an angle, measured in screen pixels
+	float d = length(g - cell - at) / cells * major * major / px;
+	float mag = pow(hash31(key + 11.3), power);
+	float radius = size * (0.45 + 0.75 * mag);
+	float core = 1.0 - smoothstep(radius - 0.6, radius + 0.6, d);
+	float warm = hash31(key + 19.9);
+	vec3 tint = warm < 0.5 ? mix(vec3(0.68, 0.78, 1.0), vec3(1.0), warm * 2.0) : mix(vec3(1.0), vec3(1.0, 0.78, 0.55), warm * 2.0 - 1.0);
+	// the largest ones bleed a little light, as through a lens
+	float halo = exp(-d * d / (radius * radius * 6.0)) * 0.14 * step(1.5, size) * mag;
+	return tint * (core * (0.025 + mag) + halo);
+}
+
 void sky() {
 	vec3 dir = normalize(EYEDIR);
 	vec3 up = normalize(planet_up);
 	vec3 sdir = normalize(sun_dir);
+	float px = max(length(fwidth(dir)) * 0.7, 0.0002); // size of one pixel as an angle
 
-	// Deep space background with crisp multi-scale stars & subtle Milky Way nebula band
-	vec3 space_col = vec3(0.006, 0.009, 0.018);
-	float gal = exp(-pow(abs(dot(dir, normalize(vec3(0.32, 0.88, -0.35)))), 1.5) * 9.0);
-	space_col += vec3(0.028, 0.036, 0.068) * gal;
-
-	// with a panorama the drawn stars stay, fainter, to keep pin-sharp points on top
-	float star_gain = 1.0;
+	vec3 space_col = vec3(0.0);
+	float galaxy = 0.0;
 	if (has_space_map) {
+		// only the soft glow of the galaxy and its dust comes from the picture
 		vec2 at = vec2(atan(dir.x, -dir.z) / TAU + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / PI);
-		// the picture already holds every star, so show it as painted
 		space_col = texture(space_map, at).rgb;
-		star_gain = 0.0;
+		galaxy = dot(space_col, vec3(0.33));
 	}
-
-	// Sharp round pinpoint stars (two parallax densities)
-	vec3 p1 = dir * 130.0;
-	vec3 c1 = floor(p1);
-	vec3 f1 = fract(p1) - 0.5;
-	float r1 = hash31(c1);
-	if (r1 > 0.94) {
-		vec3 jit = (vec3(fract(r1 * 17.3), fract(r1 * 43.7), fract(r1 * 89.1)) - 0.5) * 0.55;
-		float d1 = length(f1 - jit);
-		float star1 = smoothstep(0.16, 0.02, d1) * ((r1 - 0.94) / 0.06);
-		vec3 tint1 = mix(vec3(0.76, 0.88, 1.0), vec3(1.0, 0.90, 0.72), fract(r1 * 137.0));
-		space_col += tint1 * star1 * 1.55 * star_gain;
-	}
-	vec3 p2 = dir * 58.0;
-	vec3 c2 = floor(p2);
-	vec3 f2 = fract(p2) - 0.5;
-	float r2 = hash31(c2 + 13.7);
-	if (r2 > 0.975) {
-		vec3 jit2 = (vec3(fract(r2 * 23.1), fract(r2 * 61.9), fract(r2 * 97.3)) - 0.5) * 0.5;
-		float d2 = length(f2 - jit2);
-		float star2 = smoothstep(0.14, 0.015, d2) * ((r2 - 0.975) / 0.025);
-		space_col += vec3(1.0, 0.97, 0.92) * star2 * 2.1 * star_gain;
-	}
+	float crowd = 1.0 + galaxy * 7.0; // many more faint stars inside the band
+	vec3 points = stars(dir, 230.0, 0.035, 3.0, px, 0.62, crowd) * 0.45
+			+ stars(dir, 95.0, 0.060, 4.0, px, 0.85, crowd) * 0.80
+			+ stars(dir, 34.0, 0.055, 3.0, px, 1.20, 1.0) * 1.35
+			+ stars(dir, 9.0, 0.10, 2.2, px, 1.30, 1.0) * 1.9;
+	// dust in front of the galaxy hides stars too
+	space_col += points;
 
 	// Atmospheric sky gradient modulated by sun elevation
 	float elev = dot(dir, up);
