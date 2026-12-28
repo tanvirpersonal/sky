@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 45 of 46 done (97%)**
+**Progress: 46 of 46 done (100%)**
 
 | # | File | Status |
 |---|---|---|
@@ -49,6 +49,6 @@
 | 43 | scripts/flight/map_view.gd (KSP proportions) | Done |
 | 44 | tools/make_sky.py (detailed sky) | Done |
 | 45 | assets/textures/sky/space_panorama.jpg (detailed sky) | Done |
-| 46 | assets/shaders/starfield_sky.gdshader (detailed sky) | Todo |
+| 46 | assets/shaders/starfield_sky.gdshader (detailed sky) | Done |
 
 Resume: push the first Todo file, then mark it Done here.
