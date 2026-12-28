@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 48 of 49 done (97%)**
+**Progress: 49 of 49 done (100%)**
 
 | # | File | Status |
 |---|---|---|
@@ -52,6 +52,6 @@
 | 46 | assets/shaders/starfield_sky.gdshader (detailed sky) | Done |
 | 47 | assets/shaders/navball.gdshader (navball numbers) | Done |
 | 48 | scripts/ui/navball.gd (navball numbers) | Done |
-| 49 | assets/textures/hud/navball_ball.png (navball numbers) | Todo |
+| 49 | assets/textures/hud/navball_ball.png (navball numbers) | Done |
 
 Resume: push the first Todo file, then mark it Done here.
