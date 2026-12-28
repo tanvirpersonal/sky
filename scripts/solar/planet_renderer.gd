@@ -182,61 +182,33 @@ static func pole_turn(b: CelestialBody) -> float:
 	return atan2(-b.pos_d[2], b.pos_d[0])
 
 
-## Curtains of light round both poles of a world of this radius. The node's own Y is the pole axis.
+## A cloud of light round both poles of a world of this radius. The node's own Y is the pole axis.
 static func make_aurora(radius: float) -> Node3D:
 	var root := Node3D.new()
 	root.name = "Aurora"
-	var shader: Shader = load("res://assets/shaders/aurora.gdshader")
-	var seed_value := 0.0
-	for side: float in [1.0, -1.0]:
-		# two curtains per pole: angle from the pole, then brightness
-		for ring: Vector2 in [Vector2(21.0, 1.0), Vector2(27.0, 0.55)]:
-			var mat := ShaderMaterial.new()
-			mat.shader = shader
-			mat.set_shader_parameter("seed", seed_value)
-			mat.set_shader_parameter("strength", ring.y)
-			mat.render_priority = 2
-			var curtain := MeshInstance3D.new()
-			curtain.mesh = _curtain_mesh(radius, side, deg_to_rad(ring.x), seed_value)
-			curtain.material_override = mat
-			curtain.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			root.add_child(curtain)
-			seed_value += 3.7
+	var shell := SphereMesh.new()
+	shell.radius = radius * 1.18
+	shell.height = shell.radius * 2.0
+	shell.radial_segments = 64
+	shell.rings = 32
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://assets/shaders/aurora.gdshader")
+	mat.set_shader_parameter("planet_radius", radius)
+	mat.render_priority = 2
+	var glow := MeshInstance3D.new()
+	glow.mesh = shell
+	glow.material_override = mat
+	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	root.add_child(glow)
 	return root
-
-
-static func _curtain_mesh(radius: float, side: float, from_pole: float, phase: float) -> ArrayMesh:
-	const STEPS := 240
-	var points := PackedVector3Array()
-	var uvs := PackedVector2Array()
-	var order := PackedInt32Array()
-	for i in STEPS + 1:
-		var a := TAU * i / STEPS
-		# the ring wanders, so it is not a perfect circle
-		var tilt := from_pole + 0.035 * sin(a * 3.0 + phase) + 0.018 * sin(a * 7.0 - phase * 2.0)
-		var dir := Vector3(sin(tilt) * cos(a), side * cos(tilt), sin(tilt) * sin(a))
-		for edge in 2:
-			points.append(dir * radius * (1.04 + 0.14 * edge))
-			uvs.append(Vector2(float(i) / STEPS, edge))
-	for i in STEPS:
-		var k := i * 2
-		order.append_array(PackedInt32Array([k, k + 1, k + 2, k + 2, k + 1, k + 3]))
-	var arrays := []
-	arrays.resize(Mesh.ARRAY_MAX)
-	arrays[Mesh.ARRAY_VERTEX] = points
-	arrays[Mesh.ARRAY_TEX_UV] = uvs
-	arrays[Mesh.ARRAY_INDEX] = order
-	var mesh := ArrayMesh.new()
-	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
-	return mesh
 
 
 ## Lays the aurora's axis along the same poles as the painted ice.
 static func aim_aurora(node: Node3D, turn: float, sun_dir_world: Vector3) -> void:
 	var pole := Vector3(sin(turn), 0.0, cos(turn))
 	node.basis = Basis(Vector3.UP, pole, Vector3.UP.cross(pole))
-	for curtain: MeshInstance3D in node.get_children():
-		(curtain.material_override as ShaderMaterial).set_shader_parameter("sun_dir", sun_dir_world)
+	for glow: MeshInstance3D in node.get_children():
+		(glow.material_override as ShaderMaterial).set_shader_parameter("sun_dir", sun_dir_world)
 
 
 ## Keeps boulders scattered under the rocket while it is low.
