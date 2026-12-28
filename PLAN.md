@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 52 of 55 done (94%)**
+**Progress: 53 of 55 done (96%)**
 
 | # | File | Status |
 |---|---|---|
@@ -56,7 +56,7 @@
 | 50 | scripts/flight/map_view.gd (map fixes) | Done |
 | 51 | scripts/flight/flight_controller.gd (map fixes) | Done |
 | 52 | assets/shaders/starfield_sky.gdshader (sharp sky) | Done |
-| 53 | tools/make_sky.py (sharp sky) | Todo |
+| 53 | tools/make_sky.py (sharp sky) | Done |
 | 54 | assets/textures/sky/space_panorama.jpg (sharp sky) | Todo |
 | 55 | assets/textures/sky/space_panorama.jpg.import (sharp sky) | Todo |
 
