@@ -91,7 +91,7 @@ func _spot(world_dir: Vector3) -> Variant:
 	var local: Vector3 = ship_basis.inverse() * world_dir.normalized()
 	if local.y < -0.05:
 		return null
-	return size * 0.5 + Vector2(local.x, local.z) * (_ball.size.x * 0.5 * 0.96)
+	return size * 0.5 + Vector2(local.x, -local.z) * (_ball.size.x * 0.5 * 0.96)
 
 
 func _ring(at: Vector2, k: float, colour: Color, spokes: Array, dot_: bool) -> void:
