@@ -12,7 +12,8 @@ void fragment() {
 	float r = length(p);
 	float soft = fwidth(r);
 	float depth = sqrt(max(1.0 - r * r, 0.0));
-	vec3 w = normalize(ship * vec3(p.x, depth, p.y));
+	// screen right is the ship's +X and screen up its +Z, so the numbers read the right way round
+	vec3 w = normalize(ship * vec3(p.x, depth, -p.y));
 	float pitch = asin(clamp(dot(w, up_dir), -1.0, 1.0));
 	float heading = atan(dot(w, east_dir), dot(w, north_dir));
 	vec2 at = vec2(heading / TAU, 0.5 - pitch / PI);
