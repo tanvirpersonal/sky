@@ -292,6 +292,7 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 			var to_sun := OrbitalMath.to_vec3(solar.bodies["solis"].pos_d) - OrbitalMath.to_vec3(b.pos_d)
 			for m: ShaderMaterial in _lit_mats[bid]:
 				m.set_shader_parameter("sun_dir", to_sun.normalized())
+				m.set_shader_parameter("pole_turn", PlanetRenderer.pole_turn(b))
 
 	var ship_map_pos := OrbitalMath.to_vec3(OrbitalMath.sub64(ship_pos_d, origin)) * MAP_SCALE
 	ship_marker.position = ship_map_pos

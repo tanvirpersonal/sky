@@ -39,7 +39,16 @@ float white(sampler2D map, vec2 at) {
 	return min(c.r, min(c.g, c.b));
 }
 
-float painted(vec3 d) {
+// turns the painted picture round the launch axis so its icy poles stay side-on to the sun
+uniform float pole_turn = 0.0; // the world's angle on its way round the sun
+vec3 turned(vec3 d) {
+	float c = cos(pole_turn);
+	float s = sin(pole_turn);
+	return vec3(d.x * c - d.z * s, d.y, d.x * s + d.z * c);
+}
+
+float painted(vec3 v) {
+	vec3 d = turned(v);
 	vec2 at = vec2(atan(d.x, d.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(d.z, -1.0, 1.0)) / 3.1415927);
 	// The two pictures do not line up to the pixel, so shores would show up as thin clouds.
 	// A real cloud is wider than such a line: take the darkest of the cloudy picture around this

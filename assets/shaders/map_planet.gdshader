@@ -17,6 +17,14 @@ void vertex() {
 	dir = normalize(VERTEX);
 }
 
+// turns the painted picture round the launch axis so its icy poles stay side-on to the sun
+uniform float pole_turn = 0.0; // the world's angle on its way round the sun
+vec3 turned(vec3 d) {
+	float c = cos(pole_turn);
+	float s = sin(pole_turn);
+	return vec3(d.x * c - d.z * s, d.y, d.x * s + d.z * c);
+}
+
 vec3 linear(vec3 c) {
 	return pow(c, vec3(2.2));
 }
@@ -43,7 +51,8 @@ void fragment() {
 	vec3 d = normalize(dir);
 	vec3 base;
 	if (has_map) {
-		vec2 at = vec2(atan(d.x, d.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(d.z, -1.0, 1.0)) / 3.1415927);
+		vec3 m = turned(d);
+		vec2 at = vec2(atan(m.x, m.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(m.z, -1.0, 1.0)) / 3.1415927);
 		// no mip picking by screen slope here, so no line where the picture wraps
 		float lod = max(log2(length(fwidth(d)) * float(textureSize(ground_map, 0).x) / 6.2831853), 0.0);
 		vec3 g = textureLod(ground_map, at, lod).rgb;

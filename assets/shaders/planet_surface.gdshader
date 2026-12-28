@@ -22,6 +22,14 @@ uniform bool has_ground = false; // this world's own soil, seen close up
 varying vec3 planet_pos;
 varying vec3 world_normal;
 
+// turns the painted picture round the launch axis so its icy poles stay side-on to the sun
+uniform float pole_turn = 0.0; // the world's angle on its way round the sun
+vec3 turned(vec3 d) {
+	float c = cos(pole_turn);
+	float s = sin(pole_turn);
+	return vec3(d.x * c - d.z * s, d.y, d.x * s + d.z * c);
+}
+
 void vertex() {
 	planet_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - planet_center;
 	// a flattened triangle has no normal, which turns into a glaring white blot: use "up" there
@@ -108,7 +116,8 @@ void fragment() {
 		float far_off = smoothstep(3.0, 14.0, px);
 		if (far_off > 0.0) {
 			vec3 d = normalize(planet_pos);
-			vec2 at = vec2(atan(d.x, d.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(d.z, -1.0, 1.0)) / 3.1415927);
+			vec3 m = turned(d);
+			vec2 at = vec2(atan(m.x, m.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(m.z, -1.0, 1.0)) / 3.1415927);
 			// picked by distance, not by screen slope, so no line shows where the picture wraps
 			float texel = 6.2831853 * planet_radius / float(textureSize(planet_map, 0).x);
 			vec3 painted = textureLod(planet_map, at, max(log2(px / texel), 0.0) + 0.3).rgb;
@@ -117,7 +126,7 @@ void fragment() {
 			muted *= 1.0 - 0.3 * smoothstep(0.02, 0.2, painted.g - painted.r) * smoothstep(0.0, 0.08, painted.b - painted.r); // calmer shallows
 			// a little relief: slopes facing the sun are brighter
 			vec3 s0 = normalize(sun_dir);
-			vec3 n2 = normalize(d + (s0 - d * dot(s0, d)) * 0.004);
+			vec3 n2 = turned(normalize(d + (s0 - d * dot(s0, d)) * 0.004));
 			vec2 at2 = vec2(atan(n2.x, n2.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(n2.z, -1.0, 1.0)) / 3.1415927);
 			float rise = dot(textureLod(planet_map, at2, max(log2(px / texel), 0.0)).rgb - painted, vec3(0.33));
 			muted *= clamp(1.0 - rise * 2.2 * (1.0 - (map_has_sea ? smoothstep(0.0, 0.06, dot(painted, sea_key)) : 0.0)), 0.6, 1.4);
@@ -136,7 +145,7 @@ void fragment() {
 			if (has_clouds) {
 				// soft shadows under the clouds, shifted away from the sun
 				vec3 s = normalize(sun_dir);
-				vec3 c = normalize(d + (s - d * dot(s, d)) * 0.045);
+				vec3 c = turned(normalize(d + (s - d * dot(s, d)) * 0.045));
 				vec2 cat = vec2(atan(c.x, c.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(c.z, -1.0, 1.0)) / 3.1415927);
 				vec3 cloudy = textureLod(cloud_picture, cat, 1.0).rgb;
 				vec3 clear = textureLod(planet_map, cat, 1.0).rgb;

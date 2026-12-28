@@ -158,6 +158,11 @@ func _add_clouds() -> void:
 
 
 func update_sun_direction(sun_dir_world: Vector3) -> void:
+	var turn := pole_turn(body)
+	if surface_mat != null:
+		surface_mat.set_shader_parameter("pole_turn", turn)
+	if cloud_mat != null:
+		cloud_mat.set_shader_parameter("pole_turn", turn)
 	if atmo_mat != null:
 		atmo_mat.set_shader_parameter("sun_dir", sun_dir_world)
 	if surface_mat != null:
@@ -165,6 +170,11 @@ func update_sun_direction(sun_dir_world: Vector3) -> void:
 		surface_mat.set_shader_parameter("planet_center", global_position)
 	if cloud_mat != null:
 		cloud_mat.set_shader_parameter("sun_dir", sun_dir_world)
+
+
+## Angle of a world on its way round the sun (the sun sits at the origin). A moon gets its planet's.
+static func pole_turn(b: CelestialBody) -> float:
+	return atan2(-b.pos_d[2], b.pos_d[0])
 
 
 ## Keeps boulders scattered under the rocket while it is low.
