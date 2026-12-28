@@ -1,6 +1,6 @@
 # PLAN — painted hangar pictures
 
-**Progress: 43 of 46 done (93%)**
+**Progress: 44 of 46 done (95%)**
 
 | # | File | Status |
 |---|---|---|
@@ -47,7 +47,7 @@
 | 41 | scripts/flight/flight_controller.gd (KSP proportions) | Done |
 | 42 | scripts/flight/rocket_vessel.gd (KSP proportions) | Done |
 | 43 | scripts/flight/map_view.gd (KSP proportions) | Done |
-| 44 | tools/make_sky.py (detailed sky) | Todo |
+| 44 | tools/make_sky.py (detailed sky) | Done |
 | 45 | assets/textures/sky/space_panorama.jpg (detailed sky) | Todo |
 | 46 | assets/shaders/starfield_sky.gdshader (detailed sky) | Todo |
 
