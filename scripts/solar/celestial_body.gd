@@ -43,6 +43,7 @@ var color_peak: Color = Color(0.92, 0.94, 0.96)
 var map_color: Color = Color.WHITE
 var science_multiplier: float = 1.0
 var noise_seed: int = 42
+var painted_map: Texture2D # made by the planet texture engine for worlds with no hand-made picture
 
 # Live 64-bit universal position & velocity [x, y, z]
 var pos_d: PackedFloat64Array = PackedFloat64Array([0.0, 0.0, 0.0])

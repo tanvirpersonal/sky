@@ -176,6 +176,10 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 		mat.set_shader_parameter("has_map", true)
 		mat.set_shader_parameter("has_clouds", true)
 		globe.mesh = sm
+	elif b.painted_map != null:
+		mat.set_shader_parameter("ground_map", b.painted_map)
+		mat.set_shader_parameter("has_map", true)
+		globe.mesh = sm
 	elif other != "" and ResourceLoader.exists(other):
 		mat.set_shader_parameter("ground_map", load(other))
 		mat.set_shader_parameter("has_map", true)

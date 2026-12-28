@@ -4,6 +4,7 @@ extends CanvasLayer
 ## while the tunnel hides everything. Added by the flight scene.
 
 const StarGen := preload("res://scripts/hyper/star_gen.gd")
+const Painter := preload("res://scripts/hyper/planet_painter.gd")
 const PART_ID := "hyper_leap"
 const UNIVERSE_SEED := 2026
 const SHUT := 1.3 # seconds until the tunnel covers the screen
@@ -21,6 +22,7 @@ var _mat: ShaderMaterial
 var _time := -1.0
 var _going := 0
 var _swapped := false
+var _painting := false # the tunnel waits while the new worlds are painted
 
 
 func setup(flight_scene: Node3D) -> void:
@@ -98,7 +100,11 @@ func _process(delta: float) -> void:
 	_home.visible = star_index != 0
 	if _time < 0.0:
 		return
-	_time += minf(delta, 0.05) # building the new worlds must not skip the animation
+	if not _painting:
+		_time += minf(delta, 0.05) # building the new worlds must not skip the animation
+	else:
+		_mat.set_shader_parameter("travel", Time.get_ticks_msec() / 1000.0)
+		return
 	var view := _tunnel.size
 	_mat.set_shader_parameter("aspect", view.x / maxf(view.y, 1.0))
 	_mat.set_shader_parameter("travel", _time)
@@ -122,6 +128,14 @@ func _arrive(index: int) -> void:
 	else:
 		StarGen.build(solar, UNIVERSE_SEED * 1000 + index)
 	solar.update_positions(flight.sim_time)
+	if index != 0:
+		# the ship stands still until its new surroundings exist
+		_painting = true
+		flight.set_physics_process(false)
+		for bid in solar.body_order:
+			await Painter.paint(self, solar.get_body(bid))
+		flight.set_physics_process(true)
+		_painting = false
 	_rebuild_worlds()
 
 	# into a round orbit over the liveliest world, on its day side

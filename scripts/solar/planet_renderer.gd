@@ -77,13 +77,18 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 				surface_mat.set_shader_parameter("sea_key", Vector3(-1.0, 1.0, 0.0))
 				surface_mat.set_shader_parameter("map_colour", 0.66)
 			surface_mat.set_shader_parameter("map_grey", body.id == "luna")
+		if body.painted_map != null:
+			surface_mat.set_shader_parameter("planet_map", body.painted_map)
+			surface_mat.set_shader_parameter("has_map", true)
+			surface_mat.set_shader_parameter("map_has_sea", false) # the ground mesh already knows its sea
+			surface_mat.set_shader_parameter("map_colour", 0.55)
 		if body.id == "terra" and ResourceLoader.exists(TERRA_GROUND):
 			surface_mat.set_shader_parameter("planet_map", load(TERRA_GROUND))
 			surface_mat.set_shader_parameter("has_map", true)
 			if ResourceLoader.exists(TERRA_CLOUDY):
 				surface_mat.set_shader_parameter("cloud_picture", load(TERRA_CLOUDY))
 				surface_mat.set_shader_parameter("has_clouds", true)
-		surface_mat.set_shader_parameter("haze_amount", (0.45 if body.id in ["veridia", "cryon", "nehal"] else 1.0) if body.has_atmosphere else 0.0)
+		surface_mat.set_shader_parameter("haze_amount", (0.45 if body.id in ["veridia", "cryon", "nehal"] or body.id.begins_with("x") else 1.0) if body.has_atmosphere else 0.0)
 		surface_mat.set_shader_parameter("haze_color", body.atmo_color)
 		var terrain := PlanetLOD.new()
 		terrain.name = "Terrain"
@@ -114,7 +119,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			# bright coloured or icy air would wash out the ground below
 			# Forward+ adds light in linear space, which makes the same air look far thicker
 			var gain := 1.0 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 0.45
-			atmo_mat.set_shader_parameter("intensity", gain * (0.55 if body.id in ["veridia", "cryon", "nehal"] else 1.0))
+			atmo_mat.set_shader_parameter("intensity", gain * (0.55 if body.id in ["veridia", "cryon", "nehal"] or body.id.begins_with("x") else 1.0))
 			atmo_mat.render_priority = 1  # always after the clouds; they share a centre and would swap
 			atmo_mesh_inst.material_override = atmo_mat
 			add_child(atmo_mesh_inst)
