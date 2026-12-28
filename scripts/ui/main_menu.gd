@@ -95,6 +95,14 @@ func _setup_ui() -> void:
 	quick_launch.pressed.connect(func(): SoundManager.play_sfx("click", -8.0); GameState.launch_rocket(GameState.active_blueprint))
 	vb.add_child(quick_launch)
 
+	var systems_btn := Button.new()
+	systems_btn.text = "✨  Explore Star Systems"
+	systems_btn.custom_minimum_size = Vector2(0, 42)
+	systems_btn.add_theme_font_size_override("font_size", 14)
+	UITheme.style_button(systems_btn, Color(0.20, 0.16, 0.40), Color(0.62, 0.52, 1.0), Color.WHITE, 8, 12, 8)
+	systems_btn.pressed.connect(func(): SoundManager.play_sfx("click", -8.0); get_tree().change_scene_to_file("res://scenes/system_viewer.tscn"))
+	vb.add_child(systems_btn)
+
 	quality_btn = Button.new()
 	quality_btn.text = "⚙  Graphics Preset: %s" % QUALITY_NAMES[clampi(GameState.quality_preset_index, 0, 3)]
 	quality_btn.custom_minimum_size = Vector2(0, 40)
