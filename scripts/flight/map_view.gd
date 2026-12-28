@@ -285,6 +285,38 @@ func focus_body(bid: String) -> void:
 		cam_dist = 160.0
 
 
+# Names that would sit on top of one another are hidden, the less important one first.
+func _declutter_labels(dominant: CelestialBody, target_body: CelestialBody) -> void:
+	var order: Array = []
+	if solar.bodies.has(focus_body_id):
+		order.append(focus_body_id)
+	if target_body != null:
+		order.append(target_body.id)
+	order.append(dominant.id)
+	order.append("solis")
+	order.append_array(solar.body_order)
+	# screen pixels per font pixel for a fixed-size Label3D
+	var k: float = 0.0012 * map_camera.get_viewport().get_visible_rect().size.y / (2.0 * tan(deg_to_rad(map_camera.fov) * 0.5))
+	var taken: Array[Rect2] = []
+	var seen := {}
+	for bid in order:
+		if seen.has(bid) or not body_nodes.has(bid):
+			continue
+		seen[bid] = true
+		var node: Node3D = body_nodes[bid]
+		var label: Label3D = node.get_child(1)
+		label.visible = false
+		var at: Vector3 = label.global_position
+		if not node.visible or map_camera.is_position_behind(at):
+			continue
+		var size := Vector2(label.text.length() * label.font_size * 0.55, label.font_size * 1.2) * k
+		var mid: Vector2 = map_camera.unproject_position(at) - Vector2(0.0, label.offset.y * k)
+		var box := Rect2(mid - size * 0.5, size)
+		if not taken.any(func(other: Rect2): return other.intersects(box)):
+			taken.append(box)
+			label.visible = true
+
+
 func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 		target_body: CelestialBody, orb: Dictionary) -> void:
 	if not active:
@@ -309,6 +341,8 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 				m.set_shader_parameter("pole_turn", PlanetRenderer.pole_turn(b))
 			if _auroras.has(bid):
 				PlanetRenderer.aim_aurora(_auroras[bid], PlanetRenderer.pole_turn(b), to_sun.normalized())
+
+	_declutter_labels(dominant, target_body)
 
 	var ship_map_pos := OrbitalMath.to_vec3(OrbitalMath.sub64(ship_pos_d, origin)) * MAP_SCALE
 	ship_marker.position = ship_map_pos
