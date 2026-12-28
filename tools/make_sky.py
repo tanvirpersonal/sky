@@ -54,21 +54,22 @@ def diffuse(y0, y1):
     lat = d @ POLE + warp @ POLE * 0.22          # wavy edges instead of a ruled band
     toward = np.clip(d @ CORE, -1, 1)
     bulge = np.exp(-(1 - toward) * 3.2)
-    width = 0.125 + 0.15 * bulge
+    width = 0.085 + 0.12 * bulge
     band = np.exp(-(lat / width) ** 2)
     wide = np.exp(-(lat / (width * 2.8)) ** 2)
-    q = d + warp * 0.24
-    clouds = fbm(q * 13.0, 21, 7)
+    q = d + warp * 0.10
+    flat = q + (q @ POLE)[..., None] * POLE * 1.8   # structures drawn out along the plane
+    clouds = fbm(flat * 9.0, 21, 7)
     grain = fbm(q * 90.0, 31, 3)
-    star_clouds = smooth(0.38, 0.72, clouds) * (0.55 + 0.9 * grain)
-    glow = band * (0.14 + 0.62 * star_clouds) * (0.50 + 0.62 * bulge) + wide * 0.050
+    star_clouds = smooth(0.42, 0.70, clouds) * (0.55 + 0.9 * grain)
+    glow = band * (0.20 + 0.26 * star_clouds + 0.05 * grain) * (0.70 + 0.95 * bulge) + wide * (0.030 + 0.04 * bulge)
     warm = np.array([1.00, 0.84, 0.62]); cool = np.array([0.62, 0.72, 1.00])
     tint = cool + (warm - cool) * np.clip(bulge * 1.4 + (fbm(q * 4.0, 41, 3) - 0.5), 0, 1)[..., None]
     col = glow[..., None] * tint
     # dark dust lanes: thin ridges hugging the middle of the band
-    ridge = 1 - np.abs(fbm(q * 13.0, 51, 6) - 0.5) * 2
+    ridge = 1 - np.abs(fbm(flat * 10.0, 51, 6) - 0.5) * 2
     lanes = smooth(0.74, 1.0, ridge) * np.exp(-(lat / (width * 0.6)) ** 2)
-    blots = smooth(0.54, 0.70, fbm(q * 22.0, 61, 5)) * np.exp(-(lat / (width * 0.8)) ** 2)
+    blots = smooth(0.54, 0.70, fbm(flat * 17.0, 61, 5)) * np.exp(-(lat / (width * 0.8)) ** 2)
     dust = np.clip(lanes * 0.95 + blots * 0.80, 0, 0.90)
     col *= 1 - dust[..., None] * np.array([0.82, 0.90, 0.98])
     # pink and teal gas clouds along the plane, and two faint ones far from it
@@ -81,7 +82,7 @@ def diffuse(y0, y1):
         patch = np.exp(-(1 - d @ c) * 28) * smooth(0.42, 0.75, fbm(q * 11.0, seed, 6))
         col += patch[..., None] * np.array(hue) * 1.3
     # a very faint unevenness so the empty sky is never flat black
-    col += (fbm(d * 2.0, 121, 5) ** 2)[..., None] * np.array([0.010, 0.012, 0.022])
+    # no veil over the empty sky: black stays black
     return col.astype(np.float32), dust.astype(np.float32)
 
 
@@ -135,16 +136,11 @@ def brightness(n, lo, hi, slope):
     return np.minimum(lo * rng.random(n) ** (-1.0 / slope), hi)
 
 
-# the whole sky: a dust of faint stars, fewer middling ones, a handful of bright ones
-for count, lo, hi, slope, sigma in ((125000, 0.07, 0.45, 2.2, 0.55), (22000, 0.20, 0.9, 1.9, 0.62), (2200, 0.45, 1.5, 1.6, 0.85), (220, 0.9, 2.2, 1.4, 1.15)):
-    splat(sphere(count), brightness(count, lo, hi, slope), star_colours(count), sigma, False)
-# the galaxy itself
-for count, spread, lo, hi, sigma in ((380000, 0.085, 0.045, 0.32, 0.5), (90000, 0.19, 0.09, 0.55, 0.58), (2500, 0.11, 0.35, 1.3, 0.85)):
+# Only the glow goes into the picture; the stars are drawn sharp by the sky shader.
+for count, spread, lo, hi, sigma in ((200000, 0.075, 0.025, 0.16, 0.5),):
     splat(near_plane(count, spread), brightness(count, lo, hi, 2.0), star_colours(count), sigma, True)
-# a soft halo round the very brightest
-glints = sphere(70)
-splat(glints, np.full(70, 0.10), star_colours(70), 3.2, False)
 
-img = 1.0 - np.exp(-img * 1.45)                          # filmic shoulder, no hard clipping
-img += (rng.random((H, W, 1)) - 0.5).astype(np.float32) / 255.0
+img = np.maximum(img - 0.006, 0.0)                       # empty sky is truly black
+img = (1.0 - np.exp(-img * 1.0)) ** 1.12                 # gentle, with deep shadows
+img += np.where(img > 0.004, (rng.random((H, W, 1)) - 0.5) / 255.0, 0.0).astype(np.float32)
 Image.fromarray((np.clip(img, 0, 1) * 255).astype(np.uint8)).save("assets/textures/sky/space_panorama.jpg", quality=93, subsampling=0)
