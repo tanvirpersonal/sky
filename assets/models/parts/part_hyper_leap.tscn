@@ -1,0 +1,120 @@
+[gd_scene format=3]
+
+[sub_resource type="StandardMaterial3D" id="hull"]
+albedo_color = Color(0.62, 0.65, 0.72, 1)
+metallic = 0.35
+roughness = 0.38
+
+[sub_resource type="StandardMaterial3D" id="dark"]
+albedo_color = Color(0.08, 0.09, 0.13, 1)
+metallic = 0.6
+roughness = 0.45
+
+[sub_resource type="StandardMaterial3D" id="violet"]
+albedo_color = Color(0.25, 0.08, 0.55, 1)
+metallic = 0.1
+roughness = 0.3
+emission_enabled = true
+emission = Color(0.45, 0.16, 1, 1)
+
+[sub_resource type="StandardMaterial3D" id="cyan"]
+albedo_color = Color(0.05, 0.4, 0.5, 1)
+metallic = 0.1
+roughness = 0.25
+emission_enabled = true
+emission = Color(0.1, 0.85, 1, 1)
+
+[sub_resource type="CylinderMesh" id="foot"]
+material = SubResource("hull")
+top_radius = 0.625
+bottom_radius = 0.625
+height = 0.15
+radial_segments = 28
+rings = 1
+
+[sub_resource type="CylinderMesh" id="neck_low"]
+material = SubResource("dark")
+top_radius = 0.4
+bottom_radius = 0.625
+height = 0.12
+radial_segments = 28
+rings = 1
+
+[sub_resource type="CylinderMesh" id="core"]
+material = SubResource("violet")
+top_radius = 0.4
+bottom_radius = 0.4
+height = 0.56
+radial_segments = 28
+rings = 1
+
+[sub_resource type="CylinderMesh" id="neck_high"]
+material = SubResource("dark")
+top_radius = 0.625
+bottom_radius = 0.4
+height = 0.12
+radial_segments = 28
+rings = 1
+
+[sub_resource type="CylinderMesh" id="head"]
+material = SubResource("hull")
+top_radius = 0.625
+bottom_radius = 0.625
+height = 0.15
+radial_segments = 28
+rings = 1
+
+[sub_resource type="TorusMesh" id="ring_mid"]
+material = SubResource("cyan")
+inner_radius = 0.515
+outer_radius = 0.645
+rings = 32
+ring_segments = 10
+
+[sub_resource type="TorusMesh" id="ring_low"]
+material = SubResource("violet")
+inner_radius = 0.49
+outer_radius = 0.55
+rings = 32
+ring_segments = 10
+
+[sub_resource type="TorusMesh" id="ring_high"]
+material = SubResource("violet")
+inner_radius = 0.49
+outer_radius = 0.55
+rings = 32
+ring_segments = 10
+
+[node name="HyperLeap" type="Node3D"]
+
+[node name="foot" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.475, 0)
+mesh = SubResource("foot")
+
+[node name="neck_low" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.34, 0)
+mesh = SubResource("neck_low")
+
+[node name="core" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+mesh = SubResource("core")
+
+[node name="neck_high" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.34, 0)
+mesh = SubResource("neck_high")
+
+[node name="head" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.475, 0)
+mesh = SubResource("head")
+
+[node name="ring_mid" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
+mesh = SubResource("ring_mid")
+
+[node name="ring_low" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.2, 0)
+mesh = SubResource("ring_low")
+
+[node name="ring_high" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
+mesh = SubResource("ring_high")
