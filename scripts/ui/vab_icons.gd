@@ -109,5 +109,15 @@ static func _svg_body(id: String, hex: String) -> String:
 			return '<polyline points="6 9 12 15 18 9"/>'
 		"close_x":
 			return '<line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/>'
+		"coord_abs":
+			return '<circle cx="12" cy="12" r="8"/><ellipse cx="12" cy="12" rx="3.5" ry="8"/><line x1="4" y1="12" x2="20" y2="12"/>'
+		"coord_local":
+			return '<path d="M12 3v9l7 4"/><path d="M12 12l-7 4"/><polyline points="9.5 5.5 12 3 14.5 5.5"/><polyline points="17.5 13 19 16 15.8 16.8"/>'
+		"stage_add":
+			return '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>'
+		"stage_del":
+			return '<line x1="5" y1="12" x2="19" y2="12"/>'
+		"file_merge":
+			return '<path d="M7 4v8a4 4 0 0 0 4 4h6"/><polyline points="14 13 17 16 14 19"/><circle cx="7" cy="4" r="2"/><circle cx="17" cy="6" r="2"/><path d="M17 8v3a3 3 0 0 1-3 3"/>'
 		_:
 			return '<circle cx="12" cy="12" r="7" fill="none" stroke="%s"/>' % hex

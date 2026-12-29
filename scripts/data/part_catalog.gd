@@ -1122,37 +1122,93 @@ func analyze_blueprint(blueprint: Dictionary, env_name: String = "Terra") -> Dic
 	elif total_dv >= 200.0:
 		capability = "Suborbital Hop"
 
-	# Pre-Flight Engineer's Report (KSP-inspired automated readiness checks!)
+	# Pre-Flight Engineer's Report (Full KSP-grade automated vessel readiness checks!)
 	var has_pod: bool = false
+	var has_probe: bool = false
+	var total_crew_cap: int = 0
 	var has_chute: bool = false
+	var has_stage0_chute: bool = false
 	var has_power: bool = false
+	var has_fins: bool = false
 	var has_stage0_eng: bool = false
 	var has_stage0_dec: bool = false
+	var total_torque: float = 0.0
+	var stage_has_liq_eng: Dictionary = {}
+	var stage_has_liq_fuel: Dictionary = {}
+	var fuel_ducts_count: int = 0
+	for lk in blueprint.get("links", []):
+		if str(lk.get("kind", "")) == "fuel":
+			fuel_ducts_count += 1
+
 	for entry in bp_parts:
 		var def := get_part(entry.get("type", ""))
 		if def.is_empty():
 			continue
-		if def.get("is_pod", false): has_pod = true
+		var stg_n: int = int(entry.get("stage", 0))
+		if def.get("is_pod", false):
+			has_pod = true
+			var ccap: int = int(def.get("crew", 0))
+			if ccap <= 0:
+				has_probe = true
+			total_crew_cap += ccap
+		total_torque += float(def.get("torque", 0.0))
 		var role: String = def.get("part_role", "")
-		if role == "parachute": has_chute = true
-		if role == "solar_panel" or entry.get("type", "") == "battery_pack": has_power = true
-		if int(entry.get("stage", 0)) == 0:
+		if role == "parachute":
+			has_chute = true
+			if stg_n == 0:
+				has_stage0_chute = true
+		if role == "solar_panel" or entry.get("type", "") == "battery_pack" or entry.get("type", "") == "rtg_generator":
+			has_power = true
+		if float(def.get("lift_power", 0.0)) > 0.25:
+			has_fins = true
+		if role == "liquid_engine":
+			stage_has_liq_eng[stg_n] = true
+		if def.get("fuel_type", "none") == "liquid" and float(def.get("fuel_mass", 0.0)) * clampf(float(entry.get("fuel_pct", 1.0)), 0.0, 1.0) > 0.01:
+			stage_has_liq_fuel[stg_n] = true
+		if stg_n == 0:
 			if role == "liquid_engine" or role == "srb": has_stage0_eng = true
 			if role == "decoupler" or role == "radial_decoupler": has_stage0_dec = true
+
+	# Check assigned crew count if user customized crew roster in VAB
+	var assigned_crew_cnt: int = total_crew_cap
+	if blueprint.has("crew") and blueprint["crew"] is Dictionary:
+		assigned_crew_cnt = 0
+		for k_uid in blueprint["crew"]:
+			var seats = blueprint["crew"][k_uid]
+			if seats is Array:
+				for sname in seats:
+					if str(sname).strip_edges() != "":
+						assigned_crew_cnt += 1
 
 	var eng_checks: Array[Dictionary] = []
 	if not has_pod:
 		eng_checks.append({"level": "error", "msg": "No Command Pod or Probe Core attached"})
+	elif not has_probe and total_crew_cap > 0 and assigned_crew_cnt <= 0:
+		eng_checks.append({"level": "error", "msg": "Crewed pod has 0 astronauts assigned (assign crew or add a Probe Core)"})
 	if not has_stage0_eng:
 		eng_checks.append({"level": "error", "msg": "No Engine or SRB assigned to Liftoff Stage 0"})
 	elif twr < 1.02 and env_name == "Terra":
 		eng_checks.append({"level": "error", "msg": "Liftoff TWR %.2f < 1.00 — vehicle cannot lift off" % twr})
+	if not stage_has_liq_eng.is_empty() and total_fuel <= 0.01:
+		eng_checks.append({"level": "error", "msg": "Liquid engine installed with zero propellant!"})
+	if has_stage0_chute:
+		eng_checks.append({"level": "error", "msg": "Parachute assigned to Liftoff Stage 0 — move to final recovery stage!"})
 	if has_stage0_dec:
 		eng_checks.append({"level": "warn", "msg": "Decoupler placed in Liftoff Stage 0"})
+	if cot_w > 0.01:
+		var cot_off_xz: float = Vector2(cot.x - com.x, cot.z - com.z).length()
+		if cot_off_xz > 0.28:
+			eng_checks.append({"level": "warn", "msg": "Thrust misaligned from CoM by %.2fm — asymmetric flip torque!" % cot_off_xz})
+	if bp_parts.size() >= 4 and col.y > com.y + 0.55 and not has_fins:
+		eng_checks.append({"level": "warn", "msg": "Center of Lift above Center of Mass — add tail fins for stability"})
+	if total_torque < 1.0 and has_pod:
+		eng_checks.append({"level": "warn", "msg": "Very low SAS attitude torque — add a Reaction Wheel or RCS"})
 	if not has_chute:
 		eng_checks.append({"level": "warn", "msg": "No Parachute attached for safe atmospheric recovery"})
 	if not has_power:
-		eng_checks.append({"level": "info", "msg": "Consider adding Solar Panels or Battery for deep space"})
+		eng_checks.append({"level": "info", "msg": "Consider adding Solar Panels, RTG, or Battery for deep space"})
+	if fuel_ducts_count > 0:
+		eng_checks.append({"level": "info", "msg": "%d External Fuel Duct(s) active for crossfeed staging" % fuel_ducts_count})
 
 	return {
 		"part_count": bp_parts.size(),
