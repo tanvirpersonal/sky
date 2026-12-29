@@ -74,22 +74,22 @@ func _build_custom_pbr_materials() -> void:
 	var conc_r := _load_tex_safe("res://assets/textures/T_HangarFloor_Roughness.png")
 	var conc_n := _load_tex_safe("res://assets/textures/T_HangarFloor_Normal.png")
 
-	# 1. Metallic Structural Steel
+	# 1. Metallic Structural Steel (calibrated gunmetal highlight contrast so trusswork never crushes to flat black!)
 	var sh_steel := load("res://assets/shaders/pbr_metallic_steel.gdshader") as Shader
 	var m_steel := ShaderMaterial.new()
 	m_steel.shader = sh_steel
-	m_steel.set_shader_parameter("base_steel_color", Color(0.18, 0.20, 0.23))
-	m_steel.set_shader_parameter("worn_edge_color", Color(0.56, 0.60, 0.66))
-	m_steel.set_shader_parameter("base_roughness", 0.44)
+	m_steel.set_shader_parameter("base_steel_color", Color(0.26, 0.30, 0.35))
+	m_steel.set_shader_parameter("worn_edge_color", Color(0.62, 0.66, 0.72))
+	m_steel.set_shader_parameter("base_roughness", 0.42)
 	m_steel.set_shader_parameter("imperfection_tex", imp_r)
 	m_steel.set_shader_parameter("normal_tex", imp_n)
 	_shader_mats["MH_StructuralSteel"] = m_steel
 
 	var m_dark_steel := ShaderMaterial.new()
 	m_dark_steel.shader = sh_steel
-	m_dark_steel.set_shader_parameter("base_steel_color", Color(0.10, 0.11, 0.13))
-	m_dark_steel.set_shader_parameter("worn_edge_color", Color(0.45, 0.48, 0.54))
-	m_dark_steel.set_shader_parameter("base_roughness", 0.48)
+	m_dark_steel.set_shader_parameter("base_steel_color", Color(0.15, 0.18, 0.22))
+	m_dark_steel.set_shader_parameter("worn_edge_color", Color(0.50, 0.54, 0.60))
+	m_dark_steel.set_shader_parameter("base_roughness", 0.46)
 	m_dark_steel.set_shader_parameter("imperfection_tex", imp_r)
 	m_dark_steel.set_shader_parameter("normal_tex", imp_n)
 	_shader_mats["MH_DarkForgedSteel"] = m_dark_steel
@@ -112,6 +112,7 @@ func _build_custom_pbr_materials() -> void:
 		"MH_PaintedWallSlate": [Color(0.24, 0.27, 0.32), 0.54, 0.35, hull_n],
 		"MH_ToolRed":          [Color(0.68, 0.11, 0.09), 0.38, 0.50, imp_n],
 		"MH_CylinderBlue":     [Color(0.14, 0.38, 0.66), 0.36, 0.45, imp_n],
+		"MH_AeroWhiteTank":    [Color(0.84, 0.87, 0.90), 0.34, 0.28, hull_n],
 	}
 	for pkey in paint_defs:
 		var pd: Array = paint_defs[pkey]
@@ -165,17 +166,17 @@ func _build_custom_pbr_materials() -> void:
 
 	var m_diag := ShaderMaterial.new()
 	m_diag.shader = sh_em
-	m_diag.set_shader_parameter("emission_color", Color(0.16, 0.78, 0.96))
-	m_diag.set_shader_parameter("emission_energy", 2.2)
+	m_diag.set_shader_parameter("emission_color", Color(0.16, 0.82, 1.0))
+	m_diag.set_shader_parameter("emission_energy", 3.6)
 	m_diag.set_shader_parameter("pulse_speed", 0.0)
 	_shader_mats["MH_DiagScreen"] = m_diag
 
-	# 6. Industrial Glass Shader
+	# 6. Industrial Glass Shader (crystal-clear blue-tinted armored observation glass revealing illuminated telemetry bays!)
 	var sh_glass := load("res://assets/shaders/pbr_industrial_glass.gdshader") as Shader
 	var m_glass := ShaderMaterial.new()
 	m_glass.shader = sh_glass
-	m_glass.set_shader_parameter("glass_tint", Color(0.54, 0.72, 0.88, 0.36))
-	m_glass.set_shader_parameter("glass_roughness", 0.11)
+	m_glass.set_shader_parameter("glass_tint", Color(0.32, 0.56, 0.78, 0.22))
+	m_glass.set_shader_parameter("glass_roughness", 0.08)
 	_shader_mats["MH_IndustrialGlass"] = m_glass
 
 	# 7. Industrial Rubber & Blast-Pad Thermal Shader
@@ -186,19 +187,37 @@ func _build_custom_pbr_materials() -> void:
 	m_rub.set_shader_parameter("base_roughness", 0.86)
 	_shader_mats["MH_IndustrialRubber"] = m_rub
 
-	# 8. Lightweight Procedural Far-Wall Backdrop Shader (2-triangle Mega-VAB perimeter walls -> zero FPS drop!)
+	# 8. Colossal 120m x 140m x 116m True-Scale Mega-VAB Architectural Wall & Epoxy Deck Shaders!
+	var sh_mwall := load("res://assets/shaders/hangar_mega_wall.gdshader") as Shader
+	var m_mwall := ShaderMaterial.new()
+	m_mwall.shader = sh_mwall
+	m_mwall.set_shader_parameter("bay_width_m", 16.0)
+	m_mwall.set_shader_parameter("imperfection_tex", imp_r)
+	m_mwall.set_shader_parameter("normal_tex", hull_n)
+	_shader_mats["MH_MegaWall"] = m_mwall
+
+	var sh_mfloor := load("res://assets/shaders/hangar_mega_floor.gdshader") as Shader
+	var m_mfloor := ShaderMaterial.new()
+	m_mfloor.shader = sh_mfloor
+	m_mfloor.set_shader_parameter("hole_radius", 7.42)
+	m_mfloor.set_shader_parameter("slab_size_m", 5.0)
+	m_mfloor.set_shader_parameter("detail_albedo", conc_ai)
+	m_mfloor.set_shader_parameter("macro_roughness", conc_r)
+	m_mfloor.set_shader_parameter("normal_tex", conc_n)
+	_shader_mats["MH_MegaFloor"] = m_mfloor
+
 	var sh_far := load("res://assets/shaders/hangar_far_wall.gdshader") as Shader
 	var m_far_side := ShaderMaterial.new()
 	m_far_side.shader = sh_far
 	m_far_side.set_shader_parameter("is_rear_wall", 0.0)
-	m_far_side.set_shader_parameter("bay_width_m", 9.0)
+	m_far_side.set_shader_parameter("bay_width_m", 16.0)
 	m_far_side.set_shader_parameter("detail_tex", imp_r)
 	_shader_mats["MH_FarSideWall"] = m_far_side
 
 	var m_far_rear := ShaderMaterial.new()
 	m_far_rear.shader = sh_far
 	m_far_rear.set_shader_parameter("is_rear_wall", 1.0)
-	m_far_rear.set_shader_parameter("bay_width_m", 9.0)
+	m_far_rear.set_shader_parameter("bay_width_m", 16.0)
 	m_far_rear.set_shader_parameter("detail_tex", imp_r)
 	_shader_mats["MH_FarRearWall"] = m_far_rear
 
@@ -274,31 +293,33 @@ func _setup_lighting_and_atmosphere() -> void:
 	interior_lights_root.name = "InteriorLightingRig"
 	add_child(interior_lights_root)
 
-	# Front-Right & Front-Left Key/Fill worklights scaled for the 56m x 72m x 56m Mega-VAB!
-	_add_omni(Vector3( 11.0, 16.0, 18.0), Color(0.98, 0.97, 0.95), 2.45, 52.0)
-	_add_omni(Vector3(-11.0, 13.0, 17.5), Color(0.84, 0.90, 1.00), 1.85, 50.0)
-	# Rear rim-fill so the back of the rocket & closed hangar doors stay cleanly readable
-	_add_omni(Vector3(  0.0, 18.0, -20.0), Color(0.92, 0.94, 0.98), 1.65, 48.0)
-	# Overhead High-Bay Downward SpotLights illuminating the central rocket stack & turntable
-	_add_spot(Vector3( 0.0, 46.0,  6.0), Vector3(0.0, 8.0, 0.0), Color(0.98, 0.97, 0.93), 5.2, 65.0, 56.0)
-	_add_spot(Vector3( 0.0, 46.0, -10.0), Vector3(0.0, 9.0, -4.0), Color(0.96, 0.97, 1.00), 4.2, 65.0, 56.0)
-	# Warm industrial under-catwalk & floor-equipment bounce lights (left & right gantry bays)
+	# Front-Right & Front-Left Key/Fill worklights scaled for the COLOSSAL 120m x 140m x 116m Mega-VAB!
+	_add_omni(Vector3( 14.0, 20.0,  22.0), Color(0.98, 0.97, 0.95), 2.85, 76.0)
+	_add_omni(Vector3(-14.0, 16.0,  20.5), Color(0.84, 0.91, 1.00), 2.15, 72.0)
+	# Rear rim-fill so the back of the rocket & closed 96m blast door stay cleanly readable
+	_add_omni(Vector3(  0.0, 24.0, -28.0), Color(0.92, 0.95, 1.00), 2.25, 78.0)
+	# Overhead Cathedral High-Bay Downward SpotLights illuminating the central rocket stack & flame trench!
+	_add_spot(Vector3( 0.0, 96.0,  10.0), Vector3(0.0, 10.0,  0.0), Color(0.98, 0.97, 0.93), 9.5, 130.0, 52.0)
+	_add_spot(Vector3( 0.0, 96.0, -14.0), Vector3(0.0, 12.0, -4.0), Color(0.94, 0.97, 1.00), 8.0, 130.0, 52.0)
+	# Warm work-platform bounce lights & Rear Mission Control Gallery cyan glow!
 	for sx in [-1.0, 1.0]:
-		_bounce_lights.append(_add_omni(Vector3(sx * 16.0, 7.0, -10.0), Color(1.0, 0.80, 0.42), 1.55, 28.0))
-		_bounce_lights.append(_add_omni(Vector3(sx * 16.0, 15.0,  6.0), Color(0.92, 0.97, 1.00), 1.65, 30.0))
+		_bounce_lights.append(_add_omni(Vector3(sx * 24.0, 14.0, -12.0), Color(1.0, 0.78, 0.36), 2.6, 48.0))
+		_bounce_lights.append(_add_omni(Vector3(sx * 24.0, 34.0,   6.0), Color(0.90, 0.96, 1.00), 2.8, 52.0))
+		_bounce_lights.append(_add_omni(Vector3(sx * 26.0, 62.0,  -4.0), Color(0.86, 0.94, 1.00), 3.0, 58.0))
+	_bounce_lights.append(_add_omni(Vector3(0.0, 26.0, 52.0), Color(0.24, 0.72, 0.96), 3.4, 52.0))
 	portal_probe = null
 
 
 func _setup_reflection_probe() -> void:
-	# Created AFTER hangar walls, yellow lattice towers, and LED strips are spawned so cubemap captures everything!
+	# Created AFTER hangar walls, curved work platforms, bridge cranes, and LED banks so cubemap captures the whole 120x140x116m hall!
 	interior_probe = ReflectionProbe.new()
 	interior_probe.name = "HighBayReflectionProbe"
 	interior_probe.update_mode = ReflectionProbe.UPDATE_ONCE
 	interior_probe.box_projection = true
-	interior_probe.size = Vector3(58.0, 58.0, 74.0)
-	interior_probe.position = Vector3(0.0, 26.0, 0.0)
-	interior_probe.intensity = 1.0
-	interior_probe.max_distance = 95.0
+	interior_probe.size = Vector3(124.0, 120.0, 144.0)
+	interior_probe.position = Vector3(0.0, 56.0, 0.0)
+	interior_probe.intensity = 1.05
+	interior_probe.max_distance = 175.0
 	interior_probe.mesh_lod_threshold = 4.0
 	interior_probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
 	add_child(interior_probe)
@@ -385,129 +406,100 @@ func _assemble_modular_facility() -> void:
 	secondary_props_root = Node3D.new(); secondary_props_root.name = "PropsGroup"; add_child(secondary_props_root)
 
 	# =========================================================================
-	# HUGE 56m x 72m x 56m MEGA-VAB HIGH-BAY ASSEMBLY (ZERO CAMERA CLIPPING!)
-	# Uses lightweight 2-triangle shader backdrop panels for far perimeter walls
-	# + hero 3D Blender modules in mid/foreground for ultra-high FPS!
+	# COLOSSAL 120m W x 140m D x 116m H AEROSPACE MEGA-VAB HIGH-BAY 01!
+	# - Zero camera wall clipping even at 58m max zoom & 72m vertical pan!
+	# - True 1:1 world-meter PBR wall & epoxy floor shaders (8 tris perimeter!)
+	# - 10 bespoke Blender 5.3 MCP monumental modules welded per material for high FPS!
 	# =========================================================================
 
-	# 1. FLOOR & CENTRAL ROCKET INTEGRATION TURNTABLE (R=4.65m pit at 0,0,0) + GIANT EXTENDED CONCRETE DECK!
-	_spawn_module(floor_grp, "floor/mod_floor_slab.glb", Vector3.ZERO)
-	_spawn_module(floor_grp, "floor/mod_integration_turntable.glb", Vector3.ZERO)
-	# Seamless outer concrete deck slabs extending floor cleanly to X: +-30m, Z: -38..+38m (at Y=-0.015 so zero z-fight with inner slab!)
-	for ext in [
-		[Vector3(-21.5, -0.20,  0.0), Vector3(17.5, 0.36, 78.0)],
-		[Vector3( 21.5, -0.20,  0.0), Vector3(17.5, 0.36, 78.0)],
-		[Vector3(  0.0, -0.20, 28.0), Vector3(28.0, 0.36, 20.5)],
-		[Vector3(  0.0, -0.20,-30.5), Vector3(28.0, 0.36, 15.0)],
-	]:
-		var ef := MeshInstance3D.new()
-		var eb := BoxMesh.new()
-		eb.size = ext[1]
-		ef.mesh = eb
-		ef.position = ext[0]
-		ef.material_override = _shader_mats["MH_ConcreteFloor"]
-		floor_grp.add_child(ef)
+	# 1. HERO R=8.4m RECESSED FLAME-TRENCH PEDESTAL & 120m x 140m TRUE-SCALE EPOXY CONCRETE DECK!
+	_spawn_module(floor_grp, "mega/mega_integration_pedestal.glb", Vector3.ZERO)
+	var mega_deck := MeshInstance3D.new()
+	var deck_pm := PlaneMesh.new()
+	deck_pm.size = Vector2(121.0, 141.0)
+	mega_deck.mesh = deck_pm
+	mega_deck.position = Vector3(0.0, 0.0, 0.0)
+	mega_deck.material_override = _shader_mats["MH_MegaFloor"]
+	floor_grp.add_child(mega_deck)
 
-	# The painted floor covers the whole bay; without it the built grates are used
-	var painted_floor := ResourceLoader.exists(FLOOR_IMAGE)
-	if painted_floor:
-		_add_painted_floor(floor_grp)
-	for bz in ([] if painted_floor else [-24.0, -12.0, 0.0, 12.0, 24.0]):
-		_spawn_module(floor_grp, "floor/mod_trench_grate.glb", Vector3(-8.8, 0.0, bz), Vector3.ZERO, Vector3(1.1, 1.0, 1.8), 110.0)
-		_spawn_module(floor_grp, "floor/mod_trench_grate.glb", Vector3( 8.8, 0.0, bz), Vector3.ZERO, Vector3(1.1, 1.0, 1.8), 110.0)
-
-	# 2. LIGHTWEIGHT 2-TRIANGLE FAR PERIMETER WALLS & CEILING (56m W x 72m D x 56m H — 8 TRIANGLES TOTAL!)
+	# 2. LIGHTWEIGHT 8-TRIANGLE SEALED PERIMETER SHELL (X: +-60m, Z: +-70m, Y: 0..116m — ZERO OUTSIDE LIGHT LEAK!)
 	for sx in [-1.0, 1.0]:
 		var sw := MeshInstance3D.new()
 		var qm := QuadMesh.new()
-		qm.size = Vector2(74.0, 56.5)
+		qm.size = Vector2(141.0, 117.0)
 		sw.mesh = qm
-		sw.position = Vector3(sx * 27.6, 28.0, 0.0)
+		sw.position = Vector3(sx * 60.0, 58.0, 0.0)
 		sw.rotation_degrees = Vector3(0.0, 90.0 if sx < 0.0 else -90.0, 0.0)
-		sw.material_override = _picture_wall(SIDE_WALL_IMAGE, _shader_mats["MH_FarSideWall"])
+		sw.material_override = _shader_mats["MH_MegaWall"]
 		struct_grp.add_child(sw)
 
-	var rear_quad := MeshInstance3D.new()
+	var front_wall := MeshInstance3D.new()
+	var fqm := QuadMesh.new()
+	fqm.size = Vector2(121.0, 117.0)
+	front_wall.mesh = fqm
+	front_wall.position = Vector3(0.0, 58.0, -70.0)
+	front_wall.material_override = _shader_mats["MH_MegaWall"]
+	struct_grp.add_child(front_wall)
+
+	var rear_wall := MeshInstance3D.new()
 	var rqm := QuadMesh.new()
-	rqm.size = Vector2(56.0, 56.5)
-	rear_quad.mesh = rqm
-	rear_quad.position = Vector3(0.0, 28.0, 35.8)
-	rear_quad.rotation_degrees = Vector3(0.0, 180.0, 0.0)
-	rear_quad.material_override = _picture_wall(BACK_WALL_IMAGE, _shader_mats["MH_FarRearWall"])
-	struct_grp.add_child(rear_quad)
+	rqm.size = Vector2(121.0, 117.0)
+	rear_wall.mesh = rqm
+	rear_wall.position = Vector3(0.0, 58.0, 70.0)
+	rear_wall.rotation_degrees = Vector3(0.0, 180.0, 0.0)
+	rear_wall.material_override = _shader_mats["MH_MegaWall"]
+	struct_grp.add_child(rear_wall)
 
 	var roof_cap := MeshInstance3D.new()
 	var rbox := BoxMesh.new()
-	rbox.size = Vector3(58.0, 0.6, 76.0)
+	rbox.size = Vector3(124.0, 1.2, 144.0)
 	roof_cap.mesh = rbox
-	roof_cap.position = Vector3(0.0, 55.6, 0.0)
+	roof_cap.position = Vector3(0.0, 116.2, 0.0)
 	roof_cap.material_override = _shader_mats["MH_DarkForgedSteel"]
 	struct_grp.add_child(roof_cap)
 
-	# 3. HERO 3D STEEL H-BEAM COLUMNS (scaled to 54m tall at X=+-26.2m) & SPANNING ROOF TRUSSES (Y=50.5m)
-	var col_zs: Array[float] = [-30.0, -18.0, -6.0, 6.0, 18.0, 30.0]
-	for cz in col_zs:
-		_spawn_module(struct_grp, "structural/mod_steel_column.glb", Vector3(-26.2, 0.0, cz), Vector3(0, 0, 0), Vector3(1.35, 1.94, 1.35))
-		_spawn_module(struct_grp, "structural/mod_steel_column.glb", Vector3( 26.2, 0.0, cz), Vector3(0, 180, 0), Vector3(1.35, 1.94, 1.35))
-	for tz in [-24.0, -8.0, 8.0, 24.0]:
-		_spawn_module(struct_grp, "structural/mod_roof_truss.glb", Vector3(0.0, 50.2, tz), Vector3.ZERO, Vector3(2.12, 1.85, 1.4))
+	# 3. 16 MONUMENTAL 112m VERTICAL STEEL SUPER-COLUMNS (X=+-58.0m) & 7 CATHEDRAL 118m ROOF TRUSSES (Y=104m)!
+	for cz in [-56.0, -40.0, -24.0, -8.0, 8.0, 24.0, 40.0, 56.0]:
+		_spawn_module(struct_grp, "mega/mega_super_column.glb", Vector3(-58.0, 0.0, cz), Vector3(0.0, 0.0, 0.0))
+		_spawn_module(struct_grp, "mega/mega_super_column.glb", Vector3( 58.0, 0.0, cz), Vector3(0.0, 180.0, 0.0))
+	for tz in [-52.0, -35.0, -18.0, 0.0, 18.0, 35.0, 52.0]:
+		_spawn_module(struct_grp, "mega/mega_roof_truss.glb", Vector3(0.0, 103.8, tz), Vector3.ZERO)
 
-	# 4. HERO MULTI-LEVEL 3D MAINTENANCE PLATFORMS (wide clear 40m center bay!), WRAP BALCONIES, ELEVATOR & STAIRS!
-	var plat_zs: Array[float] = [-24.0, -12.0, 0.0, 12.0, 24.0]
-	for lv_y in [9.5, 19.5, 30.0]:
-		for bz in plat_zs:
-			_spawn_module(plat_grp, "platforms/mod_gantry_platform.glb", Vector3(-25.8, lv_y, bz), Vector3(0, 0, 0), Vector3(1.45, 1.15, 1.98), 140.0)
-			_spawn_module(plat_grp, "platforms/mod_gantry_platform.glb", Vector3( 25.8, lv_y, bz), Vector3(0, 180, 0), Vector3(1.45, 1.15, 1.98), 140.0)
+	# 4. 5 MONUMENTAL TIERS OF RETRACTABLE NASA VAB CURVED CIRCULAR ROCKET WORK PLATFORMS (49m..54m WIDE-OPEN CENTRAL WELL!)
+	var plat_tiers := [
+		[18.0, 1.06],
+		[34.0, 1.03],
+		[50.0, 1.00],
+		[66.0, 1.00],
+		[80.0, 1.00],
+	]
+	for pt in plat_tiers:
+		var py: float = pt[0]
+		var ps: float = pt[1]
+		_spawn_module(plat_grp, "mega/mega_curved_work_platform.glb", Vector3(0.0, py, 0.0), Vector3(0.0, 0.0, 0.0), Vector3(ps, 1.0, ps))
+		_spawn_module(plat_grp, "mega/mega_curved_work_platform.glb", Vector3(0.0, py, 0.0), Vector3(0.0, 180.0, 0.0), Vector3(ps, 1.0, ps))
 
-	# NASA VAB-inspired C-shaped upper service balconies cleanly retracted wide at X=+-25.4m
-	_spawn_module(plat_grp, "platforms/mod_wrap_platform.glb", Vector3(-25.4, 30.05, -4.0), Vector3(0, 0, 0), Vector3(1.35, 1.15, 1.35))
-	_spawn_module(plat_grp, "platforms/mod_wrap_platform.glb", Vector3( 25.4, 30.05, -4.0), Vector3(0, 180, 0), Vector3(1.35, 1.15, 1.35))
+	# 5. TWIN COLOSSAL 325-TON & 175-TON DOUBLE-GIRDER YELLOW OVERHEAD BRIDGE CRANES (Y = 91.8m!)
+	_spawn_module(crane_grp, "mega/mega_hero_bridge_crane.glb", Vector3(0.0, 91.8, -6.0), Vector3.ZERO)
+	_spawn_module(crane_grp, "mega/mega_hero_bridge_crane.glb", Vector3(0.0, 91.8, 38.0), Vector3(0.0, 180.0, 0.0))
 
-	# Caged Elevator Tower on Left Rear & Switchback Stairs on Right Gantry
-	_spawn_module(plat_grp, "platforms/mod_elevator_shaft.glb", Vector3(-22.5, 0.0, 22.0), Vector3.ZERO, Vector3(1.25, 1.85, 1.25))
-	for si in range(3):
-		_spawn_module(plat_grp, "platforms/mod_access_stair.glb", Vector3(22.8, float(si) * 9.5, -18.0 + float(si) * 9.0), Vector3.ZERO, Vector3(1.2, 1.95, 1.6), 140.0)
+	# 6. MONUMENTAL 96m SEALED NASA INVERTED-T LAUNCH PORTAL (FRONT Z=-69.0m) & 3-STORY CONTROL GALLERY (REAR Z=+69.2m)!
+	_spawn_module(door_grp, "mega/mega_highbay_blast_door.glb", Vector3(0.0, 0.0, -69.0), Vector3.ZERO)
+	_spawn_module(door_grp, "mega/mega_control_gallery.glb", Vector3(0.0, 0.0, 69.2), Vector3.ZERO)
 
-	# 5. GIANT 250-TON DOUBLE-GIRDER OVERHEAD BRIDGE CRANE (48m span at Y=46.5m) + TWIN DOORWAY JIB CRANES!
-	_spawn_module(crane_grp, "cranes/mod_bridge_crane.glb", Vector3(0.0, 46.5, -6.0), Vector3.ZERO, Vector3(2.15, 1.55, 1.45))
-	_spawn_module(crane_grp, "cranes/mod_cantilever_jib.glb", Vector3(-24.8, 34.5, -28.0), Vector3(0, 0, 0), Vector3(1.65, 1.35, 1.35))
-	_spawn_module(crane_grp, "cranes/mod_cantilever_jib.glb", Vector3( 24.8, 34.5, -28.0), Vector3(0, 180, 0), Vector3(1.65, 1.35, 1.35))
-
-	# 6. MONUMENTAL HIGH-BAY PORTAL — FULLY CLOSED & SEALED (zero outside light leak!)
-	if ResourceLoader.exists(DOOR_WALL_IMAGE):
-		var front := MeshInstance3D.new()
-		var fqm := QuadMesh.new()
-		fqm.size = Vector2(56.0, 56.5)
-		front.mesh = fqm
-		front.position = Vector3(0.0, 28.0, -35.8)
-		front.material_override = _picture_wall(DOOR_WALL_IMAGE, null)
-		door_grp.add_child(front)
-	else:
-		_spawn_module(door_grp, "doors/mod_door_portal.glb", Vector3(0.0, 0.0, -35.8), Vector3.ZERO, Vector3(2.12, 1.96, 1.4))
-		for dx in [-7.75, 7.75]:
-			_spawn_module(door_grp, "doors/mod_sliding_door_panel.glb", Vector3(dx, 0.0, -36.5), Vector3.ZERO, Vector3(2.68, 1.95, 1.4))
-		_spawn_module(door_grp, "doors/mod_overhead_shutter.glb", Vector3(0.0, 37.8, -35.4), Vector3.ZERO, Vector3(2.12, 1.95, 1.4))
-		# Solid dark-steel light-blocker backing right behind closed doors so zero light leaks through seams/slits!
-		var seal := MeshInstance3D.new()
-		var sbox := BoxMesh.new()
-		sbox.size = Vector3(34.0, 46.0, 0.5)
-		seal.mesh = sbox
-		seal.position = Vector3(0.0, 23.0, -37.2)
-		seal.material_override = _shader_mats["MH_DarkForgedSteel"]
-		door_grp.add_child(seal)
-
-	# 7. OVERHEAD HIGH-BAY LED LUMINAIRES & SAFETY BEACONS
-	for lz in [-24.0, -8.0, 8.0, 24.0]:
-		for lx in [-12.0, 0.0, 12.0]:
-			_spawn_module(light_grp, "lighting/mod_highbay_luminaire.glb", Vector3(lx, 48.8, lz), Vector3.ZERO, Vector3(1.5, 1.4, 1.5), 160.0)
-	for bpos in [Vector3(-14.6, 3.8, -34.5), Vector3(14.6, 3.8, -34.5), Vector3(-20.8, 9.8, -10.0), Vector3(20.8, 9.8, -10.0)]:
-		_spawn_module(light_grp, "lighting/mod_warning_beacon.glb", bpos, Vector3.ZERO, Vector3(1.4, 1.4, 1.4), 130.0)
-
-	# 8. HERO FLOOR PROPS (Yellow Scissor Lifts & Tool Stations placed cleanly outside wide rocket envelope!)
-	_spawn_module(secondary_props_root, "props/mod_scissor_lift.glb", Vector3(-11.8, 0.0, -14.5), Vector3(0, 18, 0), Vector3.ONE, 120.0)
-	_spawn_module(secondary_props_root, "props/mod_scissor_lift.glb", Vector3( 12.2, 0.0, -12.5), Vector3(0, -160, 0), Vector3.ONE, 120.0)
-	_spawn_module(secondary_props_root, "props/mod_tool_station.glb", Vector3(-14.5, 0.0, -3.5), Vector3(0, 0, 0), Vector3.ONE, 110.0)
-	_spawn_module(secondary_props_root, "props/mod_tool_station.glb", Vector3( 14.5, 0.0,  3.5), Vector3(0, 180, 0), Vector3.ONE, 110.0)
+	# 7. HUMAN-SCALE AEROSPACE GROUND SUPPORT EQUIPMENT (OUTER STAGING BAYS |X| >= 20m — 100% CLEAR OF BUILD ZONE!)
+	# 4x 12m Horizontal LOX/LH2 Ground Cryogenic Storage Vessels
+	for sx in [-1.0, 1.0]:
+		_spawn_module(secondary_props_root, "mega/mega_gse_cryo_tank.glb", Vector3(sx * 45.0, 0.0, -34.0), Vector3(0.0, 90.0 if sx < 0.0 else -90.0, 0.0))
+		_spawn_module(secondary_props_root, "mega/mega_gse_cryo_tank.glb", Vector3(sx * 45.0, 0.0,  20.0), Vector3(0.0, 90.0 if sx < 0.0 else -90.0, 0.0))
+		# 4x 9m Mobile Rocket Service Scaffold Towers
+		_spawn_module(secondary_props_root, "mega/mega_gse_cradle.glb", Vector3(sx * 29.0, 0.0, -20.0), Vector3(0.0, 18.0 * sx, 0.0))
+		_spawn_module(secondary_props_root, "mega/mega_gse_cradle.glb", Vector3(sx * 31.0, 0.0,  18.0), Vector3(0.0, -162.0 * sx, 0.0))
+		# 4x Human-Scale Mobile Telemetry Consoles, Red Tool Chests & Pressurized N2 Gas Racks
+		_spawn_module(secondary_props_root, "mega/mega_gse_console.glb", Vector3(sx * 21.5, 0.0, -10.0), Vector3(0.0, -72.0 * sx, 0.0))
+		_spawn_module(secondary_props_root, "mega/mega_gse_console.glb", Vector3(sx * 22.5, 0.0,  14.0), Vector3(0.0, -108.0 * sx, 0.0))
+		# Yellow High-Reach Scissor Lifts parked near staging line
+		_spawn_module(secondary_props_root, "props/mod_scissor_lift.glb", Vector3(sx * 19.5, 0.0, -24.0), Vector3(0.0, 22.0 * sx, 0.0))
 
 
 # ---------------------------------------------------------------------------
