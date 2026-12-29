@@ -1176,23 +1176,16 @@ def _build_srb_segmented(prefix: str, H: float, R: float, cx: float, n_segments:
         add_box_at(bm_ti_dark, Matrix.Translation((cx + R + tunnel_d * 0.55, 0.0, zt)),
                    (tunnel_d * 0.9, tunnel_w * 1.25, 0.028), bevel_w=0.003)
 
-    # Forged heavy titanium/bronze core attachment pylons reaching cleanly to X = 0.000!
-    pylon_zs = [z_body_bot + body_span * 0.18, z_body_bot + body_span * 0.82]
-    if n_segments >= 4:
-        pylon_zs.insert(1, z_body_bot + body_span * 0.50)
-    span_x = cx - R * 0.92
+    # Forged flush core/decoupler attachment saddle strip at X = -0.015..+0.025 (zero gap on both tanks & TT-38K/TT-70!)
+    saddle_h = body_span * 0.72
+    add_box_at(bm_ti_dark, Matrix.Translation((0.004, 0.0, 0.5 * (z_body_bot + z_body_top))),
+               (0.036, R * 0.44, saddle_h), bevel_w=0.006)
+    pylon_zs = [z_body_bot + body_span * 0.18, 0.5 * (z_body_bot + z_body_top), z_body_bot + body_span * 0.82]
     for zp in pylon_zs:
-        # Horizontal forged pylon beam touching X = 0.000
-        add_box_at(bm_ti_dark, Matrix.Translation((span_x * 0.5, 0.0, zp)),
-                   (span_x + 0.04, R * 0.36, R * 0.28), bevel_w=0.008)
-        # Mounting footplate flush at X = 0.000..0.024
-        add_box_at(bm_ti, Matrix.Translation((0.014, 0.0, zp)),
-                   (0.028, R * 0.52, R * 0.44), bevel_w=0.005)
-        add_box_at(bm_bronze, Matrix.Translation((span_x * 0.55, 0.0, zp)),
-                   (span_x * 0.42, R * 0.42, R * 0.12), bevel_w=0.003)
-        # Diagonal forged load struts from footplate into booster casing
-        add_strut_between(bm_ti, Vector((0.02, 0.0, zp + R * 0.16)), Vector((cx - R * 0.88, 0.0, zp + R * 0.52)), 0.018, 0.018, segs=8)
-        add_strut_between(bm_ti, Vector((0.02, 0.0, zp - R * 0.16)), Vector((cx - R * 0.88, 0.0, zp - R * 0.52)), 0.018, 0.018, segs=8)
+        add_box_at(bm_ti, Matrix.Translation((0.008, 0.0, zp)),
+                   (0.044, R * 0.62, R * 0.48), bevel_w=0.006)
+        add_box_at(bm_bronze, Matrix.Translation((0.020, 0.0, zp)),
+                   (0.028, R * 0.52, R * 0.16), bevel_w=0.003)
 
     # Flared conical aft thrust skirt + hydraulic TVC pod + hollow carbon-phenolic SRB bell nozzle!
     skirt_prof = [
@@ -1223,15 +1216,15 @@ def _build_srb_segmented(prefix: str, H: float, R: float, cx: float, n_segments:
 
 
 def build_srb_booster(mats: dict, col: bpy.types.Collection) -> list[bpy.types.Object]:
-    return _build_srb_segmented("srb_hammer", 3.25, 0.320, 0.44, 2, False, mats, col)
+    return _build_srb_segmented("srb_hammer", 3.25, 0.320, 0.320, 2, False, mats, col)
 
 
 def build_srb_heavy(mats: dict, col: bpy.types.Collection) -> list[bpy.types.Object]:
-    return _build_srb_segmented("srb_thumper", 4.60, 0.380, 0.50, 3, True, mats, col)
+    return _build_srb_segmented("srb_thumper", 4.60, 0.380, 0.380, 3, True, mats, col)
 
 
 def build_srb_kickback(mats: dict, col: bpy.types.Collection) -> list[bpy.types.Object]:
-    return _build_srb_segmented("srb_kickback", 6.40, 0.440, 0.56, 5, True, mats, col)
+    return _build_srb_segmented("srb_kickback", 6.40, 0.440, 0.440, 5, True, mats, col)
 
 
 # ---------------------------------------------------------------------------

@@ -1859,7 +1859,10 @@ func _build_radial_surface_plan(def: Dictionary, parent_entry: Dictionary, pdef:
 		return
 
 	# Case B: True 3D Oriented & Tapered Radial Surface Attachment around cylindrical/conical parent!
-	var base_angle: float = atan2(-local_hit.z, local_hit.x)
+	# Account for radial parents whose cylinder centerline is shifted outward along +X (e.g. SRBs: outboard_x == radius)!
+	var p_axis_off := Vector3(float(pdef.get("outboard_x", 0.0)), 0.0, 0.0) if pdef.get("attach_mode") == "radial" else Vector3.ZERO
+	var local_hit_axis := local_hit - p_axis_off
+	var base_angle: float = atan2(-local_hit_axis.z, local_hit_axis.x)
 	if angle_snap:
 		var snap_rad: float = deg_to_rad(15.0)
 		base_angle = round(base_angle / snap_rad) * snap_rad
@@ -1884,7 +1887,7 @@ func _build_radial_surface_plan(def: Dictionary, parent_entry: Dictionary, pdef:
 
 	if around_origin:
 		if mirror_symmetry and sym_count >= 2:
-			var loc_p0 := Vector3(cos(base_angle) * attach_r, local_y, -sin(base_angle) * attach_r)
+			var loc_p0 := p_axis_off + Vector3(cos(base_angle) * attach_r, local_y, -sin(base_angle) * attach_r)
 			var loc_b0 := (Basis(Vector3.UP, base_angle) * Basis(Vector3.BACK, slope_tilt) * held_b).orthonormalized()
 			var w_p0 := ppos + p_basis * loc_p0
 			var w_b0 := (p_basis * loc_b0).orthonormalized()
@@ -1908,7 +1911,7 @@ func _build_radial_surface_plan(def: Dictionary, parent_entry: Dictionary, pdef:
 		else:
 			for i in range(sym_count):
 				var a: float = base_angle + (TAU * float(i) / float(sym_count))
-				var loc_pi := Vector3(cos(a) * attach_r, local_y, -sin(a) * attach_r)
+				var loc_pi := p_axis_off + Vector3(cos(a) * attach_r, local_y, -sin(a) * attach_r)
 				var loc_bi := (Basis(Vector3.UP, a) * Basis(Vector3.BACK, slope_tilt) * held_b).orthonormalized()
 				_current_placement_plan.append({
 					"type": def["id"],
@@ -1921,7 +1924,7 @@ func _build_radial_surface_plan(def: Dictionary, parent_entry: Dictionary, pdef:
 	elif p_sg2 >= 0 and sym_count > 1:
 		# Inherit parent side-booster symmetry (both Mirror & Radial handled cleanly in 3D!)
 		var p_sm2: String = str(parent_entry.get("sym_method", "radial"))
-		var loc_p0 := Vector3(cos(base_angle) * attach_r, local_y, -sin(base_angle) * attach_r)
+		var loc_p0 := p_axis_off + Vector3(cos(base_angle) * attach_r, local_y, -sin(base_angle) * attach_r)
 		var loc_b0 := (Basis(Vector3.UP, base_angle) * Basis(Vector3.BACK, slope_tilt) * held_b).orthonormalized()
 		var w_p0 := ppos + p_basis * loc_p0
 		var w_b0 := (p_basis * loc_b0).orthonormalized()
@@ -1964,7 +1967,7 @@ func _build_radial_surface_plan(def: Dictionary, parent_entry: Dictionary, pdef:
 		# Non-symmetric off-center parent: revolve sym_count around this parent's own axis!
 		for i in range(sym_count):
 			var a2: float = base_angle + (TAU * float(i) / float(sym_count))
-			var loc_p2 := Vector3(cos(a2) * attach_r, local_y, -sin(a2) * attach_r)
+			var loc_p2 := p_axis_off + Vector3(cos(a2) * attach_r, local_y, -sin(a2) * attach_r)
 			var loc_b2 := (Basis(Vector3.UP, a2) * Basis(Vector3.BACK, slope_tilt) * held_b).orthonormalized()
 			_current_placement_plan.append({
 				"type": def["id"],

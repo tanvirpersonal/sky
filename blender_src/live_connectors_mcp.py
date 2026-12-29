@@ -601,25 +601,25 @@ def _build_radial_separator(prefix: str, H: float, outboard_x: float, n_pistons:
     bm_hull, bm_haz = bmesh.new(), bmesh.new()
     bm_ti, bm_ti_dark, bm_bronze, bm_comp, bm_orange = [bmesh.new() for _ in range(5)]
 
-    # 1. Core-side curved titanium mounting footplate flush at X = 0.000..0.026
-    add_box_at(bm_ti_dark, Matrix.Translation((0.012, 0.0, 0.0)), (0.028, w * 1.04, H * 0.98), bevel_w=0.006)
-    add_box_at(bm_hull, Matrix.Translation((0.026, 0.0, 0.0)), (0.020, w * 0.86, H * 0.84), bevel_w=0.005)
+    # 1. Core-side deep curved-hugging titanium mounting saddle (sinks cleanly -0.032m into curved core tanks -> ZERO edge gap!)
+    add_box_at(bm_ti_dark, Matrix.Translation((-0.004, 0.0, 0.0)), (0.056, w * 1.00, H * 0.98), bevel_w=0.008)
+    add_box_at(bm_hull, Matrix.Translation((0.022, 0.0, 0.0)), (0.024, w * 0.82, H * 0.84), bevel_w=0.005)
     # 12 mounting flange hex bolts along the core baseplate
     for iz in range(6):
         zb = -hh * 0.82 + (H * 0.82) * (iz / 5.0)
         for sy in (-1.0, 1.0):
-            add_cylinder_at(bm_ti, Matrix.Translation((0.026, sy * w * 0.44, zb)) @ Matrix.Rotation(math.pi * 0.5, 4, "Y"),
+            add_cylinder_at(bm_ti, Matrix.Translation((0.024, sy * w * 0.42, zb)) @ Matrix.Rotation(math.pi * 0.5, 4, "Y"),
                             0.010, 0.009, 0.014, segs=6)
 
-    # 2. Outboard booster cradle plate flush at X = outboard_x (reaches slightly inward for solid seating!)
-    cradle_x = outboard_x - 0.014
-    add_box_at(bm_ti_dark, Matrix.Translation((cradle_x, 0.0, 0.0)), (0.028, w * 0.94, H * 0.92), bevel_w=0.006)
-    # Upper & lower machined booster guide jaws at X = outboard_x
+    # 2. Outboard booster cradle plate & hugging clamp jaws extending slightly into curved booster wall (+0.034m -> ZERO air gap!)
+    cradle_x = outboard_x + 0.002
+    add_box_at(bm_ti_dark, Matrix.Translation((cradle_x, 0.0, 0.0)), (0.056, w * 0.92, H * 0.92), bevel_w=0.008)
+    # Upper & lower machined curved-hugging booster guide jaws embracing booster wall
     for sz in (-1.0, 1.0):
-        add_box_at(bm_ti, Matrix.Translation((outboard_x - 0.006, 0.0, sz * hh * 0.72)),
-                   (0.022, w * 1.12, 0.14), bevel_w=0.005)
+        add_box_at(bm_ti, Matrix.Translation((outboard_x + 0.008, 0.0, sz * hh * 0.72)),
+                   (0.052, w * 1.12, 0.14), bevel_w=0.006)
         add_box_at(bm_bronze, Matrix.Translation((outboard_x - 0.028, 0.0, sz * hh * 0.72)),
-                   (0.028, w * 0.76, 0.075), bevel_w=0.003)
+                   (0.032, w * 0.76, 0.075), bevel_w=0.003)
 
     # 3. Forged dark-titanium scissor-truss A-frame arms spanning X = 0.02 -> outboard_x - 0.02
     x0, x1 = 0.025, outboard_x - 0.020
