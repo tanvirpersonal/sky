@@ -81,6 +81,9 @@ var _compound_start_uid: int = -1
 var _current_placement_plan: Array[Dictionary] = [] # Computed live ghost transforms & parent links
 var _placement_valid: bool = false
 var _open_stack_nodes: Array[Dictionary] = []       # { pos, dir, dir_up, radius, parent_uid, sym_group }
+var _ghost_pool: Array[Dictionary] = []             # Pooled ghost Node3D hierarchies (zero-alloc mouse move!)
+var _ghost_pool_key: String = ""
+var _ghost_pool_mat: Material = null
 
 # Selection, Gizmo Dragging & Whole-Vessel Shift-Move
 var selected_uid: int = -1
@@ -198,7 +201,7 @@ func _ready() -> void:
 	_ensure_blueprint_fields()
 	_sync_uid_counters()
 	craft_name_edit.text = blueprint.get("name", "Kerbal-X Explorer")
-	_rebuild_rocket_3d()
+	_rebuild_rocket_3d(true)
 	_rebuild_part_grid()
 	_frame_rocket(true)
 	_refresh_all_ui()
@@ -1279,6 +1282,13 @@ func _on_tile_clicked(part_id: String) -> void:
 	_show_toast("Holding %s — Snap onto green node or hull (hold [Alt] for Node-Only snap, [W/A/S/D/Q/E] rotate, [R] Radial/Mirror)!" % def["name"])
 
 
+func _clear_ghost_pool() -> void:
+	_ghost_pool.clear()
+	_ghost_pool_key = ""
+	_ghost_pool_mat = null
+	_clear_children(ghost_root)
+
+
 func _cancel_placing(restore: bool = true) -> void:
 	var origin := _held_origin
 	_held_origin = {}
@@ -1289,7 +1299,7 @@ func _cancel_placing(restore: bool = true) -> void:
 	_compound_start_uid = -1
 	_current_placement_plan.clear()
 	_placement_valid = false
-	_clear_children(ghost_root)
+	_clear_ghost_pool()
 	_clear_children(snap_nodes_root)
 	if restore and not origin.is_empty():
 		_restore_held(origin)
@@ -1305,6 +1315,9 @@ func _restore_held(origin: Dictionary) -> void:
 	var parts: Array = blueprint.get("parts", [])
 	parts.append_array(origin["parts"])
 	blueprint["parts"] = parts
+	# Restore any EAS-4 Struts & FTX-2 Fuel Ducts that were anchored to the picked-up parts!
+	if origin.has("links"):
+		blueprint["links"] = (origin["links"] as Array).duplicate(true)
 	# The detach never happened, so drop its undo step too
 	if not undo_stack.is_empty() and is_same(undo_stack.back(), origin["undo_top"]):
 		undo_stack.pop_back()
@@ -1371,6 +1384,44 @@ func _rebuild_open_stack_nodes() -> void:
 				})
 
 
+func _shortest_arc_basis(from_dir: Vector3, to_dir: Vector3) -> Basis:
+	var a := from_dir.normalized()
+	var b := to_dir.normalized()
+	var d: float = clampf(a.dot(b), -1.0, 1.0)
+	if d > 0.9999:
+		return Basis.IDENTITY
+	if d < -0.9999:
+		var ortho := Vector3.RIGHT if absf(a.x) < 0.9 else Vector3.FORWARD
+		return Basis(a.cross(ortho).normalized(), PI)
+	return Basis(a.cross(b).normalized(), acos(d))
+
+
+## Exact right-handed (det = +1) bilateral mirror across the YZ (X = 0) plane for KSP Mirror Symmetry!
+func _mirror_basis_yz(b: Basis) -> Basis:
+	var bx := Vector3(-b.x.x, b.x.y, b.x.z)
+	var by := Vector3(-b.y.x, b.y.y, b.y.z)
+	var bz := bx.cross(by)
+	if bz.length_squared() < 1e-6:
+		return b
+	return Basis(bx.normalized(), by.normalized(), bz.normalized()).orthonormalized()
+
+
+func _compute_plan_child_transform(item: Dictionary, item0: Dictionary, ch: Dictionary) -> Dictionary:
+	if bool(item.get("mirror_from_zero", false)) and not item0.is_empty():
+		var b0 := Basis.from_euler(item0["rot"] as Vector3).orthonormalized()
+		var cp0: Vector3 = (item0["pos"] as Vector3) + b0 * (ch["rel_pos"] as Vector3)
+		var cb0 := (b0 * Basis.from_euler(ch["rel_rot"] as Vector3)).orthonormalized()
+		return {
+			"pos": Vector3(-cp0.x, cp0.y, cp0.z),
+			"rot": _mirror_basis_yz(cb0).get_euler(),
+		}
+	var root_basis := Basis.from_euler(item["rot"] as Vector3).orthonormalized()
+	return {
+		"pos": (item["pos"] as Vector3) + root_basis * (ch["rel_pos"] as Vector3),
+		"rot": (root_basis * Basis.from_euler(ch["rel_rot"] as Vector3)).orthonormalized().get_euler(),
+	}
+
+
 func _is_stack_point_occupied(pt: Vector3, self_uid: int, all_centers: Array[Dictionary]) -> bool:
 	for other in all_centers:
 		if other["uid"] == self_uid:
@@ -1381,27 +1432,71 @@ func _is_stack_point_occupied(pt: Vector3, self_uid: int, all_centers: Array[Dic
 		var opos: Vector3 = other["pos"]
 		var oup: Vector3 = other["up"]
 		var ohh: float = other["hh"]
-		if pt.distance_to(opos + oup * ohh) < 0.16 or pt.distance_to(opos - oup * ohh) < 0.16:
+		if bool(od.get("has_top_node", false)) and pt.distance_to(opos + oup * ohh) < 0.11:
+			return true
+		if bool(od.get("has_bottom_node", false)) and pt.distance_to(opos - oup * ohh) < 0.11:
 			return true
 	return false
 
 
-## Returns which ends (+Y top / -Y bottom in held local space) of the held part/subtree are free to snap!
-func _held_free_local_nodes(def: Dictionary) -> Dictionary:
-	var hh: float = float(def.get("height", 1.0)) * 0.5
-	var free_top: bool = bool(def.get("has_top_node", false))
-	var free_bot: bool = bool(def.get("has_bottom_node", false))
-	for ch in held_subtree:
+## Discovers ALL unoccupied stack attach points on the held root AND any held subtree / merged craft!
+func _held_free_attach_points(def: Dictionary) -> Array[Dictionary]:
+	var local_parts: Array[Dictionary] = [{
+		"idx": -1,
+		"pos": Vector3.ZERO,
+		"up": Vector3.UP,
+		"hh": float(def.get("height", 1.0)) * 0.5,
+		"def": def,
+	}]
+	for ci in range(held_subtree.size()):
+		var ch: Dictionary = held_subtree[ci]
 		var cdef := PartCatalog.get_part(ch.get("type", ""))
 		if cdef.is_empty() or cdef.get("attach_mode", "") != "stack":
 			continue
-		var rp: Vector3 = ch["rel_pos"]
-		var chh: float = float(cdef.get("height", 1.0)) * 0.5
-		if Vector3(0, hh, 0).distance_to(rp - Vector3(0, chh, 0)) < 0.18 or Vector3(0, hh, 0).distance_to(rp + Vector3(0, chh, 0)) < 0.18:
-			free_top = false
-		if Vector3(0, -hh, 0).distance_to(rp + Vector3(0, chh, 0)) < 0.18 or Vector3(0, -hh, 0).distance_to(rp - Vector3(0, chh, 0)) < 0.18:
-			free_bot = false
-	return {"top": free_top, "bottom": free_bot}
+		var cb := Basis.from_euler(ch["rel_rot"] as Vector3).orthonormalized()
+		local_parts.append({
+			"idx": ci,
+			"pos": ch["rel_pos"] as Vector3,
+			"up": cb.y.normalized(),
+			"hh": float(cdef.get("height", 1.0)) * 0.5,
+			"def": cdef,
+		})
+
+	var out: Array[Dictionary] = []
+	for lp in local_parts:
+		var ld: Dictionary = lp["def"]
+		var lpos: Vector3 = lp["pos"]
+		var lup: Vector3 = lp["up"]
+		var lhh: float = lp["hh"]
+		var is_root: bool = (int(lp["idx"]) == -1)
+		var ends: Array = []
+		if bool(ld.get("has_bottom_node", false)):
+			ends.append({"pos": lpos - lup * lhh, "dir": -lup})
+		if bool(ld.get("has_top_node", false)):
+			ends.append({"pos": lpos + lup * lhh, "dir": lup})
+		for ep in ends:
+			var pt: Vector3 = ep["pos"]
+			var occupied: bool = false
+			for other in local_parts:
+				if int(other["idx"]) == int(lp["idx"]):
+					continue
+				var od: Dictionary = other["def"]
+				var opos: Vector3 = other["pos"]
+				var oup: Vector3 = other["up"]
+				var ohh: float = other["hh"]
+				if bool(od.get("has_top_node", false)) and pt.distance_to(opos + oup * ohh) < 0.11:
+					occupied = true
+					break
+				if bool(od.get("has_bottom_node", false)) and pt.distance_to(opos - oup * ohh) < 0.11:
+					occupied = true
+					break
+			if not occupied:
+				out.append({
+					"local_pos": pt,
+					"local_dir": ep["dir"],
+					"is_root": is_root,
+				})
+	return out
 
 
 func _spawn_green_node_sphere(pos: Vector3, node_radius: float) -> MeshInstance3D:
@@ -1419,14 +1514,15 @@ func _spawn_green_node_sphere(pos: Vector3, node_radius: float) -> MeshInstance3
 
 ## Computes live KSP snap placement plan (Stack Node magnetic snap OR Radial Surface Raycast!)
 func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
-	_clear_children(ghost_root)
 	_current_placement_plan.clear()
 	_placement_valid = false
 
 	if placing_part_id == "" or camera == null:
+		_clear_ghost_pool()
 		return
 	var def := PartCatalog.get_part(placing_part_id)
 	if def.is_empty():
+		_clear_ghost_pool()
 		return
 
 	# Reset green node highlights
@@ -1436,6 +1532,7 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 
 	# Special Point-to-Point Compound Connector Preview (EAS-4 Strut / FTX-2 Fuel Duct, Radial & Mirror!)
 	if def.get("is_compound", false):
+		_clear_ghost_pool()
 		var hit_c := _raycast_parts_analytical(screen_pos)
 		var is_fuel_c: bool = (def.get("compound_kind", "strut") == "fuel")
 		if _compound_start_active:
@@ -1488,58 +1585,67 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 		_spawn_ghosts_from_plan()
 		return
 
-	# 1. Check Magnetic Green Stack Node Snapping first (respects 3D rotation, flipped parts & subtree free ends!)
-	var free_ends := _held_free_local_nodes(def)
+	# 1. Check Magnetic Green Stack Node Snapping (true 3D orientation alignment + full subtree / merged craft open ends!)
+	var free_pts := _held_free_attach_points(def)
 	var held_basis := Basis.from_euler(held_rot_offset).orthonormalized()
-	var held_up := held_basis.y.normalized()
 	var best_node: Dictionary = {}
-	var best_attach_sign: float = -1.0 # -1 = attach held bottom (-held_up), +1 = attach held top (+held_up)
+	var best_attach_pt: Dictionary = {}
 	var best_px_dist: float = 84.0
 
-	if free_ends["top"] or free_ends["bottom"]:
+	if not free_pts.is_empty():
 		for nd in _open_stack_nodes:
 			var npos: Vector3 = nd["pos"]
 			if camera.is_position_behind(npos):
 				continue
 			var ndir: Vector3 = nd.get("dir", Vector3(0.0, float(nd["dir_up"]), 0.0)).normalized()
-			# Which free end of the held part faces opposite to ndir (mates flush against the open node)?
-			var can_mate: bool = false
-			var mate_sign: float = -1.0
-			if free_ends["bottom"] and (-held_up).dot(ndir) < -0.5:
-				can_mate = true
-				mate_sign = -1.0
-			elif free_ends["top"] and held_up.dot(ndir) < -0.5:
-				can_mate = true
-				mate_sign = 1.0
-			elif free_ends["bottom"] and int(nd["dir_up"]) == 1:
-				can_mate = true
-				mate_sign = -1.0
-			elif free_ends["top"] and int(nd["dir_up"]) == -1:
-				can_mate = true
-				mate_sign = 1.0
-			if not can_mate:
+			# Find best open attach point on the held part/subtree whose outward normal faces opposite to ndir!
+			var matched_pt: Dictionary = {}
+			var best_dot: float = -0.50 # Must face within 60 deg of opposite to target node!
+			for fp in free_pts:
+				var wdir: Vector3 = (held_basis * (fp["local_dir"] as Vector3)).normalized()
+				var dot_v: float = wdir.dot(ndir)
+				# Prefer root's own free ends over deep child ends on ties
+				var eff_dot: float = dot_v - (0.04 if bool(fp["is_root"]) else 0.0)
+				if dot_v < -0.50 and eff_dot < best_dot:
+					best_dot = eff_dot
+					matched_pt = fp
+			if matched_pt.is_empty():
 				continue
 			var sp := camera.unproject_position(npos)
 			var d_px: float = sp.distance_to(screen_pos)
 			if d_px < best_px_dist:
 				best_px_dist = d_px
 				best_node = nd
-				best_attach_sign = mate_sign
+				best_attach_pt = matched_pt
 
 	if not best_node.is_empty():
 		if is_instance_valid(best_node["marker"]):
 			best_node["marker"].material_override = _snap_node_hot_mat
-		var hh: float = float(def["height"]) * 0.5
 		var dir_v: Vector3 = best_node.get("dir", Vector3(0.0, float(best_node["dir_up"]), 0.0)).normalized()
-		var target_pos: Vector3 = best_node["pos"] + dir_v * hh
+		var loc_pos: Vector3 = best_attach_pt["local_pos"]
+		var loc_dir: Vector3 = best_attach_pt["local_dir"]
+		var cur_wdir: Vector3 = (held_basis * loc_dir).normalized()
+		var aligned_b := (_shortest_arc_basis(cur_wdir, -dir_v) * held_basis).orthonormalized()
+		var target_pos: Vector3 = (best_node["pos"] as Vector3) - aligned_b * loc_pos
 
 		# Automatic Symmetry Mirroring if snapping onto a symmetric Side Booster Tank!
 		var p_sg: int = int(best_node["sym_group"])
 		var p_entry := _find_part_entry(int(best_node["parent_uid"]))
 		var p_sym_method: String = str(p_entry.get("sym_method", "radial")) if not p_entry.is_empty() else "radial"
 		if p_sg >= 0:
+			var p_yaw: float = float(p_entry.get("rot_y", 0.0)) if not p_entry.is_empty() else 0.0
+			# Primary item first so mirror siblings can mirror cleanly from item 0!
+			_current_placement_plan.append({
+				"type": placing_part_id,
+				"pos": target_pos,
+				"rot": aligned_b.get_euler(),
+				"parent_uid": int(best_node["parent_uid"]),
+				"attach_kind": "stack",
+				"sym_method": p_sym_method,
+			})
 			for sib in blueprint.get("parts", []):
-				if int(sib.get("sym_group", -1)) == p_sg:
+				var suid: int = int(sib["uid"])
+				if int(sib.get("sym_group", -1)) == p_sg and suid != int(best_node["parent_uid"]):
 					var sdef := PartCatalog.get_part(sib["type"])
 					var spa: Array = sib["pos"]
 					var spos := Vector3(float(spa[0]), float(spa[1]), float(spa[2]))
@@ -1548,19 +1654,36 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 					var s_dir := sb.y.normalized() * float(best_node["dir_up"])
 					var shh: float = float(sdef["height"]) * 0.5
 					var s_node_pt := spos + s_dir * shh
-					_current_placement_plan.append({
-						"type": placing_part_id,
-						"pos": s_node_pt + s_dir * hh,
-						"rot": Vector3(held_rot_offset.x, float(sib.get("rot_y", 0.0)) + held_rot_offset.y, held_rot_offset.z),
-						"parent_uid": int(sib["uid"]),
-						"attach_kind": "stack",
-						"sym_method": p_sym_method,
-					})
+					if p_sym_method == "mirror":
+						var mir_b := _mirror_basis_yz(aligned_b)
+						var mir_pos := Vector3(-target_pos.x, target_pos.y, target_pos.z)
+						_current_placement_plan.append({
+							"type": placing_part_id,
+							"pos": mir_pos,
+							"rot": mir_b.get_euler(),
+							"parent_uid": suid,
+							"attach_kind": "stack",
+							"sym_method": "mirror",
+							"mirror_from_zero": true,
+						})
+					else:
+						var dyaw: float = float(sib.get("rot_y", 0.0)) - p_yaw
+						var rot_s := (Basis(Vector3.UP, dyaw) * aligned_b).orthonormalized()
+						var s_wdir := (rot_s * loc_dir).normalized()
+						rot_s = (_shortest_arc_basis(s_wdir, -s_dir) * rot_s).orthonormalized()
+						_current_placement_plan.append({
+							"type": placing_part_id,
+							"pos": s_node_pt - rot_s * loc_pos,
+							"rot": rot_s.get_euler(),
+							"parent_uid": suid,
+							"attach_kind": "stack",
+							"sym_method": p_sym_method,
+						})
 		else:
 			_current_placement_plan.append({
 				"type": placing_part_id,
 				"pos": target_pos,
-				"rot": held_rot_offset,
+				"rot": aligned_b.get_euler(),
 				"parent_uid": int(best_node["parent_uid"]),
 				"attach_kind": "stack",
 				"sym_method": "radial",
@@ -1569,9 +1692,7 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 		_spawn_ghosts_from_plan()
 		return
 
-	# 2. Check Instant Analytical Radial / Surface Raycast onto any existing rocket hull or Radial Decoupler!
-	# True KSP AttachRules: ONLY parts with `surface_attach == true` (or attaching onto a radial decoupler mount!) can radially attach,
-	# AND holding [Alt] disables surface attachment so you snap cleanly to green stack nodes only!
+	# 2. Check Instant Oriented & Tapered Radial / Surface Raycast onto any existing rocket hull or Radial Decoupler!
 	var node_snap_only: bool = Input.is_key_pressed(KEY_ALT)
 	if not node_snap_only:
 		var hit_info := _raycast_parts_analytical(screen_pos)
@@ -1584,9 +1705,10 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 				var allow_srf: bool = bool(def.get("surface_attach", false)) and bool(pdef.get("allow_surface_children", true))
 				if allow_on_rad_dec or allow_srf:
 					_build_radial_surface_plan(def, parent_entry, pdef, hit_info["position"])
-					_placement_valid = _current_placement_plan.size() > 0
-					_spawn_ghosts_from_plan()
-					return
+					if not _current_placement_plan.is_empty():
+						_placement_valid = true
+						_spawn_ghosts_from_plan()
+						return
 
 	# 3. Friendly Fallback Preview near cursor ray so player always sees the 3D part in hand!
 	var ro2 := camera.project_ray_origin(screen_pos)
@@ -1625,132 +1747,250 @@ func _build_radial_surface_plan(def: Dictionary, parent_entry: Dictionary, pdef:
 	var sym_count: int = SYM_MODES[sym_index]
 	var ppa: Array = parent_entry["pos"]
 	var ppos := Vector3(float(ppa[0]), float(ppa[1]), float(ppa[2]))
+	var pra: Array = parent_entry.get("rot", [0.0, float(parent_entry.get("rot_y", 0.0)), 0.0])
+	var p_basis := Basis.from_euler(Vector3(float(pra[0]), float(pra[1]), float(pra[2]))).orthonormalized()
+	var p_inv_b := p_basis.inverse()
 	var phh: float = float(pdef["height"]) * 0.5
-	var clamped_y: float = clampf(snappedf(hit_pos.y, 0.05), ppos.y - phh + 0.12, ppos.y + phh - 0.12)
+	var local_hit := p_inv_b * (hit_pos - ppos)
+	var local_y: float = clampf(snappedf(local_hit.y, 0.05), -phh + 0.08, phh - 0.08)
+	var held_b := Basis.from_euler(held_rot_offset).orthonormalized()
 
 	# Case A: Attaching a Side Fuel Tank or SRB directly onto a TT-38K Radial Decoupler!
 	if pdef.get("is_radial_mount", false):
+		# Prevent overlapping a second booster on an already occupied radial decoupler!
+		var p_uid_a: int = int(parent_entry["uid"])
+		for existing_e in blueprint.get("parts", []):
+			if int(existing_e.get("parent_uid", -1)) == p_uid_a:
+				return
 		var out_x: float = float(pdef.get("outboard_x", 0.22))
 		var offset_r: float = out_x + (float(def["radius"]) if def.get("attach_mode") == "stack" else 0.0)
 		var p_sg: int = int(parent_entry.get("sym_group", -1))
-		var targets: Array = []
+		var p_sm_a: String = str(parent_entry.get("sym_method", "radial"))
+		var targets: Array = [parent_entry]
 		if p_sg >= 0:
 			for e in blueprint.get("parts", []):
-				if int(e.get("sym_group", -1)) == p_sg:
+				if int(e.get("sym_group", -1)) == p_sg and int(e["uid"]) != p_uid_a:
 					targets.append(e)
-		else:
-			targets.append(parent_entry)
-		for te in targets:
-			var tpa: Array = te["pos"]
-			var tpos := Vector3(float(tpa[0]), clamped_y, float(tpa[2]))
-			var ta: float = float(te.get("rot_y", 0.0))
-			var out_dir := Vector3(cos(ta), 0.0, -sin(ta))
-			_current_placement_plan.append({
-				"type": def["id"],
-				"pos": tpos + out_dir * offset_r,
-				"rot": Vector3(held_rot_offset.x, ta + held_rot_offset.y, held_rot_offset.z),
-				"parent_uid": int(te["uid"]),
-				"attach_kind": "radial",
-			})
+		var p0_world: Vector3 = ppos + p_basis * Vector3(offset_r, local_y, 0.0)
+		var b0_world := (p_basis * held_b).orthonormalized()
+		for ti in range(targets.size()):
+			var te: Dictionary = targets[ti]
+			if ti == 0:
+				_current_placement_plan.append({
+					"type": def["id"],
+					"pos": p0_world,
+					"rot": b0_world.get_euler(),
+					"parent_uid": int(te["uid"]),
+					"attach_kind": "radial",
+					"sym_method": p_sm_a,
+				})
+			elif p_sm_a == "mirror":
+				_current_placement_plan.append({
+					"type": def["id"],
+					"pos": Vector3(-p0_world.x, p0_world.y, p0_world.z),
+					"rot": _mirror_basis_yz(b0_world).get_euler(),
+					"parent_uid": int(te["uid"]),
+					"attach_kind": "radial",
+					"sym_method": "mirror",
+					"mirror_from_zero": true,
+				})
+			else:
+				var tpa: Array = te["pos"]
+				var tpos := Vector3(float(tpa[0]), float(tpa[1]), float(tpa[2]))
+				var tra: Array = te.get("rot", [0.0, float(te.get("rot_y", 0.0)), 0.0])
+				var tb := Basis.from_euler(Vector3(float(tra[0]), float(tra[1]), float(tra[2]))).orthonormalized()
+				_current_placement_plan.append({
+					"type": def["id"],
+					"pos": tpos + tb * Vector3(offset_r, local_y, 0.0),
+					"rot": (tb * held_b).orthonormalized().get_euler(),
+					"parent_uid": int(te["uid"]),
+					"attach_kind": "radial",
+					"sym_method": p_sm_a,
+				})
 		return
 
-	# Case B: Standard Radial Surface Attachment around cylindrical parent tank/pod!
-	var local_xz := Vector2(hit_pos.x - ppos.x, hit_pos.z - ppos.z)
-	var base_angle: float = atan2(-local_xz.y, local_xz.x)
+	# Case B: True 3D Oriented & Tapered Radial Surface Attachment around cylindrical/conical parent!
+	var base_angle: float = atan2(-local_hit.z, local_hit.x)
 	if angle_snap:
 		var snap_rad: float = deg_to_rad(15.0)
 		base_angle = round(base_angle / snap_rad) * snap_rad
 
-	var attach_r: float = float(pdef.get("radius", PartCatalog.R_STD))
+	# Interpolate exact surface radius along conical/tapered hulls (Pods, Nose Cones, Adapters)!
+	var r_bot: float = float(pdef.get("bottom_radius", pdef.get("radius", PartCatalog.R_STD)))
+	var r_top: float = float(pdef.get("top_radius", pdef.get("radius", PartCatalog.R_STD)))
+	var frac_y: float = clampf((local_y + phh) / maxf(2.0 * phh, 0.01), 0.0, 1.0)
+	var attach_r: float = lerpf(r_bot, r_top, frac_y)
+	var slope_tilt: float = 0.0
 	if def.get("attach_mode") == "stack":
-		# Side-strapping a cylindrical fuel tank directly to hull
 		attach_r += float(def.get("radius", PartCatalog.R_STD))
+	else:
+		# Tilt radial surface hardware (RCS, Solar, Chutes) flush against tapered capsule walls!
+		var cone_slope: float = atan2(r_bot - r_top, maxf(2.0 * phh, 0.05))
+		if absf(cone_slope) > 0.05:
+			slope_tilt = cone_slope
 
-	# If parent is centered on rocket axis, revolve sym_count around (0,0); if parent is a symmetric side booster, mirror onto all sibling side boosters!
 	var center_xz := Vector2(ppos.x, ppos.z)
 	var around_origin: bool = center_xz.length() < 0.08
 	var p_sg2: int = int(parent_entry.get("sym_group", -1))
+
 	if around_origin:
 		if mirror_symmetry and sym_count >= 2:
-			# KSP Mirror Symmetry [R]: bilateral left/right reflection across the X plane!
-			var m_pos_l := Vector3(ppos.x + cos(base_angle) * attach_r, clamped_y, ppos.z - sin(base_angle) * attach_r)
-			var m_pos_r := Vector3(ppos.x - cos(base_angle) * attach_r, clamped_y, ppos.z - sin(base_angle) * attach_r)
-			var mir_ang: float = PI - base_angle
+			var loc_p0 := Vector3(cos(base_angle) * attach_r, local_y, -sin(base_angle) * attach_r)
+			var loc_b0 := (Basis(Vector3.UP, base_angle) * Basis(Vector3.BACK, slope_tilt) * held_b).orthonormalized()
+			var w_p0 := ppos + p_basis * loc_p0
+			var w_b0 := (p_basis * loc_b0).orthonormalized()
 			_current_placement_plan.append({
-				"type": def["id"], "pos": m_pos_l,
-				"rot": Vector3(held_rot_offset.x, base_angle + held_rot_offset.y, held_rot_offset.z),
-				"parent_uid": int(parent_entry["uid"]), "attach_kind": "radial", "sym_method": "mirror",
+				"type": def["id"],
+				"pos": w_p0,
+				"rot": w_b0.get_euler(),
+				"parent_uid": int(parent_entry["uid"]),
+				"attach_kind": "radial",
+				"sym_method": "mirror",
 			})
 			_current_placement_plan.append({
-				"type": def["id"], "pos": m_pos_r,
-				"rot": Vector3(held_rot_offset.x, mir_ang - held_rot_offset.y, -held_rot_offset.z),
-				"parent_uid": int(parent_entry["uid"]), "attach_kind": "radial", "sym_method": "mirror",
+				"type": def["id"],
+				"pos": Vector3(-w_p0.x, w_p0.y, w_p0.z),
+				"rot": _mirror_basis_yz(w_b0).get_euler(),
+				"parent_uid": int(parent_entry["uid"]),
+				"attach_kind": "radial",
+				"sym_method": "mirror",
+				"mirror_from_zero": true,
 			})
 		else:
 			for i in range(sym_count):
 				var a: float = base_angle + (TAU * float(i) / float(sym_count))
-				var pos := Vector3(ppos.x + cos(a) * attach_r, clamped_y, ppos.z - sin(a) * attach_r)
+				var loc_pi := Vector3(cos(a) * attach_r, local_y, -sin(a) * attach_r)
+				var loc_bi := (Basis(Vector3.UP, a) * Basis(Vector3.BACK, slope_tilt) * held_b).orthonormalized()
 				_current_placement_plan.append({
 					"type": def["id"],
-					"pos": pos,
-					"rot": Vector3(held_rot_offset.x, a + held_rot_offset.y, held_rot_offset.z),
+					"pos": ppos + p_basis * loc_pi,
+					"rot": (p_basis * loc_bi).orthonormalized().get_euler(),
 					"parent_uid": int(parent_entry["uid"]),
 					"attach_kind": "radial",
 					"sym_method": "radial",
 				})
 	elif p_sg2 >= 0 and sym_count > 1:
-		var rel_ang: float = base_angle - float(parent_entry.get("rot_y", 0.0))
+		# Inherit parent side-booster symmetry (both Mirror & Radial handled cleanly in 3D!)
 		var p_sm2: String = str(parent_entry.get("sym_method", "radial"))
-		for sib in blueprint.get("parts", []):
-			if int(sib.get("sym_group", -1)) == p_sg2:
-				var spa: Array = sib["pos"]
-				var spos := Vector3(float(spa[0]), clamped_y, float(spa[2]))
-				var sa: float = float(sib.get("rot_y", 0.0)) + rel_ang
-				_current_placement_plan.append({
-					"type": def["id"],
-					"pos": Vector3(spos.x + cos(sa) * attach_r, clamped_y, spos.z - sin(sa) * attach_r),
-					"rot": Vector3(held_rot_offset.x, sa + held_rot_offset.y, held_rot_offset.z),
-					"parent_uid": int(sib["uid"]),
-					"attach_kind": "radial",
-					"sym_method": p_sm2,
-				})
-	else:
-		var pos2 := Vector3(ppos.x + cos(base_angle) * attach_r, clamped_y, ppos.z - sin(base_angle) * attach_r)
+		var loc_p0 := Vector3(cos(base_angle) * attach_r, local_y, -sin(base_angle) * attach_r)
+		var loc_b0 := (Basis(Vector3.UP, base_angle) * Basis(Vector3.BACK, slope_tilt) * held_b).orthonormalized()
+		var w_p0 := ppos + p_basis * loc_p0
+		var w_b0 := (p_basis * loc_b0).orthonormalized()
+		var p_uid2: int = int(parent_entry["uid"])
 		_current_placement_plan.append({
 			"type": def["id"],
-			"pos": pos2,
-			"rot": Vector3(held_rot_offset.x, base_angle + held_rot_offset.y, held_rot_offset.z),
-			"parent_uid": int(parent_entry["uid"]),
+			"pos": w_p0,
+			"rot": w_b0.get_euler(),
+			"parent_uid": p_uid2,
 			"attach_kind": "radial",
-			"sym_method": "radial",
+			"sym_method": p_sm2,
 		})
+		for sib in blueprint.get("parts", []):
+			var suid2: int = int(sib["uid"])
+			if int(sib.get("sym_group", -1)) == p_sg2 and suid2 != p_uid2:
+				if p_sm2 == "mirror":
+					_current_placement_plan.append({
+						"type": def["id"],
+						"pos": Vector3(-w_p0.x, w_p0.y, w_p0.z),
+						"rot": _mirror_basis_yz(w_b0).get_euler(),
+						"parent_uid": suid2,
+						"attach_kind": "radial",
+						"sym_method": "mirror",
+						"mirror_from_zero": true,
+					})
+				else:
+					var spa: Array = sib["pos"]
+					var spos := Vector3(float(spa[0]), float(spa[1]), float(spa[2]))
+					var sra: Array = sib.get("rot", [0.0, float(sib.get("rot_y", 0.0)), 0.0])
+					var sb := Basis.from_euler(Vector3(float(sra[0]), float(sra[1]), float(sra[2]))).orthonormalized()
+					_current_placement_plan.append({
+						"type": def["id"],
+						"pos": spos + sb * loc_p0,
+						"rot": (sb * loc_b0).orthonormalized().get_euler(),
+						"parent_uid": suid2,
+						"attach_kind": "radial",
+						"sym_method": p_sm2,
+					})
+	else:
+		# Non-symmetric off-center parent: revolve sym_count around this parent's own axis!
+		for i in range(sym_count):
+			var a2: float = base_angle + (TAU * float(i) / float(sym_count))
+			var loc_p2 := Vector3(cos(a2) * attach_r, local_y, -sin(a2) * attach_r)
+			var loc_b2 := (Basis(Vector3.UP, a2) * Basis(Vector3.BACK, slope_tilt) * held_b).orthonormalized()
+			_current_placement_plan.append({
+				"type": def["id"],
+				"pos": ppos + p_basis * loc_p2,
+				"rot": (p_basis * loc_b2).orthonormalized().get_euler(),
+				"parent_uid": int(parent_entry["uid"]),
+				"attach_kind": "radial",
+				"sym_method": "radial",
+			})
 
 
+## Zero-allocation pooled ghost preview: instantiates GLBs once per pickup and updates only transforms on mouse move!
 func _spawn_ghosts_from_plan() -> void:
+	if _current_placement_plan.is_empty():
+		for slot in _ghost_pool:
+			if is_instance_valid(slot["holder"]):
+				(slot["holder"] as Node3D).visible = false
+		return
+
+	var key_parts: PackedStringArray = [placing_part_id]
+	for ch in held_subtree:
+		key_parts.append(str(ch["type"]))
+	var pool_key := "|".join(key_parts)
+	if _ghost_pool_key != pool_key:
+		_clear_ghost_pool()
+		_ghost_pool_key = pool_key
+
 	var gmat := _ghost_valid_mat if _placement_valid else _ghost_invalid_mat
-	for item in _current_placement_plan:
-		var def := PartCatalog.get_part(item["type"])
-		var root_pos: Vector3 = item["pos"]
-		var root_rot: Vector3 = item["rot"]
-		var g := _instantiate_glb(def["model"])
-		if g != null:
-			g.position = root_pos
-			g.rotation = root_rot
-			_apply_override_recursive(g, gmat)
-			ghost_root.add_child(g)
-		# Render all attached subtree children alongside the held root ghost (True KSP Subtree Preview!)
-		if not held_subtree.is_empty():
-			var root_basis := Basis.from_euler(root_rot)
-			for ch in held_subtree:
-				var cdef := PartCatalog.get_part(ch["type"])
-				if cdef.is_empty():
-					continue
-				var cg := _instantiate_glb(cdef["model"])
-				if cg != null:
-					cg.position = root_pos + root_basis * (ch["rel_pos"] as Vector3)
-					cg.rotation = (root_basis * Basis.from_euler(ch["rel_rot"] as Vector3)).get_euler()
-					_apply_override_recursive(cg, gmat)
-					ghost_root.add_child(cg)
+	var need_cnt: int = _current_placement_plan.size()
+	var def := PartCatalog.get_part(placing_part_id)
+
+	while _ghost_pool.size() < need_cnt:
+		var holder := Node3D.new()
+		ghost_root.add_child(holder)
+		var r_nd: Node3D = _instantiate_glb(def["model"])
+		if r_nd != null:
+			_apply_override_recursive(r_nd, gmat)
+			holder.add_child(r_nd)
+		var ch_nodes: Array[Node3D] = []
+		for ch in held_subtree:
+			var cdef := PartCatalog.get_part(ch["type"])
+			var cg: Node3D = _instantiate_glb(cdef["model"]) if not cdef.is_empty() else null
+			if cg != null:
+				_apply_override_recursive(cg, gmat)
+				holder.add_child(cg)
+			ch_nodes.append(cg)
+		_ghost_pool.append({"holder": holder, "root": r_nd, "children": ch_nodes})
+
+	if _ghost_pool_mat != gmat:
+		_ghost_pool_mat = gmat
+		for slot in _ghost_pool:
+			if is_instance_valid(slot["holder"]):
+				_apply_override_recursive(slot["holder"], gmat)
+
+	var item0: Dictionary = _current_placement_plan[0]
+	for i in range(_ghost_pool.size()):
+		var slot: Dictionary = _ghost_pool[i]
+		var holder: Node3D = slot["holder"]
+		if i >= need_cnt:
+			holder.visible = false
+			continue
+		holder.visible = true
+		var item: Dictionary = _current_placement_plan[i]
+		var r_nd: Node3D = slot["root"]
+		if r_nd != null:
+			r_nd.position = item["pos"] as Vector3
+			r_nd.rotation = item["rot"] as Vector3
+		var ch_nodes: Array = slot["children"]
+		for ci in range(mini(held_subtree.size(), ch_nodes.size())):
+			var cg: Node3D = ch_nodes[ci]
+			if cg == null:
+				continue
+			var ct := _compute_plan_child_transform(item, item0, held_subtree[ci])
+			cg.position = ct["pos"] as Vector3
+			cg.rotation = ct["rot"] as Vector3
 
 
 func _commit_current_placement() -> void:
@@ -1839,6 +2079,7 @@ func _commit_current_placement() -> void:
 		else:
 			child_sym_groups.append(-1)
 
+	var item0_c: Dictionary = _current_placement_plan[0]
 	for item in _current_placement_plan:
 		var pvec: Vector3 = item["pos"]
 		var rvec: Vector3 = item["rot"]
@@ -1864,17 +2105,17 @@ func _commit_current_placement() -> void:
 			if _held_root_props.has(fk):
 				new_root_entry[fk] = _held_root_props[fk]
 		bp_parts.append(new_root_entry)
-		# Commit all attached subtree children with preserved relative transforms, variants, fuel & staging!
+		# Commit all attached subtree children with exact mirrored/radial transforms, variants, fuel & staging!
 		if not held_subtree.is_empty():
-			var root_basis := Basis.from_euler(rvec)
 			var local_to_uid: Dictionary = {-1: root_new_uid}
 			for ci in range(held_subtree.size()):
 				var ch: Dictionary = held_subtree[ci]
 				var c_uid: int = next_uid
 				next_uid += 1
 				local_to_uid[ci] = c_uid
-				var c_pos := pvec + root_basis * (ch["rel_pos"] as Vector3)
-				var c_rot := (root_basis * Basis.from_euler(ch["rel_rot"] as Vector3)).get_euler()
+				var ct := _compute_plan_child_transform(item, item0_c, ch)
+				var c_pos: Vector3 = ct["pos"]
+				var c_rot: Vector3 = ct["rot"]
 				var c_parent: int = int(local_to_uid.get(int(ch["local_parent"]), root_new_uid))
 				var child_entry: Dictionary = {
 					"uid": c_uid,
@@ -1961,17 +2202,21 @@ func _try_pickup_parked_subassembly(screen_pos: Vector2) -> bool:
 	if parked_subtrees.is_empty():
 		return false
 	var best_idx: int = -1
-	var best_px: float = 52.0
+	var best_px: float = 56.0
 	for i in range(parked_subtrees.size()):
 		var pk: Dictionary = parked_subtrees[i]
 		var wpos: Vector3 = pk["pos"]
-		if camera.is_position_behind(wpos):
-			continue
-		var sp := camera.unproject_position(wpos)
-		var d: float = sp.distance_to(screen_pos)
-		if d < best_px:
-			best_px = d
-			best_idx = i
+		var pkb := Basis.from_euler(pk["rot"] as Vector3).orthonormalized()
+		var pts: Array[Vector3] = [wpos]
+		for ch in pk.get("subtree", []):
+			pts.append(wpos + pkb * (ch["rel_pos"] as Vector3))
+		for pt in pts:
+			if camera.is_position_behind(pt):
+				continue
+			var d: float = camera.unproject_position(pt).distance_to(screen_pos)
+			if d < best_px:
+				best_px = d
+				best_idx = i
 	if best_idx < 0:
 		return false
 	_cancel_placing()
@@ -1996,8 +2241,8 @@ func _try_pickup_parked_subassembly(screen_pos: Vector2) -> bool:
 # 3D Rocket Assembly, Selection, Duplicate, Detach & PAW Tweakables
 # ---------------------------------------------------------------------------
 
-func _rebuild_rocket_3d() -> void:
-	_normalize_rocket_floor_clearance()
+func _rebuild_rocket_3d(force_floor_snap: bool = false) -> void:
+	_normalize_rocket_floor_clearance(force_floor_snap)
 	_clear_children(rocket_root)
 	part_nodes.clear()
 
@@ -2248,10 +2493,18 @@ func _build_interstage_shroud(rad: float, h: float) -> Node3D:
 	return root
 
 
-func _normalize_rocket_floor_clearance() -> void:
+func _normalize_rocket_floor_clearance(force_snap: bool = false) -> void:
+	if blueprint.get("parts", []).is_empty():
+		return
 	var b := _get_rocket_y_bounds()
-	# Keep bottom nozzle resting cleanly ~0.14m above the circular turntable rubber blast pad!
-	var shift_y: float = 0.14 - b.x
+	# Keep bottom nozzle above the hangar blast pad (y >= 0.14m), while preserving user Shift+LMB vertical elevation!
+	var shift_y: float = 0.0
+	if force_snap:
+		shift_y = 0.14 - b.x
+	elif b.x < 0.14:
+		shift_y = 0.14 - b.x
+	elif b.y > 40.0:
+		shift_y = 40.0 - b.y
 	if absf(shift_y) > 0.01:
 		for e in blueprint.get("parts", []):
 			e["pos"][1] = float(e["pos"][1]) + shift_y
@@ -2554,8 +2807,10 @@ func _pickup_existing_part(uid: int, duplicate_only: bool) -> void:
 			saved_root_props[fk_r] = entry[fk_r]
 
 	var origin: Dictionary = {}
+	var picked_attach_kind: String = str(entry.get("attach_kind", "stack"))
+	var picked_sym_method: String = str(entry.get("sym_method", "radial"))
 	if not duplicate_only:
-		# Remember exactly what leaves the rocket (symmetry partners included)
+		# Remember EVERY part AND compound link (struts/fuel ducts) leaving the rocket so Esc restores 100%!
 		var sg: int = int(entry.get("sym_group", -1))
 		var sym_seeds: Array[int] = [uid]
 		if sg >= 0:
@@ -2567,19 +2822,32 @@ func _pickup_existing_part(uid: int, duplicate_only: bool) -> void:
 		for e in blueprint.get("parts", []):
 			if leaving.has(int(e["uid"])):
 				removed.append((e as Dictionary).duplicate(true))
+		var saved_links: Array = (blueprint.get("links", []) as Array).duplicate(true)
 		_delete_part_and_children(uid, true)
-		origin = {"kind": "rocket", "parts": removed, "undo_top": undo_stack.back()}
-		# Keep the same symmetry count so re-attaching brings every side back
-		var mode: int = SYM_MODES.find(sym_seeds.size())
-		if mode >= 0:
-			sym_index = mode
+		origin = {"kind": "rocket", "parts": removed, "links": saved_links, "undo_top": undo_stack.back()}
+		# Preserve both symmetry count AND Radial/Mirror mode so re-attaching brings every side back cleanly!
+		if sym_seeds.size() > 1:
+			mirror_symmetry = (picked_sym_method == "mirror")
+			if mirror_symmetry:
+				sym_index = 1
+			else:
+				var mode: int = SYM_MODES.find(sym_seeds.size())
+				if mode >= 0:
+					sym_index = mode
+					_saved_radial_sym_index = mode
 			_refresh_all_ui()
 
 	_held_origin = origin
 	placing_part_id = ptype
 	_held_root_props = saved_root_props
 	held_subtree = ordered_children
-	held_rot_offset = Vector3.ZERO
+	# Preserve picked part's custom 3D orientation (subtract radial azimuth if radial so re-attaching doesn't double-spin!)
+	if picked_attach_kind == "radial" and Vector2(root_pos.x, root_pos.z).length() > 0.08:
+		var az: float = atan2(-root_pos.z, root_pos.x)
+		var rel_b := (Basis(Vector3.UP, -az) * Basis.from_euler(root_rot)).orthonormalized()
+		held_rot_offset = rel_b.get_euler()
+	else:
+		held_rot_offset = root_rot
 	_rebuild_open_stack_nodes()
 	_rebuild_part_grid()
 	if current_tab == EditorTab.SUBASM:
@@ -2712,7 +2980,9 @@ func _process(delta: float) -> void:
 
 
 func _is_typing_text() -> bool:
-	return (craft_name_edit != null and craft_name_edit.has_focus()) or (search_edit != null and search_edit.has_focus())
+	return (craft_name_edit != null and craft_name_edit.has_focus()) \
+		or (search_edit != null and search_edit.has_focus()) \
+		or (subasm_name_edit != null and is_instance_valid(subasm_name_edit) and subasm_name_edit.has_focus())
 
 
 func _is_over_dock(pos: Vector2) -> bool:
@@ -3264,7 +3534,10 @@ func _translate_part_with_symmetry_and_children(uid: int, dvec: Vector3) -> void
 func _rotate_held_or_selected(rdelta: Vector3) -> void:
 	SoundManager.play_sfx("click", -11.0)
 	if placing_part_id != "":
-		held_rot_offset += rdelta
+		# Gimbal-lock-free 3D Basis rotation composition (world-aligned W/S/A/D/Q/E like KSP!)
+		var cur_b := Basis.from_euler(held_rot_offset).orthonormalized()
+		var step_b := Basis.from_euler(rdelta).orthonormalized()
+		held_rot_offset = (step_b * cur_b).orthonormalized().get_euler()
 		_update_ghost_from_mouse(_last_mouse_pos)
 	elif selected_uid >= 0:
 		_push_undo()
@@ -3935,7 +4208,7 @@ func _raycast_part_uid(screen_pos: Vector2) -> int:
 	return int(info["uid"])
 
 
-## Zero-latency analytical ray-cylinder intersection against all assembled rocket parts!
+## Zero-latency 3D oriented & tapered frustum raycast against ALL assembled rocket parts (handles rotated tanks & conical capsules!).
 func _raycast_parts_analytical(screen_pos: Vector2) -> Dictionary:
 	var ro := camera.project_ray_origin(screen_pos)
 	var rd := camera.project_ray_normal(screen_pos)
@@ -3949,43 +4222,61 @@ func _raycast_parts_analytical(screen_pos: Vector2) -> Dictionary:
 			continue
 		var pa: Array = e["pos"]
 		var center := Vector3(float(pa[0]), float(pa[1]), float(pa[2]))
+		var ra: Array = e.get("rot", [0.0, float(e.get("rot_y", 0.0)), 0.0])
+		var eb := Basis.from_euler(Vector3(float(ra[0]), float(ra[1]), float(ra[2]))).orthonormalized()
 		if def.get("attach_mode") == "radial":
-			var ry: float = float(e.get("rot_y", 0.0))
 			var out_off: float = float(def.get("outboard_x", 0.30))
-			center += Vector3(cos(ry) * out_off, 0.0, -sin(ry) * out_off)
-		var rad: float = maxf(float(def.get("radius", 0.35)), 0.22)
+			center += eb * Vector3(out_off, 0.0, 0.0)
+		var inv_eb := eb.inverse()
+		var lro := inv_eb * (ro - center)
+		var lrd := (inv_eb * rd).normalized()
+
 		var hh: float = maxf(float(def.get("height", 0.5)) * 0.5, 0.16)
+		var r_bot: float = maxf(float(def.get("bottom_radius", def.get("radius", 0.35))), 0.18)
+		var r_top: float = maxf(float(def.get("top_radius", def.get("radius", 0.35))), 0.18)
+		var r_mid: float = 0.5 * (r_bot + r_top)
+		var k: float = (r_top - r_bot) / (2.0 * hh)
 
-		# Ray-vertical-cylinder intersection in XZ + Y slab + endcaps
-		var ox: float = ro.x - center.x
-		var oz: float = ro.z - center.z
-		var a: float = rd.x * rd.x + rd.z * rd.z
-		var b: float = 2.0 * (ox * rd.x + oz * rd.z)
-		var c: float = ox * ox + oz * oz - rad * rad
+		# Local-space frustum / cylinder side intersection: x^2 + z^2 = (r_mid + k*y)^2
+		var r0: float = r_mid + k * lro.y
+		var dr: float = k * lrd.y
+		var a: float = lrd.x * lrd.x + lrd.z * lrd.z - dr * dr
+		var b: float = 2.0 * (lro.x * lrd.x + lro.z * lrd.z - r0 * dr)
+		var c: float = lro.x * lro.x + lro.z * lro.z - r0 * r0
 
-		if a > 1e-6:
+		if absf(a) > 1e-6:
 			var disc: float = b * b - 4.0 * a * c
 			if disc >= 0.0:
 				var sq: float = sqrt(disc)
 				for t_cand in [(-b - sq) / (2.0 * a), (-b + sq) / (2.0 * a)]:
 					if t_cand > 0.1 and t_cand < best_t:
-						var hy: float = ro.y + rd.y * t_cand
-						if hy >= center.y - hh and hy <= center.y + hh:
+						var ly: float = lro.y + lrd.y * t_cand
+						if ly >= -hh and ly <= hh:
 							best_t = t_cand
 							best_uid = int(e["uid"])
-							best_pos = ro + rd * t_cand
+							best_pos = center + eb * (lro + lrd * t_cand)
+		elif absf(b) > 1e-6:
+			var t_lin: float = -c / b
+			if t_lin > 0.1 and t_lin < best_t:
+				var ly2: float = lro.y + lrd.y * t_lin
+				if ly2 >= -hh and ly2 <= hh:
+					best_t = t_lin
+					best_uid = int(e["uid"])
+					best_pos = center + eb * (lro + lrd * t_lin)
 
-		# Check top/bottom circular caps
-		if absf(rd.y) > 1e-5:
-			for cap_y in [center.y - hh, center.y + hh]:
-				var tc: float = (cap_y - ro.y) / rd.y
+		# Local-space top/bottom circular caps with exact top_radius / bottom_radius
+		if absf(lrd.y) > 1e-5:
+			for cap_info in [[-hh, r_bot], [hh, r_top]]:
+				var cap_y: float = float(cap_info[0])
+				var cap_r: float = float(cap_info[1])
+				var tc: float = (cap_y - lro.y) / lrd.y
 				if tc > 0.1 and tc < best_t:
-					var hx: float = ox + rd.x * tc
-					var hz: float = oz + rd.z * tc
-					if hx * hx + hz * hz <= rad * rad:
+					var hx: float = lro.x + lrd.x * tc
+					var hz: float = lro.z + lrd.z * tc
+					if hx * hx + hz * hz <= cap_r * cap_r:
 						best_t = tc
 						best_uid = int(e["uid"])
-						best_pos = ro + rd * tc
+						best_pos = center + eb * (lro + lrd * tc)
 
 	return {"uid": best_uid, "position": best_pos, "t": best_t}
 
@@ -4777,7 +5068,7 @@ func _on_load_preset(idx: int) -> void:
 	_ensure_blueprint_fields()
 	_sync_uid_counters()
 	craft_name_edit.text = blueprint["name"]
-	_rebuild_rocket_3d()
+	_rebuild_rocket_3d(true)
 	_frame_rocket(false)
 	_refresh_all_ui()
 	_rebuild_part_grid()
@@ -4795,7 +5086,7 @@ func _on_new_craft() -> void:
 	blueprint = {"name": "Untitled Space Craft", "parts": []}
 	_sync_uid_counters()
 	craft_name_edit.text = blueprint["name"]
-	_rebuild_rocket_3d()
+	_rebuild_rocket_3d(true)
 	_frame_rocket(false)
 	_refresh_all_ui()
 	_rebuild_part_grid()
@@ -4869,7 +5160,7 @@ func _on_load_saved_item(id: int) -> void:
 		_ensure_blueprint_fields()
 		_sync_uid_counters()
 		craft_name_edit.text = blueprint.get("name", bname)
-		_rebuild_rocket_3d()
+		_rebuild_rocket_3d(true)
 		_frame_rocket(false)
 		_refresh_all_ui()
 		_show_toast("Loaded saved craft: %s" % bname)
