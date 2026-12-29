@@ -680,14 +680,15 @@ func _add_dust(top: Vector3, drop: Vector3) -> void:
 func _add_cheap_effects() -> void:
 	# Authentic diagonal clerestory sunlight shafts + twinkling sunlit dust + contact shadow fallback for Low preset!
 	_add_sunlight()
+	# Contact shadow fallback for Low preset sits strictly on central R=2.0m hub (never floats over open flame pit!)
 	var patch := PlaneMesh.new()
-	patch.size = Vector2(9.0, 9.0)
+	patch.size = Vector2(3.6, 3.6)
 	var dark := ShaderMaterial.new()
 	dark.shader = load("res://assets/shaders/fake_contact_shadow.gdshader")
 	contact_shadow = MeshInstance3D.new()
 	contact_shadow.mesh = patch
 	contact_shadow.material_override = dark
-	contact_shadow.position = Vector3(0.0, 0.07, 0.0)
+	contact_shadow.position = Vector3(0.0, 0.032, 0.0)
 	contact_shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(contact_shadow)
 
@@ -768,10 +769,7 @@ func apply_quality_preset(preset: QualityPreset) -> void:
 			env_res.ssao_radius = 1.25
 			env_res.ssao_intensity = 1.75
 			env_res.ssil_enabled = false
-			env_res.ssr_enabled = true
-			env_res.ssr_max_steps = 28
-			env_res.ssr_fade_in = 0.12
-			env_res.ssr_fade_out = 2.0
+			env_res.ssr_enabled = false
 			env_res.volumetric_fog_enabled = false
 			env_res.glow_enabled = true
 			env_res.glow_hdr_threshold = 1.25

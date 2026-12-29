@@ -1,24 +1,18 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_schlick_ggx;
 
-// 1. Photorealistic Structural Steel Shader — 2K brushed mill-scale variation, grime drips & chipped edge wear!
+// 1. Photorealistic Structural Steel Shader — 2K brushed mill-scale variation & stable anti-aliased edge wear!
 uniform vec4 base_steel_color : source_color = vec4(0.24, 0.28, 0.33, 1.0);
-uniform vec4 worn_edge_color : source_color = vec4(0.64, 0.68, 0.74, 1.0);
-uniform float base_metallic : hint_range(0.0, 1.0) = 0.90;
-uniform float base_roughness : hint_range(0.05, 1.0) = 0.40;
-uniform float edge_wear_strength : hint_range(0.0, 2.0) = 0.82;
-uniform float world_scale = 0.38;
+uniform vec4 worn_edge_color : source_color = vec4(0.56, 0.60, 0.66, 1.0);
+uniform float base_metallic : hint_range(0.0, 1.0) = 0.78;
+uniform float base_roughness : hint_range(0.05, 1.0) = 0.48;
+uniform float edge_wear_strength : hint_range(0.0, 2.0) = 0.35;
+uniform float world_scale = 0.34;
 uniform sampler2D imperfection_tex : filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D normal_tex : hint_normal, filter_linear_mipmap_anisotropic, repeat_enable;
 
 varying vec3 v_world_pos;
 varying vec3 v_world_nrm;
-
-float hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
-}
 
 void vertex() {
 	v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -34,19 +28,19 @@ void fragment() {
 	float imp = orm.g;
 	float ao_t = orm.r;
 	float macro = texture(imperfection_tex, wuv * 0.19 + vec2(0.41, 0.29)).g;
-	float micro = hash21(floor(wuv * 48.0)) * 0.035;
 
-	// Crisp geometric edge wear catches bright golden sunlight along steel girder chamfers!
-	float curv = clamp(length(fwidth(NORMAL)) * 6.0, 0.0, 1.0) * edge_wear_strength;
-	float edge_mask = smoothstep(0.16, 0.82, curv * (0.6 + 0.75 * imp));
+	// Stable world-space normal derivative (suppressed on flat horizontal floor faces to prevent grazing-angle shimmer!)
+	float flat_damp = 1.0 - smoothstep(0.85, 0.98, abs(v_world_nrm.y));
+	float curv = clamp(length(fwidth(v_world_nrm)) * 2.2, 0.0, 1.0) * edge_wear_strength * flat_damp;
+	float edge_mask = smoothstep(0.28, 0.85, curv * (0.65 + 0.55 * imp));
 
-	vec3 col = mix(base_steel_color.rgb * (0.74 + 0.42 * macro), worn_edge_color.rgb, edge_mask * 0.72);
+	vec3 col = mix(base_steel_color.rgb * (0.78 + 0.34 * macro), worn_edge_color.rgb, edge_mask * 0.52);
 	ALBEDO = col;
-	METALLIC = clamp(mix(base_metallic, 0.98, edge_mask), 0.0, 1.0);
-	ROUGHNESS = clamp(base_roughness + (imp - 0.48) * 0.36 + micro - edge_mask * 0.20, 0.14, 0.84);
-	SPECULAR = 0.62;
-	AO = clamp(mix(0.62, 1.0, ao_t), 0.45, 1.0);
-	AO_LIGHT_AFFECT = 0.55;
-	NORMAL_MAP = texture(normal_tex, wuv * 1.45).rgb;
-	NORMAL_MAP_DEPTH = 0.62;
+	METALLIC = clamp(mix(base_metallic, 0.92, edge_mask), 0.0, 1.0);
+	ROUGHNESS = clamp(base_roughness + (imp - 0.48) * 0.28 - edge_mask * 0.14, 0.26, 0.86);
+	SPECULAR = 0.54;
+	AO = clamp(mix(0.68, 1.0, ao_t), 0.52, 1.0);
+	AO_LIGHT_AFFECT = 0.50;
+	NORMAL_MAP = texture(normal_tex, wuv * 1.15).rgb;
+	NORMAL_MAP_DEPTH = mix(0.32, 0.48, flat_damp);
 }

@@ -240,9 +240,9 @@ def build_integration_pedestal(mats, col):
         half_w = math.sqrt(max(4.36 * 4.36 - y_l * y_l, 0.25)) * 1.92
         add_box(bm_gr, (0.0, y_l, -0.44), (half_w, 0.28, 0.14), rot_euler=(math.radians(26.0), 0.0, 0.0), bevel_w=0.015)
 
-    # Heavy recessed cross-girders inside the blast pit at Z = -0.22m (cleanly below center hub!)
-    add_box(bm_dk, (0.0, 0.0, -0.22), (8.80, 0.44, 0.22))
-    add_box(bm_dk, (0.0, 0.0, -0.22), (0.44, 8.80, 0.22))
+    # Heavy recessed cross-girders inside the blast pit (staggered Z so ZERO coplanar overlap at crossing!)
+    add_box(bm_dk, (0.0, 0.0, -0.20), (8.80, 0.44, 0.18))
+    add_box(bm_dk, (0.0, 0.0, -0.25), (0.44, 8.80, 0.18))
 
     # Central bolted rocket alignment bullseye hub (R = 2.00m, Z = -0.10 .. +0.02m) + outer yellow ring (R = 2.02..2.22m)
     add_cyl(bm_st, (0.0, 0.0, -0.04), 2.00, 1.96, 0.12, segs=36)
