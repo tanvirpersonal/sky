@@ -138,8 +138,8 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			var atmo_r: float = body.radius + minf(body.atmo_height * 0.55, body.radius * 0.16)
 			am.radius = atmo_r
 			am.height = atmo_r * 2.0
-			am.radial_segments = 48
-			am.rings = 24
+			am.radial_segments = 64
+			am.rings = 32
 			atmo_mesh_inst.mesh = am
 			atmo_mat = ShaderMaterial.new()
 			atmo_mat.shader = load("res://assets/shaders/atmosphere.gdshader")
@@ -147,9 +147,9 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			atmo_mat.set_shader_parameter("planet_radius", body.radius)
 			atmo_mat.set_shader_parameter("shell_radius", atmo_r)
 			# bright coloured or icy air would wash out the ground below
-			# Forward+ adds light in linear space, which makes the same air look far thicker
-			var gain := 1.0 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 0.45
-			atmo_mat.set_shader_parameter("intensity", gain * (0.55 if body.id in ["veridia", "cryon", "nehal"] or body.id.begins_with("x") else 1.0))
+			# Forward+ adds light in linear space; tuned for KSP2-style crisp cerulean limb glow
+			var gain := 1.0 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 0.62
+			atmo_mat.set_shader_parameter("intensity", gain * (0.50 if body.id in ["veridia", "cryon", "nehal"] or body.id.begins_with("x") else 1.0))
 			atmo_mat.render_priority = 1  # always after the clouds; they share a centre and would swap
 			atmo_mesh_inst.material_override = atmo_mat
 			add_child(atmo_mesh_inst)

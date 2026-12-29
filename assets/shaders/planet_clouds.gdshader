@@ -88,11 +88,11 @@ void fragment() {
 	float sun = dot(world_dir, normalize(sun_dir));
 	float day = smoothstep(-0.08, 0.38, sun);
 	float dusk = exp(-pow((sun - 0.14) * 6.0, 2.0)); // clouds catch the low red light
-	vec3 colour = mix(vec3(0.97, 0.98, 1.0), vec3(0.68, 0.73, 0.82), smoothstep(0.35, 0.95, cover));
-	colour *= clamp(1.0 - relief * 1.1, 0.55, 1.15); // bright sunny sides, shaded far sides
-	ALBEDO = mix(colour, vec3(1.0, 0.6, 0.35), dusk * 0.6) * (0.93 * day);
+	vec3 colour = mix(vec3(0.96, 0.97, 1.0), vec3(0.58, 0.65, 0.76), smoothstep(0.32, 0.94, cover));
+	colour *= clamp(1.0 - relief * 1.45, 0.42, 1.12); // bright sunny sides, crisp shaded far sides
+	ALBEDO = mix(colour, vec3(1.0, 0.60, 0.34), dusk * 0.72) * (0.88 * day);
 	// fade out close by and when seen edge-on, so no hard band sits on the horizon
 	vec3 to_eye = CAMERA_POSITION_WORLD - world_pos;
-	float edge = smoothstep(0.03, 0.55, abs(dot(normalize(to_eye), world_dir)));
-	ALPHA = cover * 0.9 * edge * smoothstep(250.0, 1800.0, length(to_eye));
+	float edge = smoothstep(0.025, 0.48, abs(dot(normalize(to_eye), world_dir)));
+	ALPHA = cover * 0.92 * edge * smoothstep(250.0, 1800.0, length(to_eye));
 }

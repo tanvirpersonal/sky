@@ -73,6 +73,8 @@ void sky() {
 	}
 	points += stars(dir, 34.0, 0.055, 3.0, px, 1.20, 1.0) * 1.35
 			+ stars(dir, 9.0, 0.10, 2.2, px, 1.30, 1.0) * 1.9;
+	// deep velvety black space (keeps milkyway rich and subtle so planets & plumes pop!)
+	space_col *= 0.38;
 	// dust in front of the galaxy hides stars too
 	space_col += points;
 

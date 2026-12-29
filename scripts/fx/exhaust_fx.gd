@@ -1,40 +1,54 @@
 class_name ExhaustFX
 extends Node3D
 
-## Procedural rocket engine exhaust plume cone + warm nozzle light + atmospheric smoke particles,
-## plus static helpers for Reentry Plasma Glow and Crash Explosion bursts.
+## KSP2-Inspired Multi-Layer Volumetric Rocket Engine Exhaust Plume:
+##   - Layer 0: Inner incandescent core spindle (crisp Mach diamonds in atmo, tight white-cyan core in vac)
+##   - Layer 1: Mid feathered expansion fan (dramatic wide blue-lavender -> peach/amber rays in vacuum)
+##   - Layer 2: Outer gossamer vacuum halo (smoky rose-amber / indigo volumetric envelope)
+##   - Soft procedural billboard smoke puffs at sea level (zero faceted sphere balls!)
+##   - Warm omni nozzle bounce light illuminating landing legs & nearby hull surfaces.
 
-var plume_mesh: MeshInstance3D
-var plume_mat: ShaderMaterial
+var plume_layers: Array[MeshInstance3D] = []
+var plume_mats: Array[ShaderMaterial] = []
 var nozzle_light: OmniLight3D
 var smoke_particles: GPUParticles3D
 var base_scale: float = 1.0
 var is_srb: bool = false
 
+static var _smoke_tex: ImageTexture = null
 
-func setup(scale_mult: float = 1.0, srb: bool = false) -> void:
-	base_scale = scale_mult
-	is_srb = srb
 
-	# Elongated tapered cone pointing along -Y (from nozzle exit 0 down to -3.6m)
+static func _get_soft_smoke_texture() -> ImageTexture:
+	if _smoke_tex != null:
+		return _smoke_tex
+	var sz := 64
+	var img := Image.create(sz, sz, false, Image.FORMAT_RGBA8)
+	var center := (sz - 1) * 0.5
+	for y in range(sz):
+		for x in range(sz):
+			var dx := (x - center) / center
+			var dy := (y - center) / center
+			var r := sqrt(dx * dx + dy * dy)
+			var a := clampf(1.0 - r, 0.0, 1.0)
+			a = a * a * (3.0 - 2.0 * a)
+			# Subtle wispy breakup
+			var n := 0.85 + 0.15 * sin(x * 0.45 + y * 0.35) * cos(x * 0.25 - y * 0.5)
+			img.set_pixel(x, y, Color(1.0, 1.0, 1.0, clampf(a * n, 0.0, 1.0)))
+	_smoke_tex = ImageTexture.create_from_image(img)
+	return _smoke_tex
+
+
+func _build_unit_bell_mesh(segs: int, rings: int) -> ArrayMesh:
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var segs: int = 18
-	var rings: int = 6
-	var length: float = 3.4 * base_scale
-	var r0: float = 0.28 * base_scale
-	var r_mid: float = 0.44 * base_scale
-	var r_end: float = 0.06 * base_scale
-
 	var ring_verts: Array[Array] = []
 	for ir in range(rings + 1):
 		var t: float = float(ir) / float(rings)
-		var y: float = -t * length
-		var r: float = lerpf(r0, r_mid, minf(t * 2.5, 1.0)) if t < 0.4 else lerpf(r_mid, r_end, (t - 0.4) / 0.6)
+		var y: float = -t
 		var rv: Array = []
 		for s in range(segs + 1):
 			var ang: float = TAU * float(s) / float(segs)
-			rv.append([Vector3(cos(ang) * r, y, sin(ang) * r), Vector2(float(s) / float(segs), t)])
+			rv.append([Vector3(cos(ang), y, sin(ang)), Vector2(float(s) / float(segs), t)])
 		ring_verts.append(rv)
 
 	for ir in range(rings):
@@ -50,71 +64,104 @@ func setup(scale_mult: float = 1.0, srb: bool = false) -> void:
 			st.set_uv(p11[1]); st.add_vertex(p11[0])
 			st.set_uv(p01[1]); st.add_vertex(p01[0])
 	st.generate_normals()
+	return st.commit()
 
-	plume_mesh = MeshInstance3D.new()
-	plume_mesh.mesh = st.commit()
-	plume_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	plume_mat = ShaderMaterial.new()
-	plume_mat.shader = load("res://assets/shaders/exhaust_plume.gdshader")
-	if is_srb:
-		plume_mat.set_shader_parameter("core_color", Color(1.0, 0.94, 0.68))
-		plume_mat.set_shader_parameter("outer_color", Color(1.0, 0.34, 0.05))
-	else:
-		plume_mat.set_shader_parameter("core_color", Color(0.85, 0.95, 1.0))
-		plume_mat.set_shader_parameter("outer_color", Color(1.0, 0.50, 0.14))
-	plume_mesh.material_override = plume_mat
-	plume_mesh.visible = false
-	add_child(plume_mesh)
+
+func setup(scale_mult: float = 1.0, srb: bool = false) -> void:
+	base_scale = scale_mult
+	is_srb = srb
+
+	var sh: Shader = load("res://assets/shaders/exhaust_plume.gdshader")
+	var configs := [
+		{"segs": 28, "rings": 14, "mode": 0.0, "len": 3.8 * base_scale, "rad": 0.29 * base_scale},
+		{"segs": 28, "rings": 16, "mode": 1.0, "len": 4.2 * base_scale, "rad": 0.34 * base_scale},
+		{"segs": 24, "rings": 12, "mode": 2.0, "len": 4.6 * base_scale, "rad": 0.38 * base_scale},
+	]
+
+	plume_layers.clear()
+	plume_mats.clear()
+	for cfg in configs:
+		var mi := MeshInstance3D.new()
+		mi.mesh = _build_unit_bell_mesh(int(cfg["segs"]), int(cfg["rings"]))
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		# Large custom AABB so vertex-expanded vacuum plumes never frustum-cull!
+		mi.custom_aabb = AABB(Vector3(-6.0 * base_scale, -14.0 * base_scale, -6.0 * base_scale),
+				Vector3(12.0 * base_scale, 15.0 * base_scale, 12.0 * base_scale))
+
+		var pm := ShaderMaterial.new()
+		pm.shader = sh
+		pm.set_shader_parameter("layer_mode", float(cfg["mode"]))
+		pm.set_shader_parameter("plume_length", float(cfg["len"]))
+		pm.set_shader_parameter("base_radius", float(cfg["rad"]))
+		if is_srb:
+			pm.set_shader_parameter("core_color", Color(1.0, 0.96, 0.72))
+			pm.set_shader_parameter("mid_color", Color(1.0, 0.72, 0.32))
+			pm.set_shader_parameter("outer_color", Color(1.0, 0.38, 0.08))
+		else:
+			# Iconic KSP2 liquid vacuum palette: cyan-white throat -> electric blue-lavender -> warm peach-amber!
+			pm.set_shader_parameter("core_color", Color(0.86, 0.95, 1.0))
+			pm.set_shader_parameter("mid_color", Color(0.46, 0.56, 1.0))
+			pm.set_shader_parameter("outer_color", Color(1.0, 0.46, 0.26))
+
+		mi.material_override = pm
+		mi.visible = false
+		add_child(mi)
+		plume_layers.append(mi)
+		plume_mats.append(pm)
 
 	nozzle_light = OmniLight3D.new()
-	nozzle_light.light_color = Color(1.0, 0.68, 0.32) if is_srb else Color(1.0, 0.78, 0.48)
+	nozzle_light.light_color = Color(1.0, 0.68, 0.32) if is_srb else Color(0.92, 0.78, 0.96)
 	nozzle_light.light_energy = 0.0
-	nozzle_light.omni_range = 16.0 * base_scale
-	nozzle_light.position = Vector3(0.0, -0.5, 0.0)
+	nozzle_light.omni_range = 24.0 * base_scale
+	nozzle_light.position = Vector3(0.0, -0.55, 0.0)
 	add_child(nozzle_light)
 
-	# Exhaust smoke & spark particles
+	# Soft volumetric radial-gradient billboard smoke puffs (atmospheric launch only!)
 	smoke_particles = GPUParticles3D.new()
-	smoke_particles.amount = 28 if is_srb else 18
-	smoke_particles.lifetime = 0.85
+	smoke_particles.amount = 36 if is_srb else 24
+	smoke_particles.lifetime = 0.95
 	smoke_particles.emitting = false
 	smoke_particles.local_coords = false
 
 	var pmat := ParticleProcessMaterial.new()
 	pmat.direction = Vector3(0.0, -1.0, 0.0)
-	pmat.spread = 14.0 if not is_srb else 22.0
+	pmat.spread = 15.0 if not is_srb else 24.0
 	pmat.initial_velocity_min = 9.0 * base_scale
-	pmat.initial_velocity_max = 16.0 * base_scale
+	pmat.initial_velocity_max = 17.0 * base_scale
 	pmat.gravity = Vector3.ZERO
-	pmat.scale_min = 0.35 * base_scale
-	pmat.scale_max = 1.45 * base_scale
-	pmat.color = Color(0.92, 0.86, 0.78, 0.55) if is_srb else Color(0.95, 0.80, 0.60, 0.35)
+	pmat.scale_min = 0.65 * base_scale
+	pmat.scale_max = 2.40 * base_scale
+	pmat.color = Color(0.92, 0.88, 0.82, 0.42) if is_srb else Color(0.94, 0.88, 0.80, 0.28)
 	smoke_particles.process_material = pmat
 
-	var sm := SphereMesh.new()
-	sm.radius = 0.42
-	sm.height = 0.84
-	sm.radial_segments = 8
-	sm.rings = 4
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.25, 1.25)
 	var draw_mat := StandardMaterial3D.new()
 	draw_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	draw_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	draw_mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	draw_mat.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	draw_mat.billboard_keep_scale = true
 	draw_mat.vertex_color_use_as_albedo = true
-	draw_mat.albedo_color = Color(0.94, 0.90, 0.85, 0.45)
-	sm.material = draw_mat
-	smoke_particles.draw_pass_1 = sm
+	draw_mat.albedo_texture = _get_soft_smoke_texture()
+	draw_mat.albedo_color = Color(0.95, 0.91, 0.86, 0.55)
+	qm.material = draw_mat
+	smoke_particles.draw_pass_1 = qm
 	add_child(smoke_particles)
 
 
 func update_exhaust(throttle: float, atmo_density: float) -> void:
 	var active: bool = throttle > 0.01
-	plume_mesh.visible = active
+	var vac: float = clampf(1.0 - atmo_density * 1.15, 0.0, 1.0)
+	for i in range(plume_layers.size()):
+		plume_layers[i].visible = active
+		if active:
+			plume_mats[i].set_shader_parameter("throttle", throttle)
+			plume_mats[i].set_shader_parameter("vacuum_factor", vac)
 	if active:
-		var vac: float = clampf(1.0 - atmo_density * 1.1, 0.0, 1.0)
-		plume_mat.set_shader_parameter("throttle", throttle)
-		plume_mat.set_shader_parameter("vacuum_factor", vac)
-		nozzle_light.light_energy = throttle * (4.5 if is_srb else 3.2)
-		smoke_particles.emitting = atmo_density > 0.05 or is_srb
+		nozzle_light.light_energy = throttle * (6.0 if is_srb else 4.8)
+		nozzle_light.light_color = Color(1.0, 0.66, 0.30) if is_srb else Color(1.0, 0.78, 0.50).lerp(Color(0.76, 0.72, 1.0), vac * 0.45)
+		smoke_particles.emitting = atmo_density > 0.08 or (is_srb and atmo_density > 0.02)
 	else:
 		nozzle_light.light_energy = 0.0
 		smoke_particles.emitting = false
@@ -138,24 +185,27 @@ static func spawn_explosion(parent: Node3D, world_pos: Vector3) -> void:
 	pm.initial_velocity_max = 19.0
 	pm.damping_min = 2.0
 	pm.damping_max = 5.0
-	pm.scale_min = 0.6
-	pm.scale_max = 2.4
+	pm.scale_min = 0.8
+	pm.scale_max = 3.0
 	pm.color = Color(1.0, 0.48, 0.12, 0.92)
 	burst.process_material = pm
 
-	var sm := SphereMesh.new()
-	sm.radius = 0.6
-	sm.height = 1.2
-	sm.radial_segments = 8
-	sm.rings = 4
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.4, 1.4)
 	var dm := StandardMaterial3D.new()
 	dm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	dm.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	dm.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	dm.billboard_keep_scale = true
+	dm.vertex_color_use_as_albedo = true
+	dm.albedo_texture = _get_soft_smoke_texture()
 	dm.emission_enabled = true
 	dm.emission = Color(1.0, 0.42, 0.08)
 	dm.emission_energy_multiplier = 2.6
 	dm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	sm.material = dm
-	burst.draw_pass_1 = sm
+	qm.material = dm
+	burst.draw_pass_1 = qm
 	burst.emitting = true
 	holder.add_child(burst)
 

@@ -76,6 +76,8 @@ void fragment() {
 	ALBEDO = col;
 	METALLIC = metal;
 	ROUGHNESS = clamp(rough + dirt * side - hatch_fill * 0.1 * side, 0.05, 1.0);
+	CLEARCOAT = mix(0.0, 0.24, 1.0 - metal);
+	CLEARCOAT_ROUGHNESS = 0.24;
 
 	// relief: tilt the normal by the slope of an imagined height map
 	float height = (-lines * 0.006 + rivet * panels * side * 0.006 + hatch_fill * panels * side * 0.008

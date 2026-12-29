@@ -121,36 +121,50 @@ void fragment() {
 			// picked by distance, not by screen slope, so no line shows where the picture wraps
 			float texel = 6.2831853 * planet_radius / float(textureSize(planet_map, 0).x);
 			vec3 painted = textureLod(planet_map, at, max(log2(px / texel), 0.0) + 0.3).rgb;
-			// real planets look muted from orbit: less colour, darker ground and sea
-			vec3 muted = mix(vec3(dot(painted, vec3(0.21, 0.72, 0.07))), painted, 0.62) * vec3(0.66, 0.69, 0.76);
-			muted *= 1.0 - 0.3 * smoothstep(0.02, 0.2, painted.g - painted.r) * smoothstep(0.0, 0.08, painted.b - painted.r); // calmer shallows
-			// a little relief: slopes facing the sun are brighter
+			// deep, rich orbital colour fidelity matching KSP2 (Ref Images 1 & 2)
+			vec3 muted = mix(vec3(dot(painted, vec3(0.21, 0.72, 0.07))), painted, 0.88) * vec3(0.64, 0.69, 0.78);
+			muted *= 1.0 - 0.24 * smoothstep(0.02, 0.2, painted.g - painted.r) * smoothstep(0.0, 0.08, painted.b - painted.r); // richer deep ocean blues
+			// directional relief from finite differences along sun direction & perpendicular tangent
 			vec3 s0 = normalize(sun_dir);
-			vec3 n2 = turned(normalize(d + (s0 - d * dot(s0, d)) * 0.004));
+			vec3 along_s = normalize(s0 - d * dot(s0, d) + vec3(1e-5));
+			vec3 perp_s = normalize(cross(d, along_s));
+			float eps_tap = map_grey ? 0.0028 : 0.0040;
+			vec3 n2 = turned(normalize(d + along_s * eps_tap));
+			vec3 n3 = turned(normalize(d - along_s * eps_tap));
 			vec2 at2 = vec2(atan(n2.x, n2.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(n2.z, -1.0, 1.0)) / 3.1415927);
-			float rise = dot(textureLod(planet_map, at2, max(log2(px / texel), 0.0)).rgb - painted, vec3(0.33));
-			muted *= clamp(1.0 - rise * 2.2 * (1.0 - (map_has_sea ? smoothstep(0.0, 0.06, dot(painted, sea_key)) : 0.0)), 0.6, 1.4);
+			vec2 at3 = vec2(atan(n3.x, n3.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(n3.z, -1.0, 1.0)) / 3.1415927);
+			float tap_lod = max(log2(px / texel), 0.0);
+			float rise = dot(textureLod(planet_map, at2, tap_lod).rgb - textureLod(planet_map, at3, tap_lod).rgb, vec3(0.33));
+			float is_sea_mask = map_has_sea ? smoothstep(0.0, 0.06, dot(painted, sea_key)) : 0.0;
+			muted *= clamp(1.0 - rise * (map_grey ? 4.4 : 2.8) * (1.0 - is_sea_mask), 0.48, 1.52);
 			if (!map_has_sea && !map_grey) {
-				muted = painted * 0.74; // a dry world keeps its own warm colour
+				muted = painted * 0.80; // a dry world keeps its own warm colour
 			}
 			if (map_colour > 0.0) {
 				muted = painted * map_colour; // an alien world keeps its own colours
 			}
 			if (map_grey) {
-				// an airless grey world: keep it neutral, with a dark night side
-				muted = vec3(dot(muted, vec3(0.21, 0.72, 0.07)));
-				muted *= mix(0.12, 1.0, smoothstep(-0.05, 0.3, dot(up, normalize(sun_dir))));
+				// airless cratered moon (Ref Image 3): crisp sunlit regolith + sculptural crater relief + dark night side
+				vec3 n4 = turned(normalize(d + perp_s * eps_tap));
+				vec2 at4 = vec2(atan(n4.x, n4.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(n4.z, -1.0, 1.0)) / 3.1415927);
+				float side_rise = dot(textureLod(planet_map, at4, tap_lod).rgb - painted, vec3(0.33));
+				float crater_bump = clamp(1.0 - rise * 5.2 + side_rise * 1.4, 0.42, 1.62);
+				float micro_grain = 1.0 + (mid * 0.35 + small * 0.45 + fine * 0.55);
+				float grey = dot(painted, vec3(0.24, 0.68, 0.08)) * 0.96 * crater_bump * micro_grain;
+				float moon_lit = mix(0.025, 1.0, smoothstep(-0.04, 0.28, dot(up, s0)));
+				muted = vec3(grey) * vec3(1.0, 0.99, 0.97) * moon_lit;
 			}
 			ALBEDO = mix(ALBEDO, muted, far_off);
+			float cloud_shade = 0.0;
 			if (has_clouds) {
-				// soft shadows under the clouds, shifted away from the sun
+				// crisp soft shadows under the clouds, shifted away from the sun
 				vec3 s = normalize(sun_dir);
 				vec3 c = turned(normalize(d + (s - d * dot(s, d)) * 0.045));
 				vec2 cat = vec2(atan(c.x, c.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(c.z, -1.0, 1.0)) / 3.1415927);
 				vec3 cloudy = textureLod(cloud_picture, cat, 1.0).rgb;
 				vec3 clear = textureLod(planet_map, cat, 1.0).rgb;
-				float shade = clamp((min(cloudy.r, min(cloudy.g, cloudy.b)) - min(clear.r, min(clear.g, clear.b))) * 1.6, 0.0, 1.0) * smoothstep(0.14, 0.36, min(cloudy.r, min(cloudy.g, cloudy.b))); // not from shores
-				ALBEDO *= 1.0 - shade * 0.45 * far_off;
+				cloud_shade = clamp((min(cloudy.r, min(cloudy.g, cloudy.b)) - min(clear.r, min(clear.g, clear.b))) * 1.6, 0.0, 1.0) * smoothstep(0.14, 0.36, min(cloudy.r, min(cloudy.g, cloudy.b))); // not from shores
+				ALBEDO *= 1.0 - cloud_shade * 0.58 * far_off;
 			}
 			if (map_has_sea) water = mix(water, smoothstep(0.0, 0.06, dot(painted, sea_key)) * (1.0 - smoothstep(0.3, 0.6, painted.r)), far_off);
 		}
@@ -174,12 +188,35 @@ void fragment() {
 	float haze = (1.0 - exp(-low_path * thin / 17000.0)) * haze_amount;
 	float day = smoothstep(-0.15, 0.3, dot(up, normalize(sun_dir)));
 	// seen from space the night is truly black, and the ground washes into pale blue at the edge
-	float night = mix(1.0, smoothstep(-0.05, 0.4, dot(up, normalize(sun_dir))), from_space * haze_amount);
-	float grazing = pow(1.0 - clamp(dot(to_eye / dist, up), 0.0, 1.0), 2.5) * from_space * haze_amount;
-	haze = mix(haze, 0.85, grazing);
+	vec3 s_norm = normalize(sun_dir);
+	vec3 v_norm = to_eye / max(dist, 0.001);
+	float night = mix(1.0, smoothstep(-0.06, 0.36, dot(up, s_norm)), from_space * haze_amount);
+	float grazing = pow(1.0 - clamp(dot(v_norm, up), 0.0, 1.0), 2.4) * from_space * haze_amount;
+	haze = mix(haze, 0.86, grazing);
 	ALBEDO *= (1.0 - haze) * night;
 	SPECULAR *= (1.0 - haze) * night;
-	EMISSION = mix(haze_color, vec3(0.72, 0.84, 1.0), grazing) * haze * day * 0.7;
+
+	// Analytical smooth orbital ocean solar glint (zero triangle seams — Ref Image 2!)
+	vec3 h_vec = normalize(v_norm + s_norm);
+	float ndh = max(dot(up, h_vec), 0.0);
+	float glint_core = pow(ndh, 64.0) * 0.95;
+	float glint_broad = pow(ndh, 10.0) * 0.24;
+	float ocean_glint = (glint_core + glint_broad) * water * from_space * day * smoothstep(-0.02, 0.25, dot(up, s_norm));
+
+	// Subtle warm amber night-side city lights on Terra lowlands
+	vec3 city_lights = vec3(0.0);
+	if (has_clouds && map_has_sea) {
+		float night_mask = smoothstep(0.06, -0.22, dot(up, s_norm)) * (1.0 - water) * from_space;
+		if (night_mask > 0.01) {
+			float cluster = smoothstep(0.62, 0.84, noise(planet_pos / 900.0 + 7.0));
+			float dots = smoothstep(0.60, 0.90, noise(planet_pos / 110.0 + 23.0));
+			city_lights = vec3(1.0, 0.72, 0.32) * (cluster * dots * night_mask * 0.52);
+		}
+	}
+
+	EMISSION = mix(haze_color, vec3(0.54, 0.78, 1.0), grazing) * haze * day * 0.62
+		+ vec3(1.0, 0.95, 0.86) * ocean_glint * (1.0 - grazing * 0.45)
+		+ city_lights;
 	// along very thin slivers every blended value can come out broken (not a number), and the
 	// glow then blows that into a glaring white blot: give such pixels plain safe values
 	if (any(isnan(COLOR))) {

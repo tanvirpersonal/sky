@@ -27,6 +27,7 @@ var target_body: CelestialBody
 
 # Environment & Lighting
 var sun_light: DirectionalLight3D
+var planetshine_light: DirectionalLight3D
 var sky_mat: ShaderMaterial
 var world_env: WorldEnvironment
 
@@ -143,27 +144,60 @@ func _setup_lighting_and_sky() -> void:
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.28, 0.34, 0.45)
-	env.ambient_light_energy = 0.55
-	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	env.glow_enabled = true
-	env.glow_intensity = 0.55
-	env.glow_bloom = 0.02
+	env.ambient_light_color = Color(0.24, 0.34, 0.52)
+	env.ambient_light_energy = 0.28
+	env.tonemap_mode = Environment.TONE_MAPPER_ACES
+	env.tonemap_exposure = 0.88
+	env.tonemap_white = 6.0
+
+	var preset: int = GameState.quality_preset_index
+	env.glow_enabled = preset > 0
+	env.glow_hdr_threshold = 1.35
+	env.glow_hdr_scale = 1.4
+	env.glow_intensity = 0.36
+	env.glow_strength = 0.78
+	env.glow_bloom = 0.05
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.set_glow_level(1, 0.30)
+	env.set_glow_level(2, 0.65)
+	env.set_glow_level(3, 0.72)
+	env.set_glow_level(4, 0.35)
+	env.set_glow_level(5, 0.14)
+
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.12
+	env.adjustment_saturation = 1.08
+
+	if preset >= 2:
+		env.ssao_enabled = true
+		env.ssao_radius = 0.85
+		env.ssao_intensity = 1.25
+
 	world_env.environment = env
 	add_child(world_env)
 
 	sun_light = DirectionalLight3D.new()
 	sun_light.name = "SolisDirectionalLight"
-	sun_light.light_color = Color(1.0, 0.96, 0.90)
-	sun_light.light_energy = 1.9
+	sun_light.light_color = Color(1.0, 0.985, 0.955)
+	sun_light.light_energy = 2.6
 	sun_light.shadow_enabled = true
-	sun_light.directional_shadow_max_distance = 220.0
+	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+	sun_light.directional_shadow_max_distance = 140.0
+	sun_light.shadow_bias = 0.03
+	sun_light.shadow_normal_bias = 1.2
+	sun_light.shadow_blur = 1.2
 	add_child(sun_light)
 
-	var preset: int = GameState.quality_preset_index
+	# Shadowless planetary albedo bounce light (casts soft Earthshine/Moonshine onto rocket shadow side!)
+	planetshine_light = DirectionalLight3D.new()
+	planetshine_light.name = "PlanetshineBounceLight"
+	planetshine_light.light_color = Color(0.32, 0.62, 1.0)
+	planetshine_light.light_energy = 0.0
+	planetshine_light.shadow_enabled = false
+	add_child(planetshine_light)
+
 	GameState.apply_render_scale(get_viewport(), preset)
 	RenderingServer.directional_shadow_atlas_set_size([1024, 2048, 4096, 4096][preset], true)
-	env.glow_enabled = preset > 0
 
 
 func _setup_world_nodes() -> void:
@@ -892,6 +926,31 @@ func _sync_world_transforms(force_patch: bool) -> void:
 	sky_mat.set_shader_parameter("sun_dir", lit_dir)
 	sky_mat.set_shader_parameter("atmo_blend", 0.0 if map_mode else atmo_blend)
 	sky_mat.set_shader_parameter("space_dim", 0.45 if map_mode else 1.0)
+
+	# Dynamic high-contrast orbital lighting + colored planetshine bounce (Ref Images 1, 2 & 3!)
+	if world_env != null and world_env.environment != null:
+		world_env.environment.ambient_light_energy = lerpf(0.032, 0.24, atmo_blend)
+	if sun_light != null:
+		sun_light.light_energy = lerpf(2.05, 1.85, atmo_blend)
+	if planetshine_light != null:
+		if dominant_body.is_star:
+			planetshine_light.light_energy = 0.0
+		else:
+			var pcol := Color(0.32, 0.62, 1.0)
+			match dominant_body.id:
+				"terra": pcol = Color(0.32, 0.62, 1.0)
+				"luna": pcol = Color(0.76, 0.75, 0.72)
+				"ares": pcol = Color(0.95, 0.48, 0.28)
+				"veridia": pcol = Color(0.34, 0.84, 0.76)
+				"cryon": pcol = Color(0.68, 0.86, 1.0)
+				_:
+					pcol = dominant_body.atmo_color if dominant_body.has_atmosphere else dominant_body.color_mid
+			planetshine_light.light_color = pcol
+			var alt_k := 1.0 / (1.0 + pow(maxf(vessel.current_altitude_asl, 0.0) / maxf(dominant_body.radius * 0.65, 1000.0), 2.0))
+			var day_k := smoothstep(-0.18, 0.42, planet_up.dot(lit_dir))
+			planetshine_light.light_energy = 0.42 * alt_k * day_k * (1.0 - atmo_blend * 0.55)
+			var ref_up := Vector3.UP if absf(planet_up.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
+			planetshine_light.look_at_from_position(vessel.position - planet_up * 40.0, vessel.position, ref_up)
 
 	# Flight Orbit Camera aligned to local planet horizon (level & cinematic!)
 	if not map_mode:

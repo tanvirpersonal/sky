@@ -9,7 +9,7 @@ uniform float intensity = 1.0;
 uniform float planet_radius = 12000.0;
 uniform float shell_radius = 13500.0;
 
-const int STEPS = 10;
+const int STEPS = 14;
 
 varying vec3 centre;
 varying vec3 world_pos;
@@ -51,18 +51,22 @@ void fragment() {
 	}
 	float day = lit_air / max(air, 0.0001);
 	float warm = warm_air / max(lit_air, 0.0001);
-	vec3 strength = atmo_color.rgb * atmo_color.rgb * 0.19 + 0.008; // the air's own colour scatters most
+	vec3 strength = atmo_color.rgb * atmo_color.rgb * 0.21 + 0.010; // the air's own colour scatters most
 	vec3 colour = 1.0 - exp(-air * strength);
-	colour = mix(colour, colour.bgr * vec3(1.15, 0.8, 0.55), warm * 0.6);
-	float forward = 1.0 + 0.5 * pow(max(dot(ray, sun), 0.0), 8.0); // glows when the sun is behind it
-	float outside = smoothstep(shell_radius * 0.995, shell_radius * 1.06, length(eye)); // the sky does the inside
+	vec3 rayleigh_blue = mix(atmo_color.rgb, vec3(0.28, 0.66, 1.0), 0.35);
+	colour = mix(colour, mix(colour.bgr * vec3(1.18, 0.82, 0.56), rayleigh_blue * 0.72, 0.18), warm * 0.62);
+	float forward = 1.0 + 0.65 * pow(max(dot(ray, sun), 0.0), 7.0); // glows when the sun is behind it
+	float outside = smoothstep(shell_radius * 0.995, shell_radius * 1.055, length(eye)); // the sky does the inside
+	// Electric-blue Rayleigh limb ring peeking brightly right around the curved planet horizon
+	float height = sqrt(max(miss2, 0.0)) - planet_radius;
+	float limb_band = exp(-max(height, 0.0) / (scale * 0.85)) * smoothstep(-scale * 0.25, scale * 0.06, height);
+	vec3 limb_col = rayleigh_blue * limb_band * day * 0.38;
 	// sunlight bending through the rim when the sun is behind the planet:
 	// orange where it skims the ground, gold above, fading into the blue
-	float height = sqrt(max(miss2, 0.0)) - planet_radius;
-	float ring = exp(-abs(height) / (scale * (height > 0.0 ? 0.8 : 0.3))) * (1.0 - smoothstep(thickness * 0.6, thickness, height));
-	float toward = pow(max(dot(ray, sun), 0.0), 10.0) * step(0.0, -b); // only ahead of the eye
-	vec3 glow = mix(vec3(1.0, 0.32, 0.06), vec3(1.0, 0.82, 0.55), smoothstep(0.0, scale * 1.2, height));
-	glow = mix(glow, atmo_color.rgb, smoothstep(scale, scale * 2.6, height));
-	ALBEDO = (colour * day * forward * 0.92 + glow * ring * toward * 2.1) * intensity;
+	float ring = exp(-abs(height) / (scale * (height > 0.0 ? 0.85 : 0.3))) * (1.0 - smoothstep(thickness * 0.6, thickness, height));
+	float toward = pow(max(dot(ray, sun), 0.0), 9.0) * step(0.0, -b); // only ahead of the eye
+	vec3 glow = mix(vec3(1.0, 0.34, 0.08), vec3(1.0, 0.84, 0.56), smoothstep(0.0, scale * 1.2, height));
+	glow = mix(glow, rayleigh_blue, smoothstep(scale, scale * 2.5, height));
+	ALBEDO = (colour * day * forward * 0.85 + limb_col + glow * ring * toward * 2.0) * intensity;
 	ALPHA = outside;
 }

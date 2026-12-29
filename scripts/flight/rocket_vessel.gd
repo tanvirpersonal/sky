@@ -692,7 +692,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 				active_isp_den += f_kn / maxf(isp, 1.0)
 				if p["exhaust_fx"] != null:
 					p["exhaust_fx"].update_exhaust(throttle * t_lim, current_atmo_density)
-				p["nozzle_heat"] = minf(1.0, float(p.get("nozzle_heat", 0.0)) + dt * 0.28 * throttle * t_lim)
+				p["nozzle_heat"] = minf(1.0, float(p.get("nozzle_heat", 0.0)) + dt * 0.45 * throttle * t_lim)
 				# Visual Engine Gimbal Deflection (±5° based on steering input!)
 				if p.get("model") is Node3D:
 					var gm := p["model"] as Node3D
@@ -714,7 +714,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 				var glow_k: float = smoothstep(0.18, 1.0, nh)
 				ngm.albedo_color = Color(1.0, lerpf(0.18, 0.48, glow_k), 0.04, glow_k * 0.42)
 				ngm.emission = Color(1.0, lerpf(0.15, 0.46, glow_k), lerpf(0.02, 0.12, glow_k))
-				ngm.emission_energy_multiplier = glow_k * 3.8
+				ngm.emission_energy_multiplier = glow_k * 5.2
 		elif role == "srb" and p["active"]:
 			if float(p["fuel"]) > 0.0001:
 				var s_lim: float = float(p.get("thrust_limit", 1.0))
