@@ -319,6 +319,19 @@ func _init_parts() -> void:
 
 	# --- COUPLING & STAGING ---
 	_reg({
+		"id": "decoupler_micro", "name": "TD-06 0.625m Probe Separator", "short_name": "TD-06 Micro Sep",
+		"category": "Structural", "mfr": "OMBD Demolition", "cost": 220,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
+		"height": 0.26, "radius": 0.34, "top_radius": 0.34, "bottom_radius": 0.34,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 0.05, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.08,
+		"stageable": true, "part_role": "decoupler", "crash_tol": 9,
+		"accent": Color(0.98, 0.78, 0.14),
+		"desc": "Compact 0.625m pyrotechnic separator ring for micro probes, Oscar-B upper stages, and reentry capsules.",
+	})
+
+	_reg({
 		"id": "decoupler", "name": "TR-18A 1.25m Stack Decoupler", "short_name": "TR-18 Decoupler",
 		"category": "Structural", "mfr": "OMBD Demolition", "cost": 400,
 		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
@@ -341,7 +354,20 @@ func _init_parts() -> void:
 		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.18,
 		"stageable": true, "part_role": "decoupler", "crash_tol": 10,
 		"accent": Color(0.98, 0.72, 0.16),
-		"desc": "Wide reinforced pyrotechnic interstage separator for 1.875m Rockomax heavy rockets.",
+		"desc": "Wide reinforced pyrotechnic interstage separator for 1.875m Rockomax heavy rockets and Mk1-3 pods.",
+	})
+
+	_reg({
+		"id": "decoupler_super", "name": "TD-37 2.60m Super-Heavy Separator", "short_name": "TD-37 Super Sep",
+		"category": "Structural", "mfr": "Kerbodyne Heavy", "cost": 1150,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
+		"height": 0.48, "radius": 1.30, "top_radius": 1.30, "bottom_radius": 1.30,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 0.42, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.24,
+		"stageable": true, "part_role": "decoupler", "crash_tol": 12,
+		"accent": Color(0.98, 0.68, 0.14),
+		"desc": "Colossal Saturn-class 2.60m pyrotechnic stage separator for S3-14400 cores and Mammoth engine clusters.",
 	})
 
 	_reg({
@@ -356,6 +382,20 @@ func _init_parts() -> void:
 		"stageable": true, "part_role": "radial_decoupler", "crash_tol": 9,
 		"accent": Color(0.98, 0.82, 0.18),
 		"desc": "Hydraulic side-booster pylon! Attach to core tank, then snap Side Fuel Tanks or SRBs onto it to jettison in flight!",
+	})
+
+	_reg({
+		"id": "radial_decoupler_heavy", "name": "TT-70 Heavy Booster Separator", "short_name": "TT-70 Heavy Sep",
+		"category": "Structural", "mfr": "Kerbodyne Heavy", "cost": 880,
+		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": true,
+		"is_radial_mount": true, "outboard_x": 0.34,
+		"height": 1.45, "radius": 0.22,
+		"has_top_node": false, "has_bottom_node": false,
+		"dry_mass": 0.14, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.08,
+		"stageable": true, "part_role": "radial_decoupler", "crash_tol": 11,
+		"accent": Color(0.98, 0.72, 0.16),
+		"desc": "Wide-clearance heavy hydraulic booster ejector pylon giving extra standoff for Jumbo-64 and Kickback side cores!",
 	})
 
 	# --- AERODYNAMICS ---
@@ -387,16 +427,42 @@ func _init_parts() -> void:
 
 	# --- LANDING & THERMAL ---
 	_reg({
-		"id": "heat_shield", "name": "1.25m Ablative Heat Shield", "short_name": "Heat Shield",
+		"id": "heat_shield_micro", "name": "0.625m Probe Heat Shield", "short_name": "0.6m Shield",
+		"category": "Ground", "mfr": "Wild Blue Industries", "cost": 180,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
+		"height": 0.18, "radius": 0.355, "top_radius": 0.34, "bottom_radius": 0.34,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 0.06, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.24,
+		"stageable": false, "part_role": "heat_shield", "crash_tol": 18,
+		"accent": Color(0.86, 0.45, 0.22),
+		"desc": "Compact PICA-X ablative reentry aeroshell protecting 0.625m robotic landers during planetary entry.",
+	})
+
+	_reg({
+		"id": "heat_shield", "name": "1.25m Ablative Heat Shield", "short_name": "1.25m Shield",
 		"category": "Ground", "mfr": "Wild Blue Industries", "cost": 300,
 		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
-		"height": 0.24, "radius": 0.64, "top_radius": 0.625, "bottom_radius": 0.625,
+		"height": 0.24, "radius": 0.645, "top_radius": 0.625, "bottom_radius": 0.625,
 		"has_top_node": true, "has_bottom_node": true,
 		"dry_mass": 0.16, "fuel_mass": 0.0, "fuel_type": "none",
 		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.35,
-		"stageable": false, "crash_tol": 18,
+		"stageable": false, "part_role": "heat_shield", "crash_tol": 18,
 		"accent": Color(0.86, 0.45, 0.22),
-		"desc": "Carbon-phenolic ablator disc mounted beneath capsules for high-speed atmospheric reentry braking.",
+		"desc": "Tiled carbon-phenolic ablator shield mounted beneath Mk1 capsules for atmospheric reentry braking.",
+	})
+
+	_reg({
+		"id": "heat_shield_heavy", "name": "1.875m Heavy Heat Shield", "short_name": "1.88m Shield",
+		"category": "Ground", "mfr": "Wild Blue Industries", "cost": 620,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
+		"height": 0.30, "radius": 0.96, "top_radius": 0.94, "bottom_radius": 0.94,
+		"has_top_node": true, "has_bottom_node": true,
+		"dry_mass": 0.34, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.46,
+		"stageable": false, "part_role": "heat_shield", "crash_tol": 20,
+		"accent": Color(0.88, 0.42, 0.18),
+		"desc": "Heavy Orion-class PICA-X tiled ablative shield sized specifically for Mk1-3 and Mk2 Deep-Space capsules.",
 	})
 
 	_reg({
@@ -759,7 +825,7 @@ func _init_parts() -> void:
 		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": false,
 		"is_compound": true, "compound_kind": "strut",
 		"model": "res://assets/models/parts/part_girder_truss.glb",
-		"icon": "res://assets/icons/parts/icon_girder_truss.png",
+		"icon": "res://assets/icons/parts/icon_strut_connector.png",
 		"height": 0.25, "radius": 0.08,
 		"has_top_node": false, "has_bottom_node": false,
 		"dry_mass": 0.05, "fuel_mass": 0.0, "fuel_type": "none",
@@ -775,7 +841,7 @@ func _init_parts() -> void:
 		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": false,
 		"is_compound": true, "compound_kind": "fuel",
 		"model": "res://assets/models/parts/part_radial_decoupler.glb",
-		"icon": "res://assets/icons/parts/icon_radial_decoupler.png",
+		"icon": "res://assets/icons/parts/icon_fuel_duct.png",
 		"height": 0.25, "radius": 0.08,
 		"has_top_node": false, "has_bottom_node": false,
 		"dry_mass": 0.05, "fuel_mass": 0.0, "fuel_type": "none",
@@ -786,6 +852,132 @@ func _init_parts() -> void:
 	})
 
 
+func build_interstage_shroud(top_rad: float, bot_rad: float, h: float, variant: String = "default", is_heat_shield: bool = false) -> Node3D:
+	## Photorealistic 2K PBR KSP2/Saturn-V aerodynamic interstage fairing shroud that automatically
+	## seals the space between an engine or curved heat shield and the stage separator below it.
+	var root := Node3D.new()
+	root.name = "HeatShieldShroud" if is_heat_shield else "InterstageShroud"
+	var r_top: float = maxf(top_rad, 0.20) * 1.004
+	var r_bot: float = maxf(bot_rad, 0.20) * 1.004
+	var segs: int = 48
+	var wraps: float = maxf(2.0, roundf(maxf(r_top, r_bot) * 2.8))
+	var v_tile: float = maxf(0.45, h / 1.45)
+
+	# 1. Outer 2K PBR ceramic/variant aerospace shroud shell (smoothly tapered if top_rad != bot_rad!)
+	var shell := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = r_top
+	cm.bottom_radius = r_bot
+	cm.height = h
+	cm.radial_segments = segs
+	cm.cap_top = false
+	cm.cap_bottom = false
+	shell.mesh = cm
+	shell.material_override = HullDetail.get_shroud_hull_material(variant, wraps, v_tile, true)
+	root.add_child(shell)
+
+	# 2. Top & bottom machined dark-titanium + golden-bronze Marman clamp flanges!
+	var ti_dark := HullDetail.get_shroud_metal_material("ti_dark", wraps, 0.5)
+	var bronze := HullDetail.get_shroud_metal_material("bronze", wraps, 0.5)
+	var band_h: float = clampf(h * 0.14, 0.042, 0.095)
+	for is_top in [true, false]:
+		var rr: float = r_top if is_top else r_bot
+		var sy: float = (h * 0.5 - band_h * 0.5) if is_top else (-h * 0.5 + band_h * 0.5)
+		var flange := MeshInstance3D.new()
+		var fm := CylinderMesh.new()
+		fm.top_radius = rr * 1.012
+		fm.bottom_radius = rr * 1.012
+		fm.height = band_h
+		fm.radial_segments = segs
+		fm.cap_top = false
+		fm.cap_bottom = false
+		flange.mesh = fm
+		flange.position.y = sy
+		flange.material_override = ti_dark
+		root.add_child(flange)
+
+		var trim := MeshInstance3D.new()
+		var tm := CylinderMesh.new()
+		tm.top_radius = rr * 1.016
+		tm.bottom_radius = rr * 1.016
+		tm.height = maxf(0.018, band_h * 0.30)
+		tm.radial_segments = segs
+		tm.cap_top = false
+		tm.cap_bottom = false
+		trim.mesh = tm
+		trim.position.y = sy + (-band_h * 0.62 if is_top else band_h * 0.62)
+		trim.material_override = bronze
+		root.add_child(trim)
+
+	# 3. For engine interstages: high-contrast pyrotechnic separation stripe + 2 clamshell split-seam rails!
+	if not is_heat_shield and h >= 0.45:
+		var haz_h: float = clampf(h * 0.11, 0.075, 0.14)
+		var haz_y: float = -h * 0.5 + band_h + haz_h * 0.58
+		var t_haz: float = clampf((haz_y + h * 0.5) / maxf(h, 0.01), 0.0, 1.0)
+		var r_haz: float = lerpf(r_bot, r_top, t_haz)
+		var haz := MeshInstance3D.new()
+		var hm := CylinderMesh.new()
+		hm.top_radius = r_haz * 1.008
+		hm.bottom_radius = r_haz * 1.008
+		hm.height = haz_h
+		hm.radial_segments = segs
+		hm.cap_top = false
+		hm.cap_bottom = false
+		haz.mesh = hm
+		haz.position.y = haz_y
+		haz.material_override = HullDetail.get_shroud_metal_material("hazard", wraps, 1.0)
+		root.add_child(haz)
+
+		# Opposing split-half clamshell separation latch rails along +-X
+		var comp_mat := HullDetail.get_shroud_metal_material("composite", 1.0, v_tile)
+		var r_mid: float = 0.5 * (r_top + r_bot)
+		var slope_ang: float = atan2(r_top - r_bot, maxf(h, 0.05))
+		for sgn in [-1.0, 1.0]:
+			var rail := MeshInstance3D.new()
+			var rb := BoxMesh.new()
+			rb.size = Vector3(0.026, h * 0.88, 0.058)
+			rail.mesh = rb
+			rail.position = Vector3(sgn * (r_mid + 0.008), 0.0, 0.0)
+			rail.rotation.z = -sgn * slope_ang
+			rail.material_override = comp_mat
+			root.add_child(rail)
+	return root
+
+
+func build_step_transition_collar(top_rad: float, bot_rad: float) -> Node3D:
+	## Sleek automatic dark-titanium & bronze aerospace frustum collar sealing diameter steps
+	## whenever two stack parts of different diameters snap directly together!
+	var root := Node3D.new()
+	root.name = "StepTransitionCollar"
+	var r_hi: float = maxf(top_rad, bot_rad)
+	var r_lo: float = minf(top_rad, bot_rad)
+	var collar_h: float = clampf((r_hi - r_lo) * 0.55, 0.08, 0.24)
+	var segs: int = 48
+	var wraps: float = maxf(2.0, roundf(r_hi * 3.0))
+
+	var cone := MeshInstance3D.new()
+	var cm := CylinderMesh.new()
+	cm.top_radius = top_rad * 1.005
+	cm.bottom_radius = bot_rad * 1.005
+	cm.height = collar_h
+	cm.radial_segments = segs
+	cone.mesh = cm
+	cone.material_override = HullDetail.get_shroud_metal_material("ti_dark", wraps, 0.6)
+	root.add_child(cone)
+
+	var ring := MeshInstance3D.new()
+	var rm := CylinderMesh.new()
+	rm.top_radius = r_hi * 1.014
+	rm.bottom_radius = r_hi * 1.014
+	rm.height = 0.026
+	rm.radial_segments = segs
+	ring.mesh = rm
+	ring.position.y = collar_h * 0.42 if top_rad >= bot_rad else -collar_h * 0.42
+	ring.material_override = HullDetail.get_shroud_metal_material("bronze", wraps, 0.5)
+	root.add_child(ring)
+	return root
+
+
 func build_compound_link_mesh(p_start: Vector3, p_end: Vector3, is_fuel: bool, preview_mat: Material = null) -> Node3D:
 	var root := Node3D.new()
 	var d := p_end - p_start
@@ -793,56 +985,87 @@ func build_compound_link_mesh(p_start: Vector3, p_end: Vector3, is_fuel: bool, p
 	var mid := (p_start + p_end) * 0.5
 
 	var mat: Material = preview_mat
+	var cap_mat: Material = preview_mat
+	var trim_mat: Material = preview_mat
 	if mat == null:
-		var sm := StandardMaterial3D.new()
-		sm.albedo_color = Color(0.94, 0.72, 0.10) if is_fuel else Color(0.56, 0.60, 0.66)
-		sm.metallic = 0.25 if is_fuel else 0.86
-		sm.roughness = 0.36
-		mat = sm
+		if is_fuel:
+			var sm := StandardMaterial3D.new()
+			sm.albedo_color = Color(0.95, 0.72, 0.08)
+			sm.metallic = 0.18
+			sm.roughness = 0.34
+			sm.clearcoat_enabled = true
+			sm.clearcoat = 0.52
+			mat = sm
+		else:
+			mat = HullDetail.get_shroud_metal_material("ti_bright", 1.0, maxf(1.0, ln * 2.0))
+		cap_mat = HullDetail.get_shroud_metal_material("ti_dark", 1.0, 1.0)
+		trim_mat = HullDetail.get_shroud_metal_material("bronze", 1.0, 1.0)
 
+	var up_dir := d.normalized()
+	var link_basis := Basis.IDENTITY
+	if absf(up_dir.dot(Vector3.UP)) <= 0.995:
+		var x_ax := up_dir.cross(Vector3.UP).normalized()
+		var z_ax := x_ax.cross(up_dir).normalized()
+		link_basis = Basis(x_ax, up_dir, z_ax)
+
+	# Telescopic machined strut shaft or braided yellow propellant pipe
 	var shaft := MeshInstance3D.new()
 	var cm := CylinderMesh.new()
-	var r: float = 0.055 if is_fuel else 0.036
-	cm.top_radius = r; cm.bottom_radius = r; cm.height = ln; cm.radial_segments = 10
+	var r: float = 0.052 if is_fuel else 0.032
+	cm.top_radius = r; cm.bottom_radius = r; cm.height = ln; cm.radial_segments = 12
 	shaft.mesh = cm
 	shaft.material_override = mat
 	shaft.position = mid
-	var up_dir := d.normalized()
-	if absf(up_dir.dot(Vector3.UP)) > 0.995:
-		shaft.basis = Basis.IDENTITY
-	else:
-		var x_ax := up_dir.cross(Vector3.UP).normalized()
-		var z_ax := x_ax.cross(up_dir).normalized()
-		shaft.basis = Basis(x_ax, up_dir, z_ax)
+	shaft.basis = link_basis
 	root.add_child(shaft)
 
-	# End anchor flanges
+	# Center hydraulic turnbuckle / pressure clamp sleeve
+	var sleeve := MeshInstance3D.new()
+	var sm_mesh := CylinderMesh.new()
+	sm_mesh.top_radius = r * 1.42; sm_mesh.bottom_radius = r * 1.42
+	sm_mesh.height = minf(ln * 0.36, 0.24); sm_mesh.radial_segments = 12
+	sleeve.mesh = sm_mesh
+	sleeve.position = mid
+	sleeve.basis = link_basis
+	sleeve.material_override = cap_mat
+	root.add_child(sleeve)
+
+	# Beveled dark-titanium + bronze mounting end-sockets
 	for ep in [p_start, p_end]:
 		var cap := MeshInstance3D.new()
 		var bm := BoxMesh.new()
-		bm.size = Vector3(0.14, 0.14, 0.14) if is_fuel else Vector3(0.11, 0.11, 0.11)
+		bm.size = Vector3(0.15, 0.14, 0.15) if is_fuel else Vector3(0.12, 0.11, 0.12)
 		cap.mesh = bm
 		cap.position = ep
-		cap.material_override = mat
+		cap.basis = link_basis
+		cap.material_override = cap_mat
 		root.add_child(cap)
+
+		var ring := MeshInstance3D.new()
+		var rm := CylinderMesh.new()
+		rm.top_radius = r * 1.65; rm.bottom_radius = r * 1.65; rm.height = 0.045; rm.radial_segments = 12
+		ring.mesh = rm
+		ring.position = ep.lerp(mid, minf(0.12 / ln, 0.35))
+		ring.basis = link_basis
+		ring.material_override = trim_mat
+		root.add_child(ring)
 	return root
 
 
 func build_fairing_shell(base_r: float, shell_r: float, shell_h: float, taper: float, xray: bool = false) -> Node3D:
 	var root := Node3D.new()
 	root.name = "ProceduralFairingShell"
-	var mat := StandardMaterial3D.new()
+	var mat: Material
 	if xray:
-		mat.albedo_color = Color(0.76, 0.88, 1.0, 0.30)
-		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		mat.metallic = 0.12
-		mat.roughness = 0.25
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var xm := StandardMaterial3D.new()
+		xm.albedo_color = Color(0.68, 0.86, 1.0, 0.28)
+		xm.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		xm.metallic = 0.14
+		xm.roughness = 0.22
+		xm.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat = xm
 	else:
-		mat.albedo_color = Color(0.90, 0.91, 0.93)
-		mat.metallic = 0.10
-		mat.roughness = 0.32
-		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		mat = HullDetail.get_shroud_hull_material("default", maxf(3.0, roundf(shell_r * 3.0)), maxf(1.5, shell_h * 0.45), true)
 
 	var nose_h: float = clampf(shell_h * taper, 0.65, shell_h * 0.72)
 	var body_h: float = maxf(shell_h - nose_h, 0.40)
@@ -853,8 +1076,8 @@ func build_fairing_shell(base_r: float, shell_r: float, shell_h: float, taper: f
 	if flare_h > 0.01:
 		var fl := MeshInstance3D.new()
 		var fcm := CylinderMesh.new()
-		fcm.bottom_radius = base_r * 1.01; fcm.top_radius = shell_r
-		fcm.height = flare_h; fcm.radial_segments = 32; fcm.cap_top = false; fcm.cap_bottom = false
+		fcm.bottom_radius = base_r * 1.006; fcm.top_radius = shell_r
+		fcm.height = flare_h; fcm.radial_segments = 48; fcm.cap_top = false; fcm.cap_bottom = false
 		fl.mesh = fcm; fl.position.y = y_cur + flare_h * 0.5; fl.material_override = mat
 		root.add_child(fl)
 		y_cur += flare_h
@@ -864,20 +1087,33 @@ func build_fairing_shell(base_r: float, shell_r: float, shell_h: float, taper: f
 	var bm := MeshInstance3D.new()
 	var bcm := CylinderMesh.new()
 	bcm.bottom_radius = shell_r; bcm.top_radius = shell_r
-	bcm.height = body_len; bcm.radial_segments = 32; bcm.cap_top = false; bcm.cap_bottom = false
+	bcm.height = body_len; bcm.radial_segments = 48; bcm.cap_top = false; bcm.cap_bottom = false
 	bm.mesh = bcm; bm.position.y = y_cur + body_len * 0.5; bm.material_override = mat
 	root.add_child(bm)
+
+	# Crisp clamshell separation seam bands & titanium girth ring (solid mode)
+	if not xray:
+		var ti_dark := HullDetail.get_shroud_metal_material("ti_dark", 3.0, 0.5)
+		var ring := MeshInstance3D.new()
+		var rcm := CylinderMesh.new()
+		rcm.top_radius = shell_r * 1.008; rcm.bottom_radius = shell_r * 1.008
+		rcm.height = 0.06; rcm.radial_segments = 48; rcm.cap_top = false; rcm.cap_bottom = false
+		ring.mesh = rcm; ring.position.y = y_cur + body_len - 0.03; ring.material_override = ti_dark
+		root.add_child(ring)
 	y_cur += body_len
 
-	# 3-segment smooth ogive nose cone
-	var segs := [[shell_r, shell_r * 0.80, 0.34], [shell_r * 0.80, shell_r * 0.42, 0.36], [shell_r * 0.42, 0.05, 0.30]]
-	for sg in segs:
+	# 4-segment smooth aerodynamic ogive nose cone + machined dark-titanium nose cap!
+	var segs := [[shell_r, shell_r * 0.84, 0.28], [shell_r * 0.84, shell_r * 0.56, 0.30], [shell_r * 0.56, shell_r * 0.24, 0.26], [shell_r * 0.24, 0.04, 0.16]]
+	var tip_mat: Material = mat if xray else HullDetail.get_shroud_metal_material("ti_dark", 2.0, 1.0)
+	for si in range(segs.size()):
+		var sg: Array = segs[si]
 		var sh: float = nose_h * float(sg[2])
 		var nm := MeshInstance3D.new()
 		var ncm := CylinderMesh.new()
 		ncm.bottom_radius = float(sg[0]); ncm.top_radius = float(sg[1])
-		ncm.height = sh; ncm.radial_segments = 32; ncm.cap_bottom = false; ncm.cap_top = (float(sg[1]) <= 0.08)
-		nm.mesh = ncm; nm.position.y = y_cur + sh * 0.5; nm.material_override = mat
+		ncm.height = sh; ncm.radial_segments = 48; ncm.cap_bottom = false; ncm.cap_top = (si == segs.size() - 1)
+		nm.mesh = ncm; nm.position.y = y_cur + sh * 0.5
+		nm.material_override = tip_mat if si == segs.size() - 1 else mat
 		root.add_child(nm)
 		y_cur += sh
 	return root

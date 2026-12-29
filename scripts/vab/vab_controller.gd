@@ -2150,7 +2150,7 @@ func _commit_current_placement() -> void:
 			"variant": str(_held_root_props.get("variant", item.get("variant", "default"))),
 		}
 		# Preserve custom fairing settings when moving/cloning a Fairing Base!
-		for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray"]:
+		for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray", "shroud_enabled"]:
 			if _held_root_props.has(fk):
 				new_root_entry[fk] = _held_root_props[fk]
 		bp_parts.append(new_root_entry)
@@ -2181,7 +2181,7 @@ func _commit_current_placement() -> void:
 					"thrust_limit": float(ch.get("thrust_limit", 1.0)),
 					"variant": str(ch.get("variant", "default")),
 				}
-				for fk2 in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray"]:
+				for fk2 in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray", "shroud_enabled"]:
 					if ch.has(fk2):
 						child_entry[fk2] = ch[fk2]
 				bp_parts.append(child_entry)
@@ -2332,12 +2332,27 @@ func _rebuild_rocket_3d(force_floor_snap: bool = false) -> void:
 			var fxray: bool = bool(entry.get("fairing_xray", false))
 			holder.add_child(PartCatalog.build_fairing_shell(float(def.get("radius", 0.94)), fr, fh, ft, fxray))
 
-		# Automatic KSP-style Aerodynamic Interstage Shroud when a stack part is attached below an engine!
-		if def.get("part_role", "") == "liquid_engine":
+		# Automatic KSP2-style 2K PBR Interstage Shroud (engines & heat shields) + Diameter Step Collar!
+		if def.get("attach_mode") == "stack":
 			var e_hh: float = float(def.get("height", 1.0)) * 0.5
 			var bot_node := epos - Vector3(0.0, e_hh, 0.0)
-			if _has_part_attached_below(uid, bot_node, bp_list):
-				holder.add_child(_build_interstage_shroud(float(def.get("radius", 0.625)), float(def.get("height", 1.0))))
+			var below_entry := _find_part_attached_below(uid, bot_node, bp_list)
+			if not below_entry.is_empty():
+				var bdef := PartCatalog.get_part(str(below_entry.get("type", "")))
+				var low_top_r: float = float(bdef.get("top_radius", bdef.get("radius", 0.625)))
+				var role_s: String = str(def.get("part_role", ""))
+				if (role_s == "liquid_engine" or role_s == "heat_shield") and bool(entry.get("shroud_enabled", true)):
+					var top_r: float = float(def.get("top_radius", def.get("radius", 0.625)))
+					if role_s == "heat_shield":
+						top_r = maxf(top_r, float(def.get("radius", top_r)))
+					var sh_h: float = float(def.get("height", 1.0)) * (0.96 if role_s == "heat_shield" else 1.0)
+					holder.add_child(PartCatalog.build_interstage_shroud(top_r, low_top_r, sh_h, str(entry.get("variant", "default")), role_s == "heat_shield"))
+				elif role_s != "liquid_engine" and role_s != "heat_shield":
+					var my_bot_r: float = float(def.get("bottom_radius", def.get("radius", 0.625)))
+					if absf(my_bot_r - low_top_r) > 0.06:
+						var collar := PartCatalog.build_step_transition_collar(my_bot_r, low_top_r)
+						collar.position.y = -e_hh
+						holder.add_child(collar)
 
 		# Accurate 3D click & radial surface raycast collider
 		var sb := StaticBody3D.new()
@@ -2488,7 +2503,7 @@ func _delete_compound_link(link_idx: int) -> void:
 	_show_toast("Removed %dx %s ([Ctrl+Z] to Undo)" % [removed_cnt, kind_name])
 
 
-func _has_part_attached_below(self_uid: int, bot_node: Vector3, bp_list: Array) -> bool:
+func _find_part_attached_below(self_uid: int, bot_node: Vector3, bp_list: Array) -> Dictionary:
 	for other in bp_list:
 		if int(other.get("uid", -1)) == self_uid:
 			continue
@@ -2500,46 +2515,8 @@ func _has_part_attached_below(self_uid: int, bot_node: Vector3, bp_list: Array) 
 		var ohh: float = float(od.get("height", 0.4)) * 0.5
 		if absf(opos.x - bot_node.x) < 0.16 and absf(opos.z - bot_node.z) < 0.16:
 			if absf((opos.y + ohh) - bot_node.y) < 0.16:
-				return true
-	return false
-
-
-func _build_interstage_shroud(rad: float, h: float) -> Node3D:
-	var root := Node3D.new()
-	root.name = "InterstageShroud"
-	var shell := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = rad * 1.004
-	cm.bottom_radius = rad * 1.004
-	cm.height = h
-	cm.radial_segments = 28
-	cm.cap_top = false
-	cm.cap_bottom = false
-	shell.mesh = cm
-	var smat := StandardMaterial3D.new()
-	smat.albedo_color = Color(0.86, 0.88, 0.91)
-	smat.metallic = 0.25
-	smat.roughness = 0.38
-	smat.cull_mode = BaseMaterial3D.CULL_DISABLED
-	shell.material_override = smat
-	root.add_child(shell)
-
-	var rmat := StandardMaterial3D.new()
-	rmat.albedo_color = Color(0.14, 0.16, 0.19)
-	rmat.metallic = 0.72
-	rmat.roughness = 0.42
-	for sy in [-h * 0.5 + 0.04, h * 0.5 - 0.04]:
-		var band := MeshInstance3D.new()
-		var bm := CylinderMesh.new()
-		bm.top_radius = rad * 1.014
-		bm.bottom_radius = rad * 1.014
-		bm.height = 0.075
-		bm.radial_segments = 28
-		band.mesh = bm
-		band.position.y = sy
-		band.material_override = rmat
-		root.add_child(band)
-	return root
+				return other
+	return {}
 
 
 func _normalize_rocket_floor_clearance(force_snap: bool = false) -> void:
@@ -2682,6 +2659,27 @@ func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
 			_show_toast("Applied '%s' paint variant!" % vt["label"])
 		)
 		var_grid.add_child(vb)
+
+	# KSP-Style Interstage Shroud Toggle (Liquid Engines & Ablative Heat Shields!)
+	var p_role_sh: String = str(def.get("part_role", ""))
+	if p_role_sh == "liquid_engine" or p_role_sh == "heat_shield":
+		var sh_on: bool = bool(entry.get("shroud_enabled", true))
+		var sh_btn := Button.new()
+		sh_btn.text = "Interstage Shroud: ON" if sh_on else "Interstage Shroud: OFF"
+		sh_btn.tooltip_text = "Toggle automatic aerodynamic interstage connector shroud when stacked above a decoupler"
+		sh_btn.add_theme_font_size_override("font_size", 13)
+		UITheme.style_button(sh_btn,
+			Color(0.14, 0.34, 0.24) if sh_on else Color(0.18, 0.20, 0.26),
+			Color(0.36, 0.90, 0.58) if sh_on else Color(0.55, 0.62, 0.72),
+			Color.WHITE, 5, 6, 4)
+		sh_btn.pressed.connect(func():
+			_push_undo()
+			_set_entry_and_sym_prop(uid, "shroud_enabled", not sh_on)
+			_rebuild_rocket_3d()
+			_open_paw_for_part(uid, screen_pos)
+			_show_toast("Interstage Shroud %s" % ("Enabled" if not sh_on else "Disabled"))
+		)
+		paw_body_box.add_child(sh_btn)
 
 	# Procedural Payload Fairing Builder Controls (when Right-Clicking an AE-FF2 Fairing Base!)
 	if entry["type"] == "fairing_base":
@@ -2838,7 +2836,7 @@ func _pickup_existing_part(uid: int, duplicate_only: bool) -> void:
 					"thrust_limit": float(ce.get("thrust_limit", 1.0)),
 					"variant": str(ce.get("variant", "default")),
 				}
-				for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray"]:
+				for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray", "shroud_enabled"]:
 					if ce.has(fk):
 						child_d[fk] = ce[fk]
 				ordered_children.append(child_d)
@@ -2851,7 +2849,7 @@ func _pickup_existing_part(uid: int, duplicate_only: bool) -> void:
 		"thrust_limit": float(entry.get("thrust_limit", 1.0)),
 		"variant": str(entry.get("variant", "default")),
 	}
-	for fk_r in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray"]:
+	for fk_r in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray", "shroud_enabled"]:
 		if entry.has(fk_r):
 			saved_root_props[fk_r] = entry[fk_r]
 
@@ -4487,7 +4485,7 @@ func _extract_part_custom_props(entry: Dictionary) -> Dictionary:
 		"thrust_limit": float(entry.get("thrust_limit", 1.0)),
 		"variant": str(entry.get("variant", "default")),
 	}
-	for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray"]:
+	for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray", "shroud_enabled"]:
 		if entry.has(fk):
 			props[fk] = entry[fk]
 	return props
@@ -4538,7 +4536,7 @@ func _save_part_subtree_as_subassembly(uid: int) -> void:
 					"thrust_limit": float(ce.get("thrust_limit", 1.0)),
 					"variant": str(ce.get("variant", "default")),
 				}
-				for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray"]:
+				for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray", "shroud_enabled"]:
 					if ce.has(fk):
 						cd[fk] = ce[fk]
 				children_ser.append(cd)
@@ -4577,7 +4575,7 @@ func _save_held_as_subassembly() -> void:
 			"thrust_limit": float(ch.get("thrust_limit", 1.0)),
 			"variant": str(ch.get("variant", "default")),
 		}
-		for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray"]:
+		for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray", "shroud_enabled"]:
 			if ch.has(fk):
 				cd[fk] = ch[fk]
 		children_ser.append(cd)
@@ -4665,7 +4663,7 @@ func _rebuild_subasm_tab() -> void:
 					"thrust_limit": float(ch.get("thrust_limit", 1.0)),
 					"variant": str(ch.get("variant", "default")),
 				}
-				for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray"]:
+				for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray", "shroud_enabled"]:
 					if ch.has(fk):
 						item_ch[fk] = ch[fk]
 				held_subtree.append(item_ch)
@@ -5265,7 +5263,7 @@ func _merge_craft_into_hand(craft_bp: Dictionary) -> void:
 					"thrust_limit": float(ce.get("thrust_limit", 1.0)),
 					"variant": str(ce.get("variant", "default")),
 				}
-				for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray"]:
+				for fk in ["fairing_built", "fairing_height", "fairing_radius", "fairing_taper", "fairing_xray", "shroud_enabled"]:
 					if ce.has(fk):
 						cd[fk] = ce[fk]
 				ordered.append(cd)

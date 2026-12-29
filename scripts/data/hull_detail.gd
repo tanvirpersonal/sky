@@ -13,7 +13,7 @@ const LOOKS := {
 const SHINE := {"M_Nozzle": [0.9, 0.28], "M_NozzleExt": [0.85, 0.32], "M_Copper": [0.95, 0.25]}
 # straight-sided parts that carry procedural greebles (fuel tanks are now sculpted in Blender 5.3!)
 const DRESSED := ["science_lab"]
-const RINGED := ["decoupler", "decoupler_heavy", "reaction_wheel", "fairing_base", "docking_port"]
+const RINGED := ["reaction_wheel"]
 
 # materials that are simply a picture: name -> [file, tiles per metre, metallic, roughness]
 const PAINTED := {
@@ -240,6 +240,24 @@ static func _capsule_pbr(source: Material, paint: BaseMaterial3D) -> Material:
 		mat.clearcoat_enabled = true
 		mat.clearcoat = 0.38
 		mat.clearcoat_roughness = 0.09
+	elif sname.begins_with("M_Cap_Dark_PyroHazard"):
+		_bind_shared_2k_set(mat, "T_Conn_Hazard_2K", 1.15)
+		mat.albedo_color = Color(1.0, 1.0, 1.0)
+		mat.metallic = 1.0
+		mat.roughness = 0.88
+		mat.metallic_specular = 0.84
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.24
+		mat.clearcoat_roughness = 0.16
+	elif sname.begins_with("M_Cap_Dark_PICA"):
+		_bind_shared_2k_set(mat, "T_HeatShield_PICA_2K", 1.28)
+		mat.albedo_color = Color(1.42, 1.36, 1.26)
+		mat.metallic = 1.0
+		mat.roughness = 0.86
+		mat.metallic_specular = 0.56
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.14
+		mat.clearcoat_roughness = 0.30
 	elif sname.begins_with("M_Cap_Dark_Ablator"):
 		_bind_shared_2k_set(mat, "T_Cap_DarkTPS_2K", 1.15, 2.6)
 		mat.albedo_color = Color(0.54, 0.44, 0.36)
@@ -290,6 +308,110 @@ static func _capsule_pbr(source: Material, paint: BaseMaterial3D) -> Material:
 			mat.clearcoat = 0.62
 			mat.clearcoat_roughness = 0.12
 
+	_cache[key] = mat
+	return mat
+
+
+static func get_shroud_hull_material(variant: String = "default", uv_u: float = 2.0, uv_v: float = 1.0, double_sided: bool = true) -> StandardMaterial3D:
+	var v_key := variant if variant != "" else "default"
+	var key := "shroud_hull/%s/%.2f/%.2f/%s" % [v_key, uv_u, uv_v, str(double_sided)]
+	if _cache.has(key):
+		return _cache[key]
+	var mat := StandardMaterial3D.new()
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if double_sided:
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	if v_key == "cryo_orange":
+		_bind_shared_2k_set(mat, "T_Tank_CryoFoam_2K", 1.05)
+		mat.albedo_color = Color(1.0, 1.0, 1.0)
+		mat.metallic = 1.0
+		mat.roughness = 0.94
+		mat.metallic_specular = 0.42
+	elif v_key == "gold_foil":
+		_bind_shared_2k_set(mat, "T_Cap_GoldMLI_2K", 1.32)
+		mat.albedo_color = Color(1.0, 1.0, 1.0)
+		mat.metallic = 1.0
+		mat.roughness = 0.82
+		mat.metallic_specular = 0.95
+	elif v_key == "titanium":
+		_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.88)
+		mat.albedo_color = Color(0.92, 0.95, 0.99)
+		mat.metallic = 1.0
+		mat.roughness = 0.78
+		mat.metallic_specular = 0.92
+		mat.anisotropy_enabled = true
+		mat.anisotropy = 0.56
+	elif v_key == "stealth_dark":
+		_bind_shared_2k_set(mat, "T_Cap_HullWhite_2K", 0.92)
+		mat.albedo_color = Color(0.18, 0.20, 0.24)
+		mat.metallic = 0.34
+		mat.metallic_texture = null
+		mat.roughness = 0.82
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.68
+		mat.clearcoat_roughness = 0.10
+	else:
+		_bind_shared_2k_set(mat, "T_Cap_HullWhite_2K", 0.92)
+		mat.albedo_color = Color(0.98, 0.99, 1.0)
+		mat.metallic = 1.0
+		mat.roughness = 0.84
+		mat.metallic_specular = 0.74
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.82
+		mat.clearcoat_roughness = 0.08
+	mat.uv1_scale = Vector3(uv_u, uv_v, 1.0)
+	_cache[key] = mat
+	return mat
+
+
+static func get_shroud_metal_material(kind: String = "ti_dark", uv_u: float = 2.0, uv_v: float = 1.0) -> StandardMaterial3D:
+	var key := "shroud_metal/%s/%.2f/%.2f" % [kind, uv_u, uv_v]
+	if _cache.has(key):
+		return _cache[key]
+	var mat := StandardMaterial3D.new()
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	if kind == "bronze":
+		_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.74)
+		mat.albedo_color = Color(0.98, 0.74, 0.28)
+		mat.metallic = 1.0
+		mat.roughness = 0.72
+		mat.metallic_specular = 0.95
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.36
+		mat.clearcoat_roughness = 0.10
+	elif kind == "ti_bright":
+		_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.88)
+		mat.albedo_color = Color(0.92, 0.95, 0.99)
+		mat.metallic = 1.0
+		mat.roughness = 0.76
+		mat.metallic_specular = 0.92
+		mat.anisotropy_enabled = true
+		mat.anisotropy = 0.55
+	elif kind == "hazard":
+		_bind_shared_2k_set(mat, "T_Conn_Hazard_2K", 1.12)
+		mat.albedo_color = Color(1.0, 1.0, 1.0)
+		mat.metallic = 1.0
+		mat.roughness = 0.88
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.24
+		mat.clearcoat_roughness = 0.16
+	elif kind == "composite":
+		_bind_shared_2k_set(mat, "T_Cap_DarkComposite_2K", 0.88)
+		mat.albedo_color = Color(1.0, 1.0, 1.0)
+		mat.metallic = 1.0
+		mat.roughness = 0.82
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.40
+		mat.clearcoat_roughness = 0.14
+	else:
+		_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.92)
+		mat.albedo_color = Color(0.36, 0.40, 0.46)
+		mat.metallic = 1.0
+		mat.roughness = 0.86
+		mat.metallic_specular = 0.90
+		mat.anisotropy_enabled = true
+		mat.anisotropy = 0.50
+	mat.uv1_scale = Vector3(uv_u, uv_v, 1.0)
 	_cache[key] = mat
 	return mat
 

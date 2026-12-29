@@ -163,31 +163,26 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 				chute_canopy.visible = false
 				pnode.add_child(chute_canopy)
 
-		# If this stack decoupler sits directly beneath an upper-stage liquid engine, attach a jettisonable interstage shroud!
+		# If this stack decoupler sits directly beneath an upper-stage liquid engine or heat shield, attach a 2K PBR jettisonable interstage shroud!
 		if role == "decoupler":
 			var d_hh: float = float(def.get("height", 0.36)) * 0.5
 			var top_pt := lpos + Vector3(0.0, d_hh, 0.0)
+			var low_top_r: float = float(def.get("top_radius", def.get("radius", 0.625)))
 			for up_e in bp_parts:
 				var udef := PartCatalog.get_part(up_e.get("type", ""))
-				if udef.get("part_role", "") == "liquid_engine":
+				var urole: String = str(udef.get("part_role", ""))
+				if (urole == "liquid_engine" or urole == "heat_shield") and bool(up_e.get("shroud_enabled", true)):
 					var upa: Array = up_e.get("pos", [0, 0, 0])
 					var upos := Vector3(float(upa[0]), float(upa[1]), float(upa[2]))
 					var uhh: float = float(udef.get("height", 1.0)) * 0.5
 					if absf(upos.x - top_pt.x) < 0.16 and absf(upos.z - top_pt.z) < 0.16 and absf((upos.y - uhh) - top_pt.y) < 0.16:
-						var sh := MeshInstance3D.new()
-						var cm := CylinderMesh.new()
-						var srad: float = float(udef.get("radius", 0.625)) * 1.004
-						cm.top_radius = srad; cm.bottom_radius = srad
-						cm.height = float(udef.get("height", 1.0))
-						cm.radial_segments = 24; cm.cap_top = false; cm.cap_bottom = false
-						sh.mesh = cm
-						sh.position.y = d_hh + uhh
-						var smat := StandardMaterial3D.new()
-						smat.albedo_color = Color(0.86, 0.88, 0.91)
-						smat.metallic = 0.25; smat.roughness = 0.38
-						smat.cull_mode = BaseMaterial3D.CULL_DISABLED
-						sh.material_override = smat
-						pnode.add_child(sh)
+						var top_r: float = float(udef.get("top_radius", udef.get("radius", 0.625)))
+						if urole == "heat_shield":
+							top_r = maxf(top_r, float(udef.get("radius", top_r)))
+						var sh_h: float = float(udef.get("height", 1.0)) * (0.96 if urole == "heat_shield" else 1.0)
+						var sh_nd := PartCatalog.build_interstage_shroud(top_r, low_top_r, sh_h, str(up_e.get("variant", "default")), urole == "heat_shield")
+						sh_nd.position.y = d_hh + uhh
+						pnode.add_child(sh_nd)
 						break
 
 		var nozzle_glow_mat: StandardMaterial3D = null
