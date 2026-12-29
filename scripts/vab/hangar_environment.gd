@@ -214,7 +214,7 @@ func _build_custom_pbr_materials() -> void:
 	var sh_mfloor := load("res://assets/shaders/hangar_mega_floor.gdshader") as Shader
 	var m_mfloor := ShaderMaterial.new()
 	m_mfloor.shader = sh_mfloor
-	m_mfloor.set_shader_parameter("hole_radius", 7.42)
+	m_mfloor.set_shader_parameter("hole_radius", 8.48)
 	m_mfloor.set_shader_parameter("slab_size_m", 5.0)
 	m_mfloor.set_shader_parameter("detail_albedo", conc_ai)
 	m_mfloor.set_shader_parameter("scorch_albedo", conc_scorch)
@@ -644,7 +644,7 @@ func _add_sunlight() -> void:
 		var lit := MeshInstance3D.new()
 		lit.mesh = patch
 		lit.material_override = floor_light
-		lit.position = Vector3(foot.x, 0.04, foot.z)
+		lit.position = Vector3(foot.x, 0.025, foot.z)
 		lit.rotation.y = atan2(sdir.x, sdir.z)
 		lit.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(lit)

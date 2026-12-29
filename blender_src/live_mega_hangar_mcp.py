@@ -218,54 +218,63 @@ def add_ring(bm: bmesh.types.BMesh, r_out: float, r_in: float, z0: float, z1: fl
 def build_integration_pedestal(mats, col):
     bm_st, bm_dk, bm_gr, bm_ye, bm_al, bm_am = [bmesh.new() for _ in range(6)]
 
-    # Outer bolted chamfered steel curb ring (R = 7.40 .. 8.50m, Z = -0.05 .. +0.16m)
-    add_ring(bm_dk, 8.50, 7.35, -0.06, 0.16, segs=64, bevel=0.04)
-    add_ring(bm_ye, 7.42, 7.18, 0.08, 0.18, segs=64, bevel=0.015)
+    # Strict non-overlapping concentric radii & Z-steps -> ZERO z-fighting from ANY camera angle!
+    # 1. Outer bolted chamfered steel curb ring (R = 7.48 .. 8.54m, Z = -0.08 .. +0.18m)
+    add_ring(bm_dk, 8.54, 7.48, -0.08, 0.18, segs=64, bevel=0.035)
+    # 2. Outer safety-yellow beveled border ring (R = 7.20 .. 7.46m, Z = -0.06 .. +0.14m)
+    add_ring(bm_ye, 7.46, 7.20, -0.06, 0.14, segs=64, bevel=0.015)
+    # 3. Flush radial heavy steel apron deck (R = 4.94 .. 7.18m, Z = -0.14 .. +0.04m)
+    add_ring(bm_st, 7.18, 4.94, -0.14, 0.04, segs=64, bevel=0.01)
+    # 4. Inner recessed blast-pit retaining curb (R = 4.68 .. 4.92m, Z = -3.60 .. +0.10m)
+    add_ring(bm_dk, 4.92, 4.68, -3.60, 0.10, segs=48, bevel=0.018)
+    # 5. Inner safety-yellow pit lip ring (R = 4.46 .. 4.66m, Z = -0.14 .. +0.13m)
+    add_ring(bm_ye, 4.66, 4.46, -0.14, 0.13, segs=48, bevel=0.012)
 
-    # Flush radial heavy steel apron deck (R = 4.60 .. 7.20m, Z = -0.10 .. +0.04m)
-    add_ring(bm_st, 7.20, 4.60, -0.12, 0.04, segs=64, bevel=0.01)
-    # Recessed blast-pit concrete/steel vertical cylinder lining (R = 4.55 .. 4.90m, Z = -3.6 .. +0.08m)
-    add_ring(bm_dk, 4.90, 4.50, -3.60, 0.08, segs=48, bevel=0.02)
-    add_ring(bm_ye, 4.62, 4.45, 0.02, 0.11, segs=48, bevel=0.012)
     # Deep pit bottom slab + angled brushed-steel flame deflector wedge!
-    add_cyl(bm_dk, (0, 0, -3.55), 4.65, 4.65, 0.25, segs=40)
-    add_box(bm_st, (0, 0, -2.55), (5.8, 3.2, 1.8), rot_euler=(0.0, 0.0, 0.0), bevel_w=0.12)
-    # 9 heavy steel blast deflector louvers spanning pit recess at Z = -0.22m (recessed cleanly beneath rocket!)
-    for i in range(-4, 5):
-        y_l = i * 0.92
-        half_w = math.sqrt(max(4.42 * 4.42 - y_l * y_l, 0.2)) * 1.95
-        add_box(bm_gr, (0.0, y_l, -0.22), (half_w, 0.24, 0.16), rot_euler=(math.radians(24.0), 0.0, 0.0), bevel_w=0.02)
-    # Heavy central cross-girders inside the blast pit + flush center alignment bullseye plate
-    add_box(bm_dk, (0.0, 0.0, -0.18), (9.0, 0.42, 0.28))
-    add_box(bm_dk, (0.0, 0.0, -0.18), (0.42, 9.0, 0.28))
-    add_cyl(bm_st, (0.0, 0.0, -0.04), 2.15, 2.05, 0.12, segs=36)
-    add_ring(bm_ye, 2.18, 1.98, 0.01, 0.05, segs=36, bevel=0.006)
+    add_cyl(bm_dk, (0, 0, -3.55), 4.64, 4.64, 0.25, segs=40)
+    add_box(bm_st, (0, 0, -2.45), (5.6, 3.2, 1.8), rot_euler=(0.0, 0.0, 0.0), bevel_w=0.12)
 
-    # 24 radial structural rib plates + 8 hold-down anchor bollards + 16 glowing recessed amber pit guide lights!
+    # 9 heavy angled steel blast deflector louvers cleanly recessed inside pit at Z = -0.44m!
+    for i in range(-4, 5):
+        y_l = i * 0.90
+        half_w = math.sqrt(max(4.36 * 4.36 - y_l * y_l, 0.25)) * 1.92
+        add_box(bm_gr, (0.0, y_l, -0.44), (half_w, 0.28, 0.14), rot_euler=(math.radians(26.0), 0.0, 0.0), bevel_w=0.015)
+
+    # Heavy recessed cross-girders inside the blast pit at Z = -0.22m (cleanly below center hub!)
+    add_box(bm_dk, (0.0, 0.0, -0.22), (8.80, 0.44, 0.22))
+    add_box(bm_dk, (0.0, 0.0, -0.22), (0.44, 8.80, 0.22))
+
+    # Central bolted rocket alignment bullseye hub (R = 2.00m, Z = -0.10 .. +0.02m) + outer yellow ring (R = 2.02..2.22m)
+    add_cyl(bm_st, (0.0, 0.0, -0.04), 2.00, 1.96, 0.12, segs=36)
+    add_ring(bm_ye, 2.22, 2.02, -0.08, 0.04, segs=36, bevel=0.006)
+
+    # 24 radial deck stiffener ribs seated cleanly ON TOP of apron (Z = 0.045 .. 0.085m -> zero coplanar overlap!)
     for i in range(24):
         a = i * (2.0 * math.pi / 24.0)
         ca, sa = math.cos(a), math.sin(a)
-        add_box(bm_dk, (ca * 5.95, sa * 5.95, 0.045), (2.35, 0.16, 0.04), rot_euler=(0, 0, a))
+        add_box(bm_dk, (ca * 6.06, sa * 6.06, 0.065), (2.10, 0.15, 0.04), rot_euler=(0, 0, a))
         if i % 3 == 0:
-            # Heavy steel hold-down anchor cleat at R = 6.2m
-            add_box(bm_dk, (ca * 6.20, sa * 6.20, 0.16), (0.68, 0.56, 0.24), rot_euler=(0, 0, a), bevel_w=0.03)
-            add_box(bm_ye, (ca * 6.20, sa * 6.20, 0.29), (0.46, 0.36, 0.06), rot_euler=(0, 0, a), bevel_w=0.01)
+            # Heavy steel hold-down anchor cleat at R = 6.12m (seated cleanly above deck Z = 0.045 .. 0.28m)
+            add_box(bm_dk, (ca * 6.12, sa * 6.12, 0.165), (0.68, 0.56, 0.24), rot_euler=(0, 0, a), bevel_w=0.025)
+            add_box(bm_ye, (ca * 6.12, sa * 6.12, 0.315), (0.46, 0.36, 0.05), rot_euler=(0, 0, a), bevel_w=0.01)
+
+    # 16 glowing recessed warm-amber perimeter pit guide lights seated cleanly ON TOP of outer dark curb (Z = 0.185 .. 0.28m!)
     for i in range(16):
         a = i * (2.0 * math.pi / 16.0) + math.pi / 16.0
         ca, sa = math.cos(a), math.sin(a)
-        add_box(bm_dk, (ca * 7.88, sa * 7.88, 0.14), (0.36, 0.24, 0.10), rot_euler=(0, 0, a), bevel_w=0.015)
-        add_box(bm_am, (ca * 7.88, sa * 7.88, 0.195), (0.24, 0.14, 0.04), rot_euler=(0, 0, a))
+        add_box(bm_dk, (ca * 8.00, sa * 8.00, 0.225), (0.38, 0.26, 0.08), rot_euler=(0, 0, a), bevel_w=0.012)
+        add_box(bm_am, (ca * 8.00, sa * 8.00, 0.280), (0.24, 0.14, 0.03), rot_euler=(0, 0, a))
 
-    # Dual Crawler-Transporter Heavy Steel Rail Tracks running from Z = -68m to +58m (Blender Y = -58 .. +68m!)
+    # Dual Crawler-Transporter Heavy Steel Rail Tracks lifted cleanly ABOVE Y=0.0 floor & cleanly outside pedestal curb!
     for sx in (-1.0, 1.0):
         for dx in (-0.55, 0.55):
             rx = sx * 9.8 + dx
-            add_box(bm_dk, (rx, 5.0, 0.035), (0.22, 126.0, 0.07))
-            add_box(bm_al, (rx, 5.0, 0.078), (0.14, 126.0, 0.025))
-        # Steel sleeper tie plates every 2.5m along crawlerway
+            add_box(bm_dk, (rx, 5.0, 0.070), (0.22, 126.0, 0.07))
+            add_box(bm_al, (rx, 5.0, 0.120), (0.14, 126.0, 0.024))
+        # Steel sleeper tie plates every 2.5m (bottom at Z = +0.008m cleanly above floor Y=0.0!)
         for ti in range(-22, 27):
             ty = ti * 2.5
-            add_box(bm_st, (sx * 9.8, ty, 0.015), (1.75, 0.32, 0.03))
+            add_box(bm_st, (sx * 9.8, ty, 0.022), (1.75, 0.32, 0.028))
 
     return [
         make_obj("ped_Steel", bm_st, mats["steel"], col, 3.0),
