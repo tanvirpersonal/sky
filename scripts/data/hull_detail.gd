@@ -11,10 +11,8 @@ const LOOKS := {
 }
 # engine bells must shine: material name -> [metallic, roughness]
 const SHINE := {"M_Nozzle": [0.9, 0.28], "M_NozzleExt": [0.85, 0.32], "M_Copper": [0.95, 0.25]}
-# straight-sided parts that carry pipes, boxes and rails; the others listed get flange rings only
-const DRESSED := ["fuel_tank_tiny", "fuel_tank_small", "fuel_tank_large", "fuel_tank_heavy",
-		"fuel_tank_jumbo", "fuel_tank_super", "fuel_tank_oscar", "rcs_tank",
-		"science_lab"]
+# straight-sided parts that carry procedural greebles (fuel tanks are now sculpted in Blender 5.3!)
+const DRESSED := ["science_lab"]
 const RINGED := ["decoupler", "decoupler_heavy", "reaction_wheel", "fairing_base", "docking_port"]
 
 # materials that are simply a picture: name -> [file, tiles per metre, metallic, roughness]
@@ -102,17 +100,83 @@ static func _capsule_pbr(source: Material, paint: BaseMaterial3D) -> Material:
 		mat.clearcoat_enabled = true
 		mat.clearcoat = 0.24
 		mat.clearcoat_roughness = 0.14
-	elif sname.begins_with("M_Cap_Hull_Paint"):
-		_bind_shared_2k_set(mat, "T_Cap_HullWhite_2K", 0.92)
-		mat.albedo_color = active.albedo_color if is_variant else Color(1.0, 1.0, 1.0)
-		mat.metallic = maxf(active.metallic, 0.04) if is_variant else 1.0
-		if is_variant:
+	elif sname.begins_with("M_Cap_Tank_Cryo"):
+		if is_variant and v_key == "gold_foil":
+			_bind_shared_2k_set(mat, "T_Cap_GoldMLI_2K", 1.38)
+			mat.albedo_color = Color(1.0, 1.0, 1.0)
+			mat.metallic = 1.0
+			mat.roughness = 0.82
+			mat.metallic_specular = 0.96
+		elif is_variant and v_key == "titanium":
+			_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.88)
+			mat.albedo_color = Color(0.92, 0.95, 0.99)
+			mat.metallic = 1.0
+			mat.roughness = 0.78
+			mat.metallic_specular = 0.92
+			mat.anisotropy_enabled = true
+			mat.anisotropy = 0.58
+			mat.clearcoat_enabled = true
+			mat.clearcoat = 0.24
+			mat.clearcoat_roughness = 0.14
+		elif is_variant and v_key != "cryo_orange":
+			# Repainting an orange cryo tank into Aero White or Carbon swaps cleanly to glossy aerospace lacquer!
+			_bind_shared_2k_set(mat, "T_Cap_HullWhite_2K", 0.92)
+			mat.albedo_color = active.albedo_color
+			mat.metallic = maxf(active.metallic, 0.04)
 			mat.metallic_texture = null
-		mat.roughness = 0.84
-		mat.metallic_specular = 0.74
-		mat.clearcoat_enabled = true
-		mat.clearcoat = 0.86
-		mat.clearcoat_roughness = 0.075
+			mat.roughness = 0.84
+			mat.metallic_specular = 0.74
+			mat.clearcoat_enabled = true
+			mat.clearcoat = 0.86
+			mat.clearcoat_roughness = 0.075
+		else:
+			# Factory or Cryo Orange: authentic NASA SLS burnt-amber spray-on cryogenic SOFI foam!
+			_bind_shared_2k_set(mat, "T_Tank_CryoFoam_2K", 1.08)
+			mat.albedo_color = Color(1.0, 1.0, 1.0)
+			mat.metallic = 1.0
+			mat.roughness = 0.94
+			mat.metallic_specular = 0.42
+			mat.clearcoat_enabled = true
+			mat.clearcoat = 0.06
+			mat.clearcoat_roughness = 0.42
+	elif sname.begins_with("M_Cap_Hull_Paint"):
+		if is_variant and v_key == "cryo_orange":
+			_bind_shared_2k_set(mat, "T_Tank_CryoFoam_2K", 1.08)
+			mat.albedo_color = Color(1.0, 1.0, 1.0)
+			mat.metallic = 1.0
+			mat.roughness = 0.94
+			mat.metallic_specular = 0.42
+			mat.clearcoat_enabled = true
+			mat.clearcoat = 0.06
+			mat.clearcoat_roughness = 0.42
+		elif is_variant and v_key == "gold_foil":
+			_bind_shared_2k_set(mat, "T_Cap_GoldMLI_2K", 1.38)
+			mat.albedo_color = Color(1.0, 1.0, 1.0)
+			mat.metallic = 1.0
+			mat.roughness = 0.82
+			mat.metallic_specular = 0.96
+		elif is_variant and v_key == "titanium":
+			_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.88)
+			mat.albedo_color = Color(0.92, 0.95, 0.99)
+			mat.metallic = 1.0
+			mat.roughness = 0.78
+			mat.metallic_specular = 0.92
+			mat.anisotropy_enabled = true
+			mat.anisotropy = 0.58
+			mat.clearcoat_enabled = true
+			mat.clearcoat = 0.24
+			mat.clearcoat_roughness = 0.14
+		else:
+			_bind_shared_2k_set(mat, "T_Cap_HullWhite_2K", 0.92)
+			mat.albedo_color = active.albedo_color if is_variant else Color(1.0, 1.0, 1.0)
+			mat.metallic = maxf(active.metallic, 0.04) if is_variant else 1.0
+			if is_variant:
+				mat.metallic_texture = null
+			mat.roughness = 0.84
+			mat.metallic_specular = 0.74
+			mat.clearcoat_enabled = true
+			mat.clearcoat = 0.86
+			mat.clearcoat_roughness = 0.075
 	elif sname.begins_with("M_Cap_Dark_TitaniumTrim"):
 		_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.92)
 		mat.albedo_color = Color(0.38, 0.42, 0.48)
