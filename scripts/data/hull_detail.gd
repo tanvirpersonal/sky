@@ -11,9 +11,9 @@ const LOOKS := {
 }
 # engine bells must shine: material name -> [metallic, roughness]
 const SHINE := {"M_Nozzle": [0.9, 0.28], "M_NozzleExt": [0.85, 0.32], "M_Copper": [0.95, 0.25]}
-# straight-sided parts that carry procedural greebles (fuel tanks are now sculpted in Blender 5.3!)
-const DRESSED := ["science_lab"]
-const RINGED := ["reaction_wheel"]
+# All parts are now sculpted in Blender 5.3 with native 2K PBR geometry!
+const DRESSED: Array[String] = []
+const RINGED: Array[String] = []
 
 # materials that are simply a picture: name -> [file, tiles per metre, metallic, roughness]
 const PAINTED := {
@@ -285,6 +285,27 @@ static func _capsule_pbr(source: Material, paint: BaseMaterial3D) -> Material:
 		mat.clearcoat_enabled = true
 		mat.clearcoat = 0.45
 		mat.clearcoat_roughness = 0.12
+	elif sname.begins_with("M_Cap_Dark_SolarCell"):
+		var s_tex := load("res://assets/textures/T_SolarCell_Albedo.png") as Texture2D
+		if s_tex != null:
+			mat.albedo_texture = s_tex
+		mat.uv1_scale = Vector3(2.8, 2.8, 1.0)
+		mat.albedo_color = Color(0.92, 0.96, 1.0)
+		mat.metallic = 0.48
+		mat.roughness = 0.14
+		mat.metallic_specular = 0.98
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.96
+		mat.clearcoat_roughness = 0.04
+	elif sname.begins_with("M_Cap_Dark_GantryRed"):
+		_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.72)
+		mat.albedo_color = Color(0.62, 0.08, 0.055)
+		mat.metallic = 0.24
+		mat.metallic_texture = null
+		mat.roughness = 0.50
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.48
+		mat.clearcoat_roughness = 0.14
 	elif sname.begins_with("M_Cap_Dark_GoldMLI"):
 		_bind_shared_2k_set(mat, "T_Cap_GoldMLI_2K", 1.38)
 		mat.albedo_color = Color(1.0, 1.0, 1.0)
