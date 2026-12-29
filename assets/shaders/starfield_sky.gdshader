@@ -54,16 +54,24 @@ void sky() {
 
 	vec3 space_col = vec3(0.0);
 	float galaxy = 0.0;
+	bool starry = false; // a very large picture carries its own faint stars
 	if (has_space_map) {
-		// only the soft glow of the galaxy and its dust comes from the picture
 		vec2 at = vec2(atan(dir.x, -dir.z) / TAU + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / PI);
-		space_col = texture(space_map, at).rgb;
+		ivec2 size = textureSize(space_map, 0);
+		starry = size.x > 6000;
+		// four taps inside one screen pixel, so the picture's small stars do not shimmer
+		vec2 spread = vec2(px / TAU, px / PI) * 0.3;
+		space_col = (texture(space_map, at + spread).rgb + texture(space_map, at - spread).rgb
+				+ texture(space_map, at + vec2(spread.x, -spread.y)).rgb + texture(space_map, at + vec2(-spread.x, spread.y)).rgb) * 0.25;
 		galaxy = dot(space_col, vec3(0.33));
 	}
 	float crowd = 1.0 + galaxy * 7.0; // many more faint stars inside the band
-	vec3 points = stars(dir, 230.0, 0.035, 3.0, px, 0.62, crowd) * 0.45
-			+ stars(dir, 95.0, 0.060, 4.0, px, 0.85, crowd) * 0.80
-			+ stars(dir, 34.0, 0.055, 3.0, px, 1.20, 1.0) * 1.35
+	vec3 points = vec3(0.0);
+	if (!starry) {
+		points = stars(dir, 230.0, 0.035, 3.0, px, 0.62, crowd) * 0.45
+				+ stars(dir, 95.0, 0.060, 4.0, px, 0.85, crowd) * 0.80;
+	}
+	points += stars(dir, 34.0, 0.055, 3.0, px, 1.20, 1.0) * 1.35
 			+ stars(dir, 9.0, 0.10, 2.2, px, 1.30, 1.0) * 1.9;
 	// dust in front of the galaxy hides stars too
 	space_col += points;
