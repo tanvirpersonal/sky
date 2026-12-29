@@ -214,8 +214,8 @@ func _build_custom_pbr_materials() -> void:
 	var sh_mfloor := load("res://assets/shaders/hangar_mega_floor.gdshader") as Shader
 	var m_mfloor := ShaderMaterial.new()
 	m_mfloor.shader = sh_mfloor
-	m_mfloor.set_shader_parameter("hole_radius", 5.44)
-	m_mfloor.set_shader_parameter("slab_size_m", 4.0)
+	m_mfloor.set_shader_parameter("hole_radius", 3.92)
+	m_mfloor.set_shader_parameter("slab_size_m", 1.8)
 	m_mfloor.set_shader_parameter("detail_albedo", conc_ai)
 	m_mfloor.set_shader_parameter("scorch_albedo", conc_scorch)
 	m_mfloor.set_shader_parameter("macro_roughness", conc_r)
@@ -481,12 +481,16 @@ func _assemble_modular_facility() -> void:
 	for tz in [-33.0, -22.0, -11.0, 0.0, 11.0, 22.0, 33.0]:
 		_spawn_module(struct_grp, "mega/mega_roof_truss.glb", Vector3(0.0, 64.2, tz), Vector3.ZERO)
 
-	# 4. 5 TIERS OF RETRACTABLE NASA VAB CURVED CIRCULAR WORK PLATFORMS (27m CLEAR WELL FRAMING THE ROCKET!)
+	# 4. 8 DRAMATIC STORIES OF RETRACTABLE SATURN-V CURVED WORK PLATFORMS (fine 0.38m OSHA rails -> rocket towers 5+ stories tall!!)
 	var plat_tiers := [
-		[10.0, 1.06],
-		[19.5, 1.03],
-		[29.5, 1.00],
-		[40.0, 1.00],
+		[ 4.2, 1.18],
+		[ 8.4, 1.14],
+		[12.6, 1.10],
+		[16.8, 1.06],
+		[21.6, 1.02],
+		[27.2, 1.00],
+		[34.0, 1.00],
+		[42.0, 1.00],
 		[50.0, 1.00],
 	]
 	for pt in plat_tiers:
@@ -495,23 +499,28 @@ func _assemble_modular_facility() -> void:
 		_spawn_module(plat_grp, "mega/mega_curved_work_platform.glb", Vector3(0.0, py, 0.0), Vector3(0.0, 0.0, 0.0), Vector3(ps, 1.0, ps))
 		_spawn_module(plat_grp, "mega/mega_curved_work_platform.glb", Vector3(0.0, py, 0.0), Vector3(0.0, 180.0, 0.0), Vector3(ps, 1.0, ps))
 
-	# 5. TWIN 325-TON & 175-TON DOUBLE-GIRDER YELLOW OVERHEAD BRIDGE CRANES (Y = 56.5m — VISIBLE ABOVE ROCKETS!)
+	# 5. TWIN 325-TON & 175-TON DOUBLE-GIRDER YELLOW OVERHEAD BRIDGE CRANES (Y = 56.5m)
 	_spawn_module(crane_grp, "mega/mega_hero_bridge_crane.glb", Vector3(0.0, 56.5, -4.0), Vector3.ZERO)
 	_spawn_module(crane_grp, "mega/mega_hero_bridge_crane.glb", Vector3(0.0, 56.5, 24.0), Vector3(0.0, 180.0, 0.0))
 
-	# 6. SEALED 62m NASA INVERTED-T LAUNCH PORTAL (FRONT Z=-43.2m) & 3-STORY CONTROL GALLERY (REAR Z=+43.4m)!
+	# 6. SEALED 62m NASA INVERTED-T LAUNCH PORTAL (with tiny 0.9m human man-doors!) & 6-STORY CONTROL GALLERY!
 	_spawn_module(door_grp, "mega/mega_highbay_blast_door.glb", Vector3(0.0, 0.0, -43.2), Vector3.ZERO)
 	_spawn_module(door_grp, "mega/mega_control_gallery.glb", Vector3(0.0, 0.0, 43.4), Vector3.ZERO)
 
-	# 7. HUMAN-SCALE AEROSPACE GROUND SUPPORT EQUIPMENT (OUTER STAGING BAYS |X| >= 12.5m — ROCKET TOWERS OVER THEM!)
+	# 7. MINIATURE-HUMAN-SCALE AEROSPACE GSE (0.52m human unit -> makes our rocket look 110m SATURN-V ENORMOUS!!)
 	for sx in [-1.0, 1.0]:
-		_spawn_module(secondary_props_root, "mega/mega_gse_cryo_tank.glb", Vector3(sx * 29.5, 0.0, -22.0), Vector3(0.0, 90.0 if sx < 0.0 else -90.0, 0.0))
-		_spawn_module(secondary_props_root, "mega/mega_gse_cryo_tank.glb", Vector3(sx * 29.5, 0.0,  14.0), Vector3(0.0, 90.0 if sx < 0.0 else -90.0, 0.0))
-		_spawn_module(secondary_props_root, "mega/mega_gse_cradle.glb", Vector3(sx * 19.0, 0.0, -13.0), Vector3(0.0, 18.0 * sx, 0.0))
-		_spawn_module(secondary_props_root, "mega/mega_gse_cradle.glb", Vector3(sx * 20.5, 0.0,  12.0), Vector3(0.0, -162.0 * sx, 0.0))
-		_spawn_module(secondary_props_root, "mega/mega_gse_console.glb", Vector3(sx * 13.5, 0.0, -7.5), Vector3(0.0, -72.0 * sx, 0.0))
-		_spawn_module(secondary_props_root, "mega/mega_gse_console.glb", Vector3(sx * 14.2, 0.0,  9.5), Vector3(0.0, -108.0 * sx, 0.0))
-		_spawn_module(secondary_props_root, "props/mod_scissor_lift.glb", Vector3(sx * 12.8, 0.0, -16.0), Vector3(0.0, 22.0 * sx, 0.0))
+		# Horizontal White LOX/LH2 Cryo Vessels along outer bay
+		_spawn_module(secondary_props_root, "mega/mega_gse_cryo_tank.glb", Vector3(sx * 24.0, 0.0, -18.0), Vector3(0.0, 90.0 if sx < 0.0 else -90.0, 0.0))
+		_spawn_module(secondary_props_root, "mega/mega_gse_cryo_tank.glb", Vector3(sx * 24.0, 0.0,  11.0), Vector3(0.0, 90.0 if sx < 0.0 else -90.0, 0.0))
+		# Delicate 2.9m 3-Deck Rolling Maintenance Stair Towers beside the rocket apron!
+		_spawn_module(secondary_props_root, "mega/mega_gse_cradle.glb", Vector3(sx * 12.2, 0.0, -9.0), Vector3(0.0, 22.0 * sx, 0.0))
+		_spawn_module(secondary_props_root, "mega/mega_gse_cradle.glb", Vector3(sx * 13.5, 0.0,  8.5), Vector3(0.0, -158.0 * sx, 0.0))
+		# Tiny NASA Yellow Tow Tractors, Red Tool Chests, Blue N2 Bottles & Telemetry Consoles right near pad apron!
+		_spawn_module(secondary_props_root, "mega/mega_gse_console.glb", Vector3(sx * 8.4, 0.0, -4.5), Vector3(0.0, -68.0 * sx, 0.0))
+		_spawn_module(secondary_props_root, "mega/mega_gse_console.glb", Vector3(sx * 9.0, 0.0,  6.2), Vector3(0.0, -112.0 * sx, 0.0))
+		# Human-scaled Yellow Scissor Lifts (0.44x scale = true 1.25m miniature-human scissor lift!)
+		_spawn_module(secondary_props_root, "props/mod_scissor_lift.glb", Vector3(sx * 7.6, 0.0, -10.5), Vector3(0.0, 28.0 * sx, 0.0), Vector3(0.44, 0.44, 0.44))
+		_spawn_module(secondary_props_root, "props/mod_scissor_lift.glb", Vector3(sx * 8.2, 0.0,   2.2), Vector3(0.0, -145.0 * sx, 0.0), Vector3(0.44, 0.44, 0.44))
 
 
 # ---------------------------------------------------------------------------
@@ -674,9 +683,9 @@ func _add_dust(top: Vector3, drop: Vector3) -> void:
 func _add_cheap_effects() -> void:
 	# Authentic diagonal clerestory sunlight shafts + twinkling sunlit dust + contact shadow fallback for Low preset!
 	_add_sunlight()
-	# Contact shadow fallback for Low preset sits strictly on central R=2.0m hub (never floats over open flame pit!)
+	# Contact shadow fallback for Low preset sits strictly on central R=1.0m hub
 	var patch := PlaneMesh.new()
-	patch.size = Vector2(3.6, 3.6)
+	patch.size = Vector2(2.0, 2.0)
 	var dark := ShaderMaterial.new()
 	dark.shader = load("res://assets/shaders/fake_contact_shadow.gdshader")
 	contact_shadow = MeshInstance3D.new()

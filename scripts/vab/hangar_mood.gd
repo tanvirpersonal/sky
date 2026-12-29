@@ -16,16 +16,16 @@ func _ready() -> void:
 	for side in [-1.0, 1.0]:
 		# Outer perimeter yellow lattice service spires (X = +-33.5m, 64m tall!)
 		for z in [-31.0, -10.5, 10.5, 31.0]:
-			_tower(Vector3(side * 33.5, 0.0, z), 1.20, 64.0, false)
-		# Inner KSP2-style mid-ground yellow lattice access towers (X = +-25.5m -> outside curved platforms, 51m canyon!)
-		for z in [-18.5, 15.5]:
-			_tower(Vector3(side * 25.5, 0.0, z), 1.05, 58.0, true)
-		# Horizontal gantry longitudinal tie-beams & safety rails connecting towers along entire depth
-		for y in [10.0, 19.5, 29.5, 40.0, 50.0, 57.0]:
-			_beam(Vector3(side * 32.2, y, -31.0), Vector3(side * 32.2, y, 31.0), 0.24)
-			_beam(Vector3(side * 32.2, y + 1.05, -31.0), Vector3(side * 32.2, y + 1.05, 31.0), 0.075)
-			_beam(Vector3(side * 25.5, y, -18.5), Vector3(side * 33.5, y, -18.5), 0.20)
-			_beam(Vector3(side * 25.5, y,  15.5), Vector3(side * 33.5, y,  15.5), 0.20)
+			_tower(Vector3(side * 33.5, 0.0, z), 0.92, 64.0, false)
+		# Inner fine KSP2-style mid-ground yellow lattice access towers (X = +-19.5m -> outside 12.8m rings, framing rocket!)
+		for z in [-14.5, 13.5]:
+			_tower(Vector3(side * 19.5, 0.0, z), 0.72, 58.0, true)
+		# Fine multi-story horizontal gantry tie-beams & delicate 0.38m safety rails
+		for y in [4.2, 8.4, 12.6, 16.8, 21.6, 27.2, 34.0, 42.0, 50.0]:
+			_beam(Vector3(side * 32.5, y, -31.0), Vector3(side * 32.5, y, 31.0), 0.16)
+			_beam(Vector3(side * 32.5, y + 0.38, -31.0), Vector3(side * 32.5, y + 0.38, 31.0), 0.04)
+			_beam(Vector3(side * 19.5, y, -14.5), Vector3(side * 33.5, y, -14.5), 0.14)
+			_beam(Vector3(side * 19.5, y,  13.5), Vector3(side * 33.5, y,  13.5), 0.14)
 		# Crisp horizontal perimeter wall LED work-light strips
 		for z in [-26.0, -10.0, 6.0, 22.0, 34.0]:
 			for y in [7.0, 16.5, 26.5, 36.5, 46.5]:
@@ -39,27 +39,27 @@ func _ready() -> void:
 	_add_key_light()
 
 
-func _tower(at: Vector3, r: float = 1.05, height_m: float = 60.0, with_led_bars: bool = false) -> void:
+func _tower(at: Vector3, r: float = 0.72, height_m: float = 60.0, with_led_bars: bool = false) -> void:
 	var corners := [Vector3(-r, 0, -r), Vector3(r, 0, -r), Vector3(r, 0, r), Vector3(-r, 0, r)]
 	for c in corners:
-		_beam(at + c, at + c + Vector3(0, height_m, 0), 0.20)
+		_beam(at + c, at + c + Vector3(0, height_m, 0), 0.13)
 	var inward := -signf(at.x)
-	var bay_h := 4.0
+	var bay_h := 2.4
 	var levels := int(height_m / bay_h)
 	for level in levels:
 		var y := level * bay_h
 		for i in 4:
 			var a: Vector3 = at + corners[i] + Vector3(0, y, 0)
 			var b: Vector3 = at + corners[(i + 1) % 4] + Vector3(0, y, 0)
-			_beam(a, b, 0.10)
-			_beam(a, b + Vector3(0, bay_h, 0), 0.068)
-			_beam(b, a + Vector3(0, bay_h, 0), 0.068)
+			_beam(a, b, 0.068)
+			_beam(a, b + Vector3(0, bay_h, 0), 0.044)
+			_beam(b, a + Vector3(0, bay_h, 0), 0.044)
 		if level >= 1 and level <= levels - 2 and level % 2 == 1:
-			_lamps.append(Transform3D(Basis.from_scale(Vector3(0.22, 0.22, 0.22)), at + Vector3(inward * (r + 0.14), y, r)))
-			_lamps.append(Transform3D(Basis.from_scale(Vector3(0.22, 0.22, 0.22)), at + Vector3(inward * (r + 0.14), y, -r)))
-		if with_led_bars and level in [2, 5, 8, 11]:
-			_strips.append(Transform3D(Basis.from_scale(Vector3(2.1, 0.16, 0.16)), at + Vector3(0.0, y - 1.3, r + 0.12)))
-			_strips.append(Transform3D(Basis.from_scale(Vector3(0.16, 0.16, 2.1)), at + Vector3(inward * (r + 0.14), y - 1.3, 0.0)))
+			_lamps.append(Transform3D(Basis.from_scale(Vector3(0.14, 0.14, 0.14)), at + Vector3(inward * (r + 0.10), y, r)))
+			_lamps.append(Transform3D(Basis.from_scale(Vector3(0.14, 0.14, 0.14)), at + Vector3(inward * (r + 0.10), y, -r)))
+		if with_led_bars and level in [2, 5, 8, 12, 16, 20]:
+			_strips.append(Transform3D(Basis.from_scale(Vector3(1.42, 0.11, 0.11)), at + Vector3(0.0, y - 0.85, r + 0.09)))
+			_strips.append(Transform3D(Basis.from_scale(Vector3(0.11, 0.11, 1.42)), at + Vector3(inward * (r + 0.10), y - 0.85, 0.0)))
 
 
 func _beam(a: Vector3, b: Vector3, thick: float) -> void:
@@ -147,22 +147,26 @@ void fragment() {
 
 func _add_elevation_signage() -> void:
 	var tiers := [
-		[10.0, "LVL 1 // +10M"],
-		[19.5, "LVL 2 // +20M"],
-		[29.5, "LVL 3 // +30M"],
-		[40.0, "LVL 4 // +40M"],
-		[50.0, "LVL 5 // +50M"],
-		[56.5, "CRANE // +56M"],
+		[ 4.2, "DECK 01 // +12M"],
+		[ 8.4, "DECK 02 // +24M"],
+		[12.6, "DECK 03 // +36M"],
+		[16.8, "DECK 04 // +48M"],
+		[21.6, "DECK 05 // +62M"],
+		[27.2, "DECK 06 // +78M"],
+		[34.0, "DECK 07 // +96M"],
+		[42.0, "DECK 08 // +118M"],
+		[50.0, "DECK 09 // +140M"],
+		[56.5, "CRANE // +158M"],
 	]
 	for side in [-1.0, 1.0]:
 		for t in tiers:
 			var label := Label3D.new()
 			label.text = str(t[1])
-			label.font_size = 112
-			label.pixel_size = 0.013
+			label.font_size = 96
+			label.pixel_size = 0.0095
 			label.modulate = Color(0.86, 0.72, 0.24, 0.65)
 			label.outline_size = 0
-			label.position = Vector3(side * 38.2, float(t[0]) + 2.0, -10.0)
+			label.position = Vector3(side * 38.2, float(t[0]) + 1.1, -10.0)
 			label.rotation.y = -side * PI * 0.5
 			add_child(label)
 

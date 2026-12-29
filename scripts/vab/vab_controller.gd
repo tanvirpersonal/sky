@@ -31,15 +31,15 @@ var _link_nodes: Array[Dictionary] = [] # { index, node, p0, p1, sym_group }
 var model_cache: Dictionary = {}  # path -> PackedScene
 var icon_cache: Dictionary = {}   # path -> Texture2D
 
-# Smooth Orbit Camera (40 deg telephoto lens for realistic muscular aerospace proportions!)
+# Heroic Low-Angle Aerospace Camera (46 deg architectural lens looking slightly UP so rockets loom like Saturn V!)
 var cam_yaw: float = 0.24
-var cam_pitch: float = -0.055
-var cam_dist: float = 19.5
-var cam_target := Vector3(0.0, 7.2, 0.0)
+var cam_pitch: float = 0.14
+var cam_dist: float = 16.5
+var cam_target := Vector3(0.0, 6.8, 0.0)
 var _cam_yaw_goal: float = 0.24
-var _cam_pitch_goal: float = -0.055
-var _cam_dist_goal: float = 19.5
-var _cam_target_goal := Vector3(0.0, 7.2, 0.0)
+var _cam_pitch_goal: float = 0.14
+var _cam_dist_goal: float = 16.5
+var _cam_target_goal := Vector3(0.0, 6.8, 0.0)
 var _rmb_down: bool = false
 var _mmb_down: bool = false
 var _mmb_dragged: bool = false
@@ -309,7 +309,7 @@ func _setup_hangar_world() -> void:
 
 	camera = Camera3D.new()
 	camera.name = "VABCamera"
-	camera.fov = 40.0
+	camera.fov = 46.0
 	camera.near = 0.12
 	camera.far = 560.0
 	camera.current = true
@@ -4229,8 +4229,8 @@ func _on_cycle_quality() -> void:
 func _frame_rocket(immediate: bool = false) -> void:
 	var b := _get_rocket_y_bounds()
 	var h: float = maxf(b.y - b.x, 3.2)
-	_cam_target_goal = Vector3(0.0, (b.x + b.y) * 0.5 + 0.15, 0.0)
-	_cam_dist_goal = clampf(h * 1.25 + 2.5, 4.8, 44.0)
+	_cam_target_goal = Vector3(0.0, (b.x + b.y) * 0.5 + 0.35, 0.0)
+	_cam_dist_goal = clampf(h * 1.02 + 1.8, 4.5, 44.0)
 	if immediate:
 		cam_target = _cam_target_goal
 		cam_dist = _cam_dist_goal

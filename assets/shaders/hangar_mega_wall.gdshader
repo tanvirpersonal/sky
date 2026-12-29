@@ -34,12 +34,12 @@ void fragment() {
 	float wear = mix(orm_f.g, orm_m.g, 0.45);
 	float ao_tex = mix(orm_f.r, orm_m.r, 0.35);
 
-	// Vertical grime / rain-condensation drip streaks beneath every 9m horizontal wind-girt!
-	float girt_phase = fract(y / 9.0);
+	// Vertical grime / rain-condensation drip streaks beneath every 4.2m multi-story wind-girt!
+	float girt_phase = fract(y / 4.2);
 	float drip = smoothstep(0.75, 1.0, girt_phase) * smoothstep(0.35, 0.78, orm_m.g);
 
-	// True-scale 0.42m corrugated sheet steel cladding with crisp micro-albedo & 3D slope perturbation
-	float rib_ang = h_coord * 14.96;
+	// Fine high-frequency 0.22m corrugated sheet steel cladding (doubles perceived building scale!)
+	float rib_ang = h_coord * 28.56;
 	float rib_wave = sin(rib_ang);
 	float rib_slope = cos(rib_ang);
 	vec3 col = wall_slate.rgb * (0.86 + 0.14 * rib_wave) * (0.76 + 0.38 * ao_tex);
@@ -54,33 +54,32 @@ void fragment() {
 	float sub_u = abs(fract(h_coord / (bay_width_m * 0.5) + 0.5) - 0.5) * (bay_width_m * 0.5);
 	float minor_col = 1.0 - smoothstep(0.14, 0.22, sub_u);
 
-	// Horizontal wind-girts every 9m + panel horizontal lap seams every 3.5m
-	float girt_v = abs(fract(y / 9.0) - 0.5) * 9.0;
-	float girt = 1.0 - smoothstep(0.18, 0.28, girt_v);
-	float seam_v = abs(fract(y / 3.5) - 0.5) * 3.5;
-	float h_seam = 1.0 - smoothstep(0.020, 0.048, seam_v);
+	// Fine multi-story horizontal wind-girts every 4.2m (17 architectural stories!) + lap seams every 1.4m
+	float girt_v = abs(fract(y / 4.2) - 0.5) * 4.2;
+	float girt = 1.0 - smoothstep(0.11, 0.18, girt_v);
+	float seam_v = abs(fract(y / 1.4) - 0.5) * 1.4;
+	float h_seam = 1.0 - smoothstep(0.014, 0.032, seam_v);
 
-	// Recessed upper industrial ventilation louvers (Y: 11..32m)
-	float tier_y = fract(y / 9.0);
-	float louver_y = smoothstep(0.62, 0.65, tier_y) * (1.0 - smoothstep(0.84, 0.87, tier_y)) * step(10.0, y) * step(y, 33.0);
-	float louver_x = smoothstep(1.5, 1.8, bay_u) * (1.0 - smoothstep(4.2, 4.5, bay_u));
-	float louver_slat = 0.45 + 0.55 * sin(y * 36.0);
+	// Recessed upper industrial ventilation louvers (Y: 7..25m)
+	float tier_y = fract(y / 4.2);
+	float louver_y = smoothstep(0.58, 0.62, tier_y) * (1.0 - smoothstep(0.84, 0.88, tier_y)) * step(6.0, y) * step(y, 26.0);
+	float louver_x = smoothstep(1.2, 1.4, bay_u) * (1.0 - smoothstep(4.2, 4.4, bay_u));
+	float louver_slat = 0.45 + 0.55 * sin(y * 54.0);
 	float louver_m = louver_x * louver_y;
 	col = mix(col, steel_rib.rgb * (0.42 + 0.36 * louver_slat), louver_m * 0.90);
 	rgh = mix(rgh, 0.66, louver_m);
 
-	// Sunlit Frosted-Glass Clerestory Daylight Windows high up on East (+X) Wall (Y: 34..58m)!
-	// 100% translucent architectural glass — ZERO exterior terrain leak, authentic warm natural sunlight source!
+	// Fine Multi-Pane Sunlit Frosted-Glass Clerestory Daylight Windows high up on East (+X) Wall (Y: 28..58m)!
 	float win_glass = 0.0;
 	if (is_sun_wall > 0.5) {
-		float wx = smoothstep(1.2, 1.45, bay_u) * (1.0 - smoothstep(4.6, 4.85, bay_u));
-		float wy = smoothstep(34.0, 34.4, y) * (1.0 - smoothstep(58.0, 58.4, y));
+		float wx = smoothstep(1.1, 1.3, bay_u) * (1.0 - smoothstep(4.6, 4.8, bay_u));
+		float wy = smoothstep(28.0, 28.3, y) * (1.0 - smoothstep(58.0, 58.3, y));
 		float win_m = wx * wy * step(abs(h_coord), 36.0);
-		float mx = 1.0 - smoothstep(0.06, 0.11, abs(fract(h_coord * 0.52) - 0.5));
-		float my = 1.0 - smoothstep(0.06, 0.10, abs(fract(y * 0.28) - 0.5));
+		float mx = 1.0 - smoothstep(0.05, 0.09, abs(fract(h_coord * 0.95) - 0.5));
+		float my = 1.0 - smoothstep(0.05, 0.09, abs(fract(y * 0.55) - 0.5));
 		float mull = clamp(mx + my, 0.0, 1.0);
 		win_glass = win_m * (1.0 - mull);
-		float sun_grad = mix(0.78, 1.25, smoothstep(34.0, 58.0, y));
+		float sun_grad = mix(0.78, 1.25, smoothstep(28.0, 58.0, y));
 		vec3 frost = vec3(1.0, 0.90, 0.72) * (0.85 + 0.25 * orm_m.g) * sun_grad;
 		col = mix(col, frost, win_glass);
 		em += frost * (win_glass * 2.45);
@@ -89,16 +88,17 @@ void fragment() {
 		col = mix(col, steel_rib.rgb * 0.55, win_m * mull);
 	}
 
-	// Human-scale poured concrete lower wainscot plinth (Y: 0..1.95m) + weathered 0.48m safety-yellow chevron dado!
-	float plinth = 1.0 - smoothstep(1.90, 1.98, y);
-	float dado_band = smoothstep(1.95, 2.00, y) * (1.0 - smoothstep(2.44, 2.50, y));
-	float chev = step(0.5, fract((h_coord + y * 0.9) * 0.85));
+	// Miniature-human-scale concrete base plinth (Y: 0..0.68m) + crisp 0.22m waist-height yellow/black hazard dado!
+	float plinth = 1.0 - smoothstep(0.66, 0.70, y);
+	float dado_band = smoothstep(0.68, 0.71, y) * (1.0 - smoothstep(0.90, 0.93, y));
+	float chev = step(0.5, fract((h_coord + y * 0.9) * 1.85));
 	vec3 hazard_col = mix(vec3(0.045, 0.05, 0.06), safety_yellow.rgb * (0.78 + 0.30 * ao_tex), chev);
 
-	// Subtle painted industrial slate-teal architectural accent bands at Y = 8.6m & 17.6m
+	// Fine painted aerospace slate-teal architectural deck bands at Y = 3.8m, 7.6m & 15.2m
 	float accent = clamp(
-		smoothstep(8.5, 8.56, y) * (1.0 - smoothstep(8.92, 8.98, y)) +
-		smoothstep(17.5, 17.56, y) * (1.0 - smoothstep(17.92, 17.98, y)),
+		smoothstep(3.75, 3.79, y) * (1.0 - smoothstep(3.96, 4.00, y)) +
+		smoothstep(7.55, 7.59, y) * (1.0 - smoothstep(7.76, 7.80, y)) +
+		smoothstep(15.15, 15.19, y) * (1.0 - smoothstep(15.36, 15.40, y)),
 		0.0, 1.0
 	);
 	col = mix(col, vec3(0.14, 0.32, 0.42) * (0.8 + 0.25 * ao_tex), accent * (1.0 - major_col) * 0.70);
