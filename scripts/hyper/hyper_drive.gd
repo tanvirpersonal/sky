@@ -10,7 +10,7 @@ func _ready() -> void:
 		"id": PART_ID, "name": "HL-1 Hyper Leap Module", "short_name": "Hyper Leap",
 		"category": "Engines", "mfr": "Wormhole Works", "cost": 12000,
 		"model": "res://assets/models/parts/part_hyper_leap.tscn",
-		"icon": "res://assets/icons/parts/icon_hyper_leap.svg",
+		"icon": "res://assets/icons/parts/icon_hyper_leap.png",
 		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": true,
 		"height": 1.10, "radius": 0.625, "top_radius": 0.625, "bottom_radius": 0.625,
 		"has_top_node": true, "has_bottom_node": true,

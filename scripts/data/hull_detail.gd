@@ -291,6 +291,15 @@ static func _capsule_pbr(source: Material, paint: BaseMaterial3D) -> Material:
 		mat.metallic = 1.0
 		mat.roughness = 0.82
 		mat.metallic_specular = 0.96
+	elif sname.begins_with("M_Cap_Glass_Quartz"):
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(0.28, 0.54, 0.78, 0.16)
+		mat.metallic = 0.22
+		mat.metallic_specular = 1.0
+		mat.roughness = 0.018
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 1.0
+		mat.clearcoat_roughness = 0.010
 	elif sname.begins_with("M_Cap_Glass_Window"):
 		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		mat.albedo_color = Color(0.20, 0.34, 0.46, 0.74)
@@ -300,6 +309,20 @@ static func _capsule_pbr(source: Material, paint: BaseMaterial3D) -> Material:
 		mat.clearcoat_enabled = true
 		mat.clearcoat = 1.0
 		mat.clearcoat_roughness = 0.012
+	elif sname.begins_with("M_Cap_Dark_CyanPlasma"):
+		mat.albedo_color = Color(0.08, 0.78, 1.0)
+		mat.metallic = 0.05
+		mat.roughness = 0.14
+		mat.emission_enabled = true
+		mat.emission = Color(0.14, 0.92, 1.0)
+		mat.emission_energy_multiplier = 3.2
+	elif sname.begins_with("M_Cap_Dark_VioletPlasma"):
+		mat.albedo_color = Color(0.46, 0.16, 1.0)
+		mat.metallic = 0.05
+		mat.roughness = 0.14
+		mat.emission_enabled = true
+		mat.emission = Color(0.56, 0.22, 1.0)
+		mat.emission_energy_multiplier = 3.6
 	else:
 		# Solid trim / interior / emissives / handrails keep exact exported PBR & emission settings!
 		mat = (source as StandardMaterial3D).duplicate() as StandardMaterial3D

@@ -1,120 +1,57 @@
-[gd_scene format=3]
+[gd_scene load_steps=7 format=3]
 
-[sub_resource type="StandardMaterial3D" id="hull"]
-albedo_color = Color(0.62, 0.65, 0.72, 1)
-metallic = 0.35
-roughness = 0.38
+[ext_resource type="PackedScene" path="res://assets/models/parts/part_hyper_leap.glb" id="1_glb"]
+[ext_resource type="Script" path="res://scripts/hyper/hyper_leap_fx.gd" id="2_fx"]
+[ext_resource type="Shader" path="res://assets/shaders/hyper_core.gdshader" id="3_sh"]
 
-[sub_resource type="StandardMaterial3D" id="dark"]
-albedo_color = Color(0.08, 0.09, 0.13, 1)
-metallic = 0.6
-roughness = 0.45
+[sub_resource type="ShaderMaterial" id="ShaderMaterial_core"]
+resource_name = "M_Dark_WarpCore"
+render_priority = 0
+shader = ExtResource("3_sh")
+shader_parameter/deep_void_col = Color(0.025, 0.01, 0.085, 1)
+shader_parameter/violet_plasma_col = Color(0.54, 0.16, 1, 1)
+shader_parameter/cyan_arc_col = Color(0.14, 0.94, 1, 1)
+shader_parameter/pulse_speed = 1.4
+shader_parameter/energy_boost = 2.4
 
-[sub_resource type="StandardMaterial3D" id="violet"]
-albedo_color = Color(0.25, 0.08, 0.55, 1)
-metallic = 0.1
-roughness = 0.3
-emission_enabled = true
-emission = Color(0.45, 0.16, 1, 1)
+[sub_resource type="SphereMesh" id="SphereMesh_core"]
+material = SubResource("ShaderMaterial_core")
+radius = 0.168
+height = 0.336
+radial_segments = 32
+rings = 18
 
-[sub_resource type="StandardMaterial3D" id="cyan"]
-albedo_color = Color(0.05, 0.4, 0.5, 1)
-metallic = 0.1
-roughness = 0.25
-emission_enabled = true
-emission = Color(0.1, 0.85, 1, 1)
+[sub_resource type="StandardMaterial3D" id="StandardMaterial3D_halo"]
+resource_name = "M_Dark_WarpHalo"
+transparency = 1
+blend_mode = 1
+shading_mode = 0
+albedo_color = Color(0.28, 0.86, 1, 0.62)
 
-[sub_resource type="CylinderMesh" id="foot"]
-material = SubResource("hull")
-top_radius = 0.625
-bottom_radius = 0.625
-height = 0.15
-radial_segments = 28
-rings = 1
-
-[sub_resource type="CylinderMesh" id="neck_low"]
-material = SubResource("dark")
-top_radius = 0.4
-bottom_radius = 0.625
-height = 0.12
-radial_segments = 28
-rings = 1
-
-[sub_resource type="CylinderMesh" id="core"]
-material = SubResource("violet")
-top_radius = 0.4
-bottom_radius = 0.4
-height = 0.56
-radial_segments = 28
-rings = 1
-
-[sub_resource type="CylinderMesh" id="neck_high"]
-material = SubResource("dark")
-top_radius = 0.625
-bottom_radius = 0.4
-height = 0.12
-radial_segments = 28
-rings = 1
-
-[sub_resource type="CylinderMesh" id="head"]
-material = SubResource("hull")
-top_radius = 0.625
-bottom_radius = 0.625
-height = 0.15
-radial_segments = 28
-rings = 1
-
-[sub_resource type="TorusMesh" id="ring_mid"]
-material = SubResource("cyan")
-inner_radius = 0.515
-outer_radius = 0.645
-rings = 32
-ring_segments = 10
-
-[sub_resource type="TorusMesh" id="ring_low"]
-material = SubResource("violet")
-inner_radius = 0.49
-outer_radius = 0.55
-rings = 32
-ring_segments = 10
-
-[sub_resource type="TorusMesh" id="ring_high"]
-material = SubResource("violet")
-inner_radius = 0.49
-outer_radius = 0.55
+[sub_resource type="TorusMesh" id="TorusMesh_halo"]
+material = SubResource("StandardMaterial3D_halo")
+inner_radius = 0.205
+outer_radius = 0.258
 rings = 32
 ring_segments = 10
 
 [node name="HyperLeap" type="Node3D"]
+script = ExtResource("2_fx")
 
-[node name="foot" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.475, 0)
-mesh = SubResource("foot")
+[node name="Chassis" parent="." instance=ExtResource("1_glb")]
 
-[node name="neck_low" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.34, 0)
-mesh = SubResource("neck_low")
+[node name="SingularityCore" type="MeshInstance3D" parent="."]
+cast_shadow = 0
+mesh = SubResource("SphereMesh_core")
 
-[node name="core" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
-mesh = SubResource("core")
+[node name="SingularityHalo" type="MeshInstance3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.94, 0.342, 0, -0.342, 0.94, 0, 0, 0)
+cast_shadow = 0
+mesh = SubResource("TorusMesh_halo")
 
-[node name="neck_high" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.34, 0)
-mesh = SubResource("neck_high")
-
-[node name="head" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.475, 0)
-mesh = SubResource("head")
-
-[node name="ring_mid" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)
-mesh = SubResource("ring_mid")
-
-[node name="ring_low" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.2, 0)
-mesh = SubResource("ring_low")
-
-[node name="ring_high" type="MeshInstance3D" parent="."]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.2, 0)
-mesh = SubResource("ring_high")
+[node name="CoreBounceLight" type="OmniLight3D" parent="."]
+light_color = Color(0.42, 0.56, 1, 1)
+light_energy = 1.5
+shadow_enabled = false
+omni_range = 2.4
+omni_attenuation = 1.6
