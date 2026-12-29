@@ -3,9 +3,10 @@
 *.translation
 export_presets.cfg
 
-# Blender backup files
+# Blender backup files & downloaded CC0 zip cache
 *.blend1
 *.blend2
+blender_src/cc0_cache/
 
 # Python & OS temp files
 __pycache__/

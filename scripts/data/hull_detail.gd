@@ -46,8 +46,155 @@ static func apply(root: Node) -> void:
 				mi.set_surface_override_material(i, _picture(look))
 			elif source != null and paint != null and LOOKS.has(source.resource_name):
 				mi.set_surface_override_material(i, _material(paint, source.resource_name))
+			elif source != null and source.resource_name.begins_with("M_Cap_"):
+				mi.set_surface_override_material(i, _capsule_pbr(source, paint))
 	for child in root.get_children():
 		apply(child)
+
+
+static func _bind_shared_2k_set(mat: StandardMaterial3D, prefix: String, normal_scale: float = 0.92, uv_scale: float = 1.0) -> void:
+	var base := "res://assets/textures/capsules/" + prefix
+	var t_alb := load(base + "_Albedo.png") as Texture2D
+	var t_nrm := load(base + "_Normal.png") as Texture2D
+	var t_orm := load(base + "_ORM.png") as Texture2D
+	if t_alb != null:
+		mat.albedo_texture = t_alb
+	if t_nrm != null:
+		mat.normal_enabled = true
+		mat.normal_texture = t_nrm
+		mat.normal_scale = normal_scale
+	if t_orm != null:
+		mat.ao_enabled = true
+		mat.ao_texture = t_orm
+		mat.ao_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_RED
+		mat.ao_light_affect = 0.45
+		mat.roughness_texture = t_orm
+		mat.roughness_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_GREEN
+		mat.metallic_texture = t_orm
+		mat.metallic_texture_channel = BaseMaterial3D.TEXTURE_CHANNEL_BLUE
+	if absf(uv_scale - 1.0) > 0.001:
+		mat.uv1_scale = Vector3(uv_scale, uv_scale, 1.0)
+
+
+static func _capsule_pbr(source: Material, paint: BaseMaterial3D) -> Material:
+	if not (source is StandardMaterial3D):
+		return paint if paint != null else source
+	var active: BaseMaterial3D = paint if paint != null else (source as BaseMaterial3D)
+	var sname := source.resource_name
+	var is_variant := (active != source and active is StandardMaterial3D)
+	var v_key := active.resource_name if is_variant else "factory"
+	var key := "cap/%s/%s" % [sname, v_key]
+	if _cache.has(key):
+		return _cache[key]
+
+	var mat := StandardMaterial3D.new()
+	mat.resource_name = sname
+	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+
+	if sname.begins_with("M_Cap_Hull_Paint_Ti"):
+		_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.86)
+		mat.albedo_color = active.albedo_color if is_variant else Color(0.94, 0.96, 0.99)
+		mat.metallic = 1.0
+		mat.roughness = 0.80
+		mat.metallic_specular = 0.92
+		mat.anisotropy_enabled = true
+		mat.anisotropy = 0.58
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.24
+		mat.clearcoat_roughness = 0.14
+	elif sname.begins_with("M_Cap_Hull_Paint"):
+		_bind_shared_2k_set(mat, "T_Cap_HullWhite_2K", 0.92)
+		mat.albedo_color = active.albedo_color if is_variant else Color(1.0, 1.0, 1.0)
+		mat.metallic = maxf(active.metallic, 0.04) if is_variant else 1.0
+		if is_variant:
+			mat.metallic_texture = null
+		mat.roughness = 0.84
+		mat.metallic_specular = 0.74
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.86
+		mat.clearcoat_roughness = 0.075
+	elif sname.begins_with("M_Cap_Dark_TitaniumTrim"):
+		_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.92)
+		mat.albedo_color = Color(0.38, 0.42, 0.48)
+		mat.metallic = 1.0
+		mat.roughness = 0.88
+		mat.metallic_specular = 0.90
+		mat.anisotropy_enabled = true
+		mat.anisotropy = 0.52
+	elif sname.begins_with("M_Cap_Dark_Titanium"):
+		_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.90)
+		mat.albedo_color = Color(0.93, 0.96, 0.99)
+		mat.metallic = 1.0
+		mat.roughness = 0.78
+		mat.metallic_specular = 0.92
+		mat.anisotropy_enabled = true
+		mat.anisotropy = 0.58
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.22
+		mat.clearcoat_roughness = 0.14
+	elif sname.begins_with("M_Cap_Dark_Bronze"):
+		_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.74)
+		mat.albedo_color = Color(0.98, 0.74, 0.28)
+		mat.metallic = 1.0
+		mat.roughness = 0.72
+		mat.metallic_specular = 0.95
+		mat.anisotropy_enabled = true
+		mat.anisotropy = 0.55
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.38
+		mat.clearcoat_roughness = 0.09
+	elif sname.begins_with("M_Cap_Dark_Ablator"):
+		_bind_shared_2k_set(mat, "T_Cap_DarkTPS_2K", 1.15, 2.6)
+		mat.albedo_color = Color(0.54, 0.44, 0.36)
+		mat.metallic = 1.0
+		mat.roughness = 0.88
+		mat.metallic_specular = 0.60
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.22
+		mat.clearcoat_roughness = 0.26
+	elif sname.begins_with("M_Cap_Dark_TPS"):
+		_bind_shared_2k_set(mat, "T_Cap_DarkTPS_2K", 1.18, 2.2)
+		mat.albedo_color = Color(1.0, 1.0, 1.0)
+		mat.metallic = 1.0
+		mat.roughness = 0.78
+		mat.metallic_specular = 0.64
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.34
+		mat.clearcoat_roughness = 0.20
+	elif sname.begins_with("M_Cap_Dark_Composite"):
+		_bind_shared_2k_set(mat, "T_Cap_DarkComposite_2K", 0.88, 3.6)
+		mat.albedo_color = Color(1.0, 1.0, 1.0)
+		mat.metallic = 1.0
+		mat.roughness = 0.82
+		mat.metallic_specular = 0.66
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.45
+		mat.clearcoat_roughness = 0.12
+	elif sname.begins_with("M_Cap_Dark_GoldMLI"):
+		_bind_shared_2k_set(mat, "T_Cap_GoldMLI_2K", 1.38)
+		mat.albedo_color = Color(1.0, 1.0, 1.0)
+		mat.metallic = 1.0
+		mat.roughness = 0.82
+		mat.metallic_specular = 0.96
+	elif sname.begins_with("M_Cap_Glass_Window"):
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_color = Color(0.20, 0.34, 0.46, 0.74)
+		mat.metallic = 0.46
+		mat.metallic_specular = 1.0
+		mat.roughness = 0.02
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 1.0
+		mat.clearcoat_roughness = 0.012
+	else:
+		# Solid trim / interior / emissives / handrails keep exact exported PBR & emission settings!
+		mat = (source as StandardMaterial3D).duplicate() as StandardMaterial3D
+		if sname.begins_with("M_Cap_Dark_YellowHandrail") or sname.begins_with("M_Cap_Dark_SafetyOrange"):
+			mat.clearcoat_enabled = true
+			mat.clearcoat = 0.62
+			mat.clearcoat_roughness = 0.12
+
+	_cache[key] = mat
+	return mat
 
 
 static func _picture(look: String) -> StandardMaterial3D:

@@ -31,6 +31,7 @@ const SKYLIGHT_Y := 54.9
 const DUST_PER_BEAM := 70
 var _dust: Array[Node3D] = []
 const FLOOR_IMAGE := "res://assets/textures/floor/hangar_floor.png"
+const WORKSHOP_HDRI := "res://assets/textures/hdri/aircraft_workshop_01_2k.hdr"
 var portal_probe: ReflectionProbe
 var mood: Node3D
 
@@ -46,6 +47,7 @@ func _ready() -> void:
 	_add_cheap_effects()
 	mood = preload("res://scripts/vab/hangar_mood.gd").new()
 	add_child(mood)
+	_setup_reflection_probe()
 	apply_quality_preset(GameState.quality_preset_index as QualityPreset)
 
 
@@ -215,34 +217,50 @@ func _setup_lighting_and_atmosphere() -> void:
 	world_env = WorldEnvironment.new()
 	world_env.name = "HangarWorldEnvironment"
 	env_res = Environment.new()
-	# 100% Isolated Indoor High-Bay: no outdoor sky shader or sky radiance overhead!
+	# 100% Isolated Indoor High-Bay: background stays BG_COLOR so zero outdoor sky is ever drawn,
+	# while env_res.sky provides real 32-bit CC0 indoor workshop HDRI specular reflections!
 	env_res.background_mode = Environment.BG_COLOR
-	env_res.background_color = Color(0.03, 0.04, 0.06)
+	env_res.background_color = Color(0.024, 0.038, 0.052)
 
-	env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env_res.ambient_light_color = Color(0.46, 0.52, 0.62)
-	env_res.ambient_light_energy = 0.58
-	env_res.reflected_light_source = Environment.REFLECTION_SOURCE_BG
+	if ResourceLoader.exists(WORKSHOP_HDRI):
+		var sky_mat := PanoramaSkyMaterial.new()
+		sky_mat.panorama = load(WORKSHOP_HDRI) as Texture2D
+		sky_mat.energy_multiplier = 0.92
+		var sky_res := Sky.new()
+		sky_res.sky_material = sky_mat
+		sky_res.radiance_size = Sky.RADIANCE_SIZE_256
+		env_res.sky = sky_res
+		env_res.sky_rotation = Vector3(0.0, deg_to_rad(36.0), 0.0)
+		env_res.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+		env_res.ambient_light_sky_contribution = 0.62
+		env_res.ambient_light_color = Color(0.32, 0.44, 0.54)
+		env_res.ambient_light_energy = 0.56
+		env_res.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
+	else:
+		env_res.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+		env_res.ambient_light_color = Color(0.38, 0.46, 0.56)
+		env_res.ambient_light_energy = 0.54
+		env_res.reflected_light_source = Environment.REFLECTION_SOURCE_BG
 
-	# ACES Cinematic Tonemapping — keeps metallic highlights crisp without washing out whites!
+	# ACES Cinematic Tonemapping — keeps metallic highlights & LED light bars crisp without washing out whites!
 	env_res.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env_res.tonemap_exposure = 1.04
-	env_res.tonemap_white = 6.0
+	env_res.tonemap_exposure = 0.98
+	env_res.tonemap_white = 6.2
 
-	# Subtle indoor high-bay depth haze (no outdoor blue fog!)
+	# Subtle KSP2-style deep teal-industrial indoor high-bay depth haze
 	env_res.fog_enabled = true
-	env_res.fog_light_color = Color(0.14, 0.17, 0.22)
-	env_res.fog_density = 0.00035
+	env_res.fog_light_color = Color(0.052, 0.086, 0.112)
+	env_res.fog_density = 0.0022
 	env_res.fog_sky_affect = 0.0
 
 	world_env.environment = env_res
 	add_child(world_env)
 
-	# Sun coming in through the roof windows
+	# Overhead Indoor High-Bay Key Directional Light (neutral aerospace LED color, no outdoor yellow sunbeam!)
 	sun_light = DirectionalLight3D.new()
 	sun_light.name = "HighBayOverheadKeyLight"
-	sun_light.light_color = Color(1.0, 0.92, 0.76)
-	sun_light.light_energy = 1.25
+	sun_light.light_color = Color(0.96, 0.97, 1.0)
+	sun_light.light_energy = 0.95
 	sun_light.shadow_enabled = true
 	sun_light.shadow_bias = 0.03
 	sun_light.shadow_normal_bias = 1.4
@@ -266,22 +284,24 @@ func _setup_lighting_and_atmosphere() -> void:
 	_add_spot(Vector3( 0.0, 46.0, -10.0), Vector3(0.0, 9.0, -4.0), Color(0.96, 0.97, 1.00), 4.2, 65.0, 56.0)
 	# Warm industrial under-catwalk & floor-equipment bounce lights (left & right gantry bays)
 	for sx in [-1.0, 1.0]:
-		_bounce_lights.append(_add_omni(Vector3(sx * 19.0, 6.0, -10.0), Color(1.0, 0.78, 0.44), 1.45, 28.0))
-		_bounce_lights.append(_add_omni(Vector3(sx * 19.0, 16.0,  6.0), Color(0.95, 0.94, 0.90), 1.30, 30.0))
+		_bounce_lights.append(_add_omni(Vector3(sx * 16.0, 7.0, -10.0), Color(1.0, 0.80, 0.42), 1.55, 28.0))
+		_bounce_lights.append(_add_omni(Vector3(sx * 16.0, 15.0,  6.0), Color(0.92, 0.97, 1.00), 1.65, 30.0))
+	portal_probe = null
 
-	# Single Interior ReflectionProbe (portal probe removed since hangar is 100% closed -> 2x faster startup!)
+
+func _setup_reflection_probe() -> void:
+	# Created AFTER hangar walls, yellow lattice towers, and LED strips are spawned so cubemap captures everything!
 	interior_probe = ReflectionProbe.new()
 	interior_probe.name = "HighBayReflectionProbe"
 	interior_probe.update_mode = ReflectionProbe.UPDATE_ONCE
 	interior_probe.box_projection = true
 	interior_probe.size = Vector3(58.0, 58.0, 74.0)
-	interior_probe.position = Vector3(0.0, 28.0, 0.0)
-	interior_probe.intensity = 0.85
+	interior_probe.position = Vector3(0.0, 26.0, 0.0)
+	interior_probe.intensity = 1.0
 	interior_probe.max_distance = 95.0
-	interior_probe.mesh_lod_threshold = 5.0
+	interior_probe.mesh_lod_threshold = 4.0
 	interior_probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
 	add_child(interior_probe)
-	portal_probe = null
 
 
 func _add_omni(pos: Vector3, col: Color, energy: float, rng: float) -> OmniLight3D:
@@ -546,14 +566,27 @@ func _add_painted_floor(parent: Node3D) -> void:
 	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(node)
 
-# One flat textured quad, with the light already painted into the picture
+# PBR-lit industrial hangar wall quad with soft KSP2 teal-slate ambient readability + metallic sheen!
 func _picture_wall(path: String, fallback: Material) -> Material:
 	if not ResourceLoader.exists(path):
 		return fallback
+	var tex := load(path) as Texture2D
 	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.albedo_texture = load(path)
-	mat.albedo_color = Color(0.72, 0.74, 0.78)  # keep the rocket the brightest thing
+	mat.albedo_texture = tex
+	mat.albedo_color = Color(0.54, 0.64, 0.66)
+	mat.metallic = 0.32
+	mat.roughness = 0.44
+	mat.metallic_specular = 0.58
+	mat.emission_enabled = true
+	mat.emission_texture = tex
+	mat.emission = Color(0.32, 0.42, 0.44)
+	mat.emission_operator = BaseMaterial3D.EMISSION_OP_MULTIPLY
+	mat.emission_energy_multiplier = 0.68
+	var nrm := _load_tex_safe("res://assets/textures/T_AeroHull_Normal.png")
+	if nrm != null:
+		mat.normal_enabled = true
+		mat.normal_texture = nrm
+		mat.normal_scale = 0.32
 	mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	return mat
 
@@ -627,8 +660,7 @@ func _add_dust(top: Vector3, drop: Vector3) -> void:
 
 
 func _add_cheap_effects() -> void:
-	_add_sunlight()
-
+	# Hangar is 100% sealed indoors (no fake diagonal outdoor sunbeam fog cutting across the rocket!)
 	var patch := PlaneMesh.new()
 	patch.size = Vector2(9.0, 9.0)
 	var dark := ShaderMaterial.new()
@@ -717,10 +749,14 @@ func apply_quality_preset(preset: QualityPreset) -> void:
 			env_res.ssao_radius = 1.25
 			env_res.ssao_intensity = 1.65
 			env_res.ssil_enabled = false
-			env_res.ssr_enabled = false
+			env_res.ssr_enabled = true
+			env_res.ssr_max_steps = 32
+			env_res.ssr_fade_in = 0.12
+			env_res.ssr_fade_out = 2.0
 			env_res.volumetric_fog_enabled = false
 			env_res.glow_enabled = true
-			env_res.glow_intensity = 0.30
+			env_res.glow_hdr_threshold = 1.15
+			env_res.glow_intensity = 0.36
 			env_res.glow_bloom = 0.05
 			RenderingServer.directional_shadow_atlas_set_size(4096, true)
 			if secondary_props_root != null:

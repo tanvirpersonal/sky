@@ -29,14 +29,14 @@ var part_nodes: Dictionary = {}   # uid -> Node3D
 var model_cache: Dictionary = {}  # path -> PackedScene
 var icon_cache: Dictionary = {}   # path -> Texture2D
 
-# Smooth Orbit Camera (framed inside the 26m x 36m x 28m High Bay looking out the open hangar doors!)
-var cam_yaw: float = 0.0
-var cam_pitch: float = -0.025
-var cam_dist: float = 17.2
+# Smooth Orbit Camera (40 deg telephoto lens for realistic muscular aerospace proportions!)
+var cam_yaw: float = 0.24
+var cam_pitch: float = -0.055
+var cam_dist: float = 19.5
 var cam_target := Vector3(0.0, 7.2, 0.0)
-var _cam_yaw_goal: float = 0.0
-var _cam_pitch_goal: float = -0.025
-var _cam_dist_goal: float = 17.2
+var _cam_yaw_goal: float = 0.24
+var _cam_pitch_goal: float = -0.055
+var _cam_dist_goal: float = 19.5
 var _cam_target_goal := Vector3(0.0, 7.2, 0.0)
 var _rmb_down: bool = false
 var _mmb_down: bool = false
@@ -245,9 +245,10 @@ func _setup_hangar_world() -> void:
 
 	camera = Camera3D.new()
 	camera.name = "VABCamera"
-	camera.fov = 52.0
-	camera.near = 0.15
+	camera.fov = 40.0
+	camera.near = 0.12
 	camera.far = 560.0
+	camera.current = true
 	add_child(camera)
 	_apply_camera_immediate()
 
@@ -2359,7 +2360,7 @@ func _unhandled_input(event: InputEvent) -> void:
 					var fe := _find_part_entry(selected_uid)
 					if not fe.is_empty():
 						_cam_target_goal = Vector3(float(fe["pos"][0]), float(fe["pos"][1]), float(fe["pos"][2]))
-						_cam_dist_goal = 6.8
+						_cam_dist_goal = 3.8
 				else:
 					_frame_rocket(false)
 			KEY_Q:
@@ -2418,12 +2419,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.shift_pressed:
 				_cam_target_goal.y = clampf(_cam_target_goal.y + 1.6, 0.8, 42.0)
 			else:
-				_cam_dist_goal = clampf(_cam_dist_goal * 0.89, 2.8, 44.0)
+				_cam_dist_goal = clampf(_cam_dist_goal * 0.89, 1.45, 46.0)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed and not _is_over_dock(event.position):
 			if event.shift_pressed:
 				_cam_target_goal.y = clampf(_cam_target_goal.y - 1.6, 0.8, 42.0)
 			else:
-				_cam_dist_goal = clampf(_cam_dist_goal * 1.12, 2.8, 44.0)
+				_cam_dist_goal = clampf(_cam_dist_goal * 1.12, 1.45, 46.0)
 
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			if event.pressed:
@@ -3020,7 +3021,7 @@ func _frame_rocket(immediate: bool = false) -> void:
 	var b := _get_rocket_y_bounds()
 	var h: float = maxf(b.y - b.x, 3.2)
 	_cam_target_goal = Vector3(0.0, (b.x + b.y) * 0.5 + 0.15, 0.0)
-	_cam_dist_goal = clampf(h * 1.08 + 2.4, 5.5, 42.0)
+	_cam_dist_goal = clampf(h * 1.25 + 2.5, 4.8, 46.0)
 	if immediate:
 		cam_target = _cam_target_goal
 		cam_dist = _cam_dist_goal
