@@ -177,6 +177,39 @@ static func _capsule_pbr(source: Material, paint: BaseMaterial3D) -> Material:
 			mat.clearcoat_enabled = true
 			mat.clearcoat = 0.86
 			mat.clearcoat_roughness = 0.075
+	elif sname.begins_with("M_Cap_Dark_NozzleNiobium"):
+		_bind_shared_2k_set(mat, "T_Eng_NozzleBell_2K", 1.18)
+		mat.albedo_color = Color(0.76, 0.80, 0.88)
+		mat.metallic = 1.0
+		mat.roughness = 0.84
+		mat.metallic_specular = 0.92
+		mat.anisotropy_enabled = true
+		mat.anisotropy = 0.58
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.22
+		mat.clearcoat_roughness = 0.16
+	elif sname.begins_with("M_Cap_Dark_Nozzle"):
+		_bind_shared_2k_set(mat, "T_Eng_NozzleBell_2K", 1.18)
+		mat.albedo_color = Color(1.0, 1.0, 1.0)
+		mat.metallic = 1.0
+		mat.roughness = 0.86
+		mat.metallic_specular = 0.94
+		mat.anisotropy_enabled = true
+		mat.anisotropy = 0.62
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.22
+		mat.clearcoat_roughness = 0.15
+	elif sname.begins_with("M_Cap_Dark_Copper"):
+		_bind_shared_2k_set(mat, "T_Eng_CopperCoil_2K", 1.08)
+		mat.albedo_color = Color(1.0, 1.0, 1.0)
+		mat.metallic = 1.0
+		mat.roughness = 0.82
+		mat.metallic_specular = 0.95
+		mat.anisotropy_enabled = true
+		mat.anisotropy = 0.56
+		mat.clearcoat_enabled = true
+		mat.clearcoat = 0.30
+		mat.clearcoat_roughness = 0.12
 	elif sname.begins_with("M_Cap_Dark_TitaniumTrim"):
 		_bind_shared_2k_set(mat, "T_Cap_Titanium_2K", 0.92)
 		mat.albedo_color = Color(0.38, 0.42, 0.48)
