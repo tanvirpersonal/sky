@@ -31,9 +31,10 @@ func _ready() -> void:
 			for y in [10.0, 24.0, 40.0, 56.0, 72.0]:
 				_strips.append(Transform3D(Basis.from_scale(Vector3(0.18, 0.30, 5.8)), Vector3(side * 59.3, y, z)))
 
-	_batch(_beams, _steel(YELLOW))
-	_batch(_lamps, _glow(Color(1.0, 0.78, 0.24), 4.4))
-	_batch(_strips, _glow(Color(0.92, 0.97, 1.0), 5.0))
+	# Keep 2,500-instance lattice MultiMesh out of directional shadow pass for 60 FPS on integrated GPUs!
+	_batch(_beams, _steel(YELLOW), false)
+	_batch(_lamps, _glow(Color(1.0, 0.76, 0.22), 4.6), false)
+	_batch(_strips, _glow(Color(0.92, 0.96, 1.0), 3.8), false)
 	_add_ceiling_light_banks()
 	_add_elevation_signage()
 	_add_key_light()
@@ -73,7 +74,7 @@ func _beam(a: Vector3, b: Vector3, thick: float) -> void:
 	_beams.append(Transform3D(basis, (a + b) * 0.5))
 
 
-func _batch(list: Array[Transform3D], material: Material) -> void:
+func _batch(list: Array[Transform3D], material: Material, cast_sh: bool = false) -> void:
 	if list.is_empty():
 		return
 	var mm := MultiMesh.new()
@@ -85,7 +86,7 @@ func _batch(list: Array[Transform3D], material: Material) -> void:
 	var node := MultiMeshInstance3D.new()
 	node.multimesh = mm
 	node.material_override = material
-	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if cast_sh else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(node)
 
 
@@ -113,24 +114,37 @@ func _glow(colour: Color, energy: float) -> StandardMaterial3D:
 
 
 func _add_ceiling_light_banks() -> void:
-	# Sealed indoor high-bay recessed cathedral ceiling LED light banks at Y = 115.1m (zero outside sky!)
-	var shader := Shader.new()
-	shader.code = """shader_type spatial;
+	# East (+X) sunlit frosted skylight banks glow warm golden natural daylight; West (-X) banks stay dimmer moody cool fixtures!
+	var sh_sun := Shader.new()
+	sh_sun.code = """shader_type spatial;
 render_mode unshaded, cull_disabled;
 void fragment() {
 	vec2 pane = abs(fract(UV * vec2(8.0, 22.0)) - 0.5);
 	float frame = step(0.36, max(pane.x, pane.y));
-	float falloff = 1.0 - dot(pane, pane) * 1.45;
-	ALBEDO = mix(vec3(1.50, 1.58, 1.68) * falloff, vec3(0.03, 0.04, 0.05), frame);
+	float falloff = 1.0 - dot(pane, pane) * 1.35;
+	ALBEDO = mix(vec3(2.55, 2.15, 1.55) * falloff, vec3(0.025, 0.032, 0.042), frame);
 }"""
-	var mat := ShaderMaterial.new()
-	mat.shader = shader
+	var mat_sun := ShaderMaterial.new()
+	mat_sun.shader = sh_sun
+
+	var sh_cool := Shader.new()
+	sh_cool.code = """shader_type spatial;
+render_mode unshaded, cull_disabled;
+void fragment() {
+	vec2 pane = abs(fract(UV * vec2(8.0, 22.0)) - 0.5);
+	float frame = step(0.36, max(pane.x, pane.y));
+	float falloff = 1.0 - dot(pane, pane) * 1.55;
+	ALBEDO = mix(vec3(0.56, 0.68, 0.80) * falloff, vec3(0.02, 0.026, 0.034), frame);
+}"""
+	var mat_cool := ShaderMaterial.new()
+	mat_cool.shader = sh_cool
+
 	for x in [-34.0, -11.0, 11.0, 34.0]:
 		var quad := PlaneMesh.new()
 		quad.size = Vector2(14.0, 114.0)
 		var node := MeshInstance3D.new()
 		node.mesh = quad
-		node.material_override = mat
+		node.material_override = mat_sun if x > 0.0 else mat_cool
 		node.position = Vector3(x, 115.1, 0.0)
 		node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		add_child(node)
@@ -181,45 +195,38 @@ func _add_elevation_signage() -> void:
 
 
 func _add_key_light() -> void:
-	# Dramatic 3-point Aerospace Studio Lighting focused on the central rocket assembly well!
+	# Warm golden sunlight reinforcement key strictly aligned with East clerestory sun + subtle cool West shadow rim!
 	var key := SpotLight3D.new()
-	key.light_color = Color(1.0, 0.97, 0.92)
-	key.light_energy = 11.5
-	key.spot_range = 82.0
-	key.spot_angle = 28.0
-	key.spot_angle_attenuation = 0.72
+	key.light_color = Color(1.0, 0.90, 0.72)
+	key.light_energy = 8.5
+	key.spot_range = 88.0
+	key.spot_angle = 26.0
+	key.spot_angle_attenuation = 0.75
 	add_child(key)
-	key.look_at_from_position(Vector3(16.0, 28.0, 22.0), Vector3(0, 9.0, 0), Vector3.UP)
+	key.look_at_from_position(Vector3(24.0, 32.0, 16.0), Vector3(0, 9.0, 0), Vector3.UP)
 
-	var led_fill := SpotLight3D.new()
-	led_fill.light_color = Color(0.84, 0.94, 1.0)
-	led_fill.light_energy = 7.8
-	led_fill.spot_range = 74.0
-	led_fill.spot_angle = 30.0
-	add_child(led_fill)
-	led_fill.look_at_from_position(Vector3(-19.5, 18.0, 14.0), Vector3(0, 9.0, 0), Vector3.UP)
-
+	# Subtle cool skylight-shadow rim on dark West side so silhouette separates cleanly from deep shadow bays!
 	var rim := SpotLight3D.new()
-	rim.light_color = Color(0.76, 0.88, 1.0)
-	rim.light_energy = 7.4
-	rim.spot_range = 78.0
-	rim.spot_angle = 28.0
+	rim.light_color = Color(0.46, 0.66, 0.92)
+	rim.light_energy = 3.4
+	rim.spot_range = 68.0
+	rim.spot_angle = 26.0
 	add_child(rim)
-	rim.look_at_from_position(Vector3(-16.0, 28.0, -24.0), Vector3(0, 9.5, 0), Vector3.UP)
+	rim.look_at_from_position(Vector3(-22.0, 20.0, -16.0), Vector3(0, 9.0, 0), Vector3.UP)
 
 
 func dim(hangar: Node3D) -> void:
-	# Calibrated moody NASA / KSP2 High-Bay depth haze: 0% fog on rocket (0..28m), majestic atmospheric depth on 60..140m walls!
-	hangar.env_res.ambient_light_energy = 0.50
-	hangar.env_res.ambient_light_color = Color(0.30, 0.44, 0.56)
+	# High-contrast sunlit chiaroscuro: blazing golden sunbeams + genuinely dark moody unlit shadow bays!
+	hangar.env_res.ambient_light_energy = 0.16
+	hangar.env_res.ambient_light_color = Color(0.11, 0.18, 0.30)
 	hangar.env_res.fog_mode = Environment.FOG_MODE_DEPTH
 	hangar.env_res.fog_depth_begin = 28.0
 	hangar.env_res.fog_depth_end = 185.0
-	hangar.env_res.fog_depth_curve = 1.22
-	hangar.env_res.fog_density = 0.52
-	hangar.env_res.fog_light_color = Color(0.044, 0.072, 0.098)
-	hangar.sun_light.light_energy = 0.92
+	hangar.env_res.fog_depth_curve = 1.24
+	hangar.env_res.fog_density = 0.62
+	hangar.env_res.fog_light_color = Color(0.016, 0.028, 0.044)
+	hangar.sun_light.light_energy = 2.85
 	for light in hangar.interior_lights_root.get_children():
 		if not light.has_meta("full"):
 			light.set_meta("full", light.light_energy)
-		light.light_energy = light.get_meta("full") * 0.86
+		light.light_energy = light.get_meta("full") * 0.90
