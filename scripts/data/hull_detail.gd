@@ -13,8 +13,8 @@ const LOOKS := {
 const SHINE := {"M_Nozzle": [0.9, 0.28], "M_NozzleExt": [0.85, 0.32], "M_Copper": [0.95, 0.25]}
 # straight-sided parts that carry pipes, boxes and rails; the others listed get flange rings only
 const DRESSED := ["fuel_tank_tiny", "fuel_tank_small", "fuel_tank_large", "fuel_tank_heavy",
-		"fuel_tank_jumbo", "fuel_tank_super", "fuel_tank_oscar", "rcs_tank", "crew_hitchhiker",
-		"science_lab", "lander_can"]
+		"fuel_tank_jumbo", "fuel_tank_super", "fuel_tank_oscar", "rcs_tank",
+		"science_lab"]
 const RINGED := ["decoupler", "decoupler_heavy", "reaction_wheel", "fairing_base", "docking_port"]
 
 # materials that are simply a picture: name -> [file, tiles per metre, metallic, roughness]
