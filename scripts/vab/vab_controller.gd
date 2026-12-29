@@ -193,7 +193,14 @@ func _ready() -> void:
 	_setup_3d_overlays()
 	_setup_ui()
 
-	if GameState.active_blueprint.is_empty():
+	var cli_craft := ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--craft="):
+			cli_craft = arg.substr(8)
+	if cli_craft != "":
+		var loaded_cli := GameState.load_saved_blueprint(cli_craft)
+		blueprint = loaded_cli if not loaded_cli.is_empty() else PartCatalog.get_presets()[0].duplicate(true)
+	elif GameState.active_blueprint.is_empty():
 		blueprint = PartCatalog.get_presets()[0].duplicate(true)
 	else:
 		blueprint = GameState.active_blueprint.duplicate(true)
@@ -1692,9 +1699,51 @@ func _update_ghost_from_mouse(screen_pos: Vector2) -> void:
 		_spawn_ghosts_from_plan()
 		return
 
-	# 2. Check Instant Oriented & Tapered Radial / Surface Raycast onto any existing rocket hull or Radial Decoupler!
+	# 2. Check Magnetic Radial Decoupler Pylons first (so boosters never accidentally glue to the core tank behind a thin decoupler!),
+	#    then fall back to Oriented & Tapered Radial / Surface Raycast onto any existing rocket hull!
 	var node_snap_only: bool = Input.is_key_pressed(KEY_ALT)
 	if not node_snap_only:
+		var can_mount_rdec: bool = (not bool(def.get("is_radial_mount", false))) and (bool(def.get("surface_attach", false)) or def.get("attach_mode", "") == "stack")
+		if can_mount_rdec:
+			var occupied_rdecs: Dictionary = {}
+			for pe_chk in blueprint.get("parts", []):
+				var p_par: int = int(pe_chk.get("parent_uid", -1))
+				if p_par >= 0:
+					occupied_rdecs[p_par] = true
+			var best_rd_e: Dictionary = {}
+			var best_rd_def: Dictionary = {}
+			var best_rd_pos := Vector3.ZERO
+			var best_rd_px: float = 48.0
+			var best_rd_depth: float = INF
+			for e_rd in blueprint.get("parts", []):
+				var rduid: int = int(e_rd["uid"])
+				if occupied_rdecs.has(rduid):
+					continue
+				var rdd := PartCatalog.get_part(e_rd.get("type", ""))
+				if not bool(rdd.get("is_radial_mount", false)):
+					continue
+				var rdpa: Array = e_rd["pos"]
+				var rdp := Vector3(float(rdpa[0]), float(rdpa[1]), float(rdpa[2]))
+				var rdra: Array = e_rd.get("rot", [0.0, float(e_rd.get("rot_y", 0.0)), 0.0])
+				var rdb := Basis.from_euler(Vector3(float(rdra[0]), float(rdra[1]), float(rdra[2]))).orthonormalized()
+				var mpt := rdp + rdb * Vector3(float(rdd.get("outboard_x", 0.22)), 0.0, 0.0)
+				if camera.is_position_behind(mpt):
+					continue
+				var d_px: float = camera.unproject_position(mpt).distance_to(screen_pos)
+				var d_cam: float = camera.global_position.distance_to(mpt)
+				if d_px < best_rd_px and (d_px < best_rd_px - 8.0 or d_cam < best_rd_depth):
+					best_rd_px = d_px
+					best_rd_depth = d_cam
+					best_rd_e = e_rd
+					best_rd_def = rdd
+					best_rd_pos = mpt
+			if not best_rd_e.is_empty():
+				_build_radial_surface_plan(def, best_rd_e, best_rd_def, best_rd_pos)
+				if not _current_placement_plan.is_empty():
+					_placement_valid = true
+					_spawn_ghosts_from_plan()
+					return
+
 		var hit_info := _raycast_parts_analytical(screen_pos)
 		if int(hit_info["uid"]) >= 0:
 			var hit_uid: int = int(hit_info["uid"])
