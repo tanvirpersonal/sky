@@ -5,8 +5,8 @@ render_mode blend_mix, depth_draw_opaque, cull_back, diffuse_burley, specular_sc
 // Multi-scale AI concrete + scorched aerospace grime/oil breakup, worn industrial epoxy safety markings,
 // crisp 5m poured expansion joints, and realistic specular gloss contrast in sunlight vs deep shadow!
 
-uniform float hole_radius = 7.42;
-uniform float slab_size_m = 5.0;
+uniform float hole_radius = 5.44;
+uniform float slab_size_m = 4.0;
 uniform vec3 concrete_tint : source_color = vec3(0.56, 0.59, 0.62);
 uniform sampler2D detail_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
 uniform sampler2D scorch_albedo : source_color, filter_linear_mipmap_anisotropic, repeat_enable;
@@ -37,7 +37,7 @@ void fragment() {
 
 	// Natural multi-scale concrete aggregate + subtle dark scorched grime near rocket blast pad & high-traffic lanes!
 	vec3 base_c = mix(det_a, det_b, 0.36);
-	float pad_scorch = smoothstep(19.5, 8.0, r) * 0.48 + smoothstep(0.58, 0.84, r_mac) * 0.30;
+	float pad_scorch = smoothstep(13.5, 5.6, r) * 0.48 + smoothstep(0.58, 0.84, r_mac) * 0.30;
 	vec3 col = mix(base_c, scr_a * 0.88, clamp(pad_scorch, 0.0, 0.65)) * concrete_tint;
 
 	// Per-slab subtle concrete pour tone variation (each 5m poured slab differs slightly in real hangars!)
@@ -51,32 +51,32 @@ void fragment() {
 	float seam = 1.0 - smoothstep(0.014, 0.052, min_g);
 	col *= mix(1.0, 0.36, seam);
 
-	// 1. Concentric Rocket Assembly Alignment Rings (R = 11.2m yellow, 17.2m white compass, 26.5m outer caution!)
-	float ring_1 = smoothstep(10.85, 10.92, r) * (1.0 - smoothstep(11.38, 11.45, r));
-	float ring_2 = smoothstep(17.05, 17.10, r) * (1.0 - smoothstep(17.28, 17.34, r));
-	float ring_3 = smoothstep(26.15, 26.22, r) * (1.0 - smoothstep(26.62, 26.70, r));
+	// 1. Concentric Rocket Assembly Alignment Rings (R = 7.3m yellow, 11.4m white compass, 17.5m outer caution!)
+	float ring_1 = smoothstep(7.05, 7.12, r) * (1.0 - smoothstep(7.48, 7.55, r));
+	float ring_2 = smoothstep(11.25, 11.30, r) * (1.0 - smoothstep(11.48, 11.54, r));
+	float ring_3 = smoothstep(17.25, 17.32, r) * (1.0 - smoothstep(17.65, 17.72, r));
 
 	float ang = atan(v_world.z, v_world.x);
 	float tick_a = abs(fract((ang / 6.2831853) * 36.0 + 0.5) - 0.5);
-	float compass_tick = (1.0 - smoothstep(0.04, 0.08, tick_a)) * smoothstep(16.45, 16.50, r) * (1.0 - smoothstep(17.25, 17.30, r));
+	float compass_tick = (1.0 - smoothstep(0.04, 0.08, tick_a)) * smoothstep(10.72, 10.78, r) * (1.0 - smoothstep(11.42, 11.48, r));
 
-	// 2. Dual Crawler-Transporter Runway Safety Borders + heavy rubber/steel tread wear!
-	float crawler_mask = step(r, 68.0) * smoothstep(8.2, 8.8, r) * step(v_world.z, 54.0);
-	float track_line = (smoothstep(11.55, 11.62, abs(v_world.x)) * (1.0 - smoothstep(11.98, 12.05, abs(v_world.x)))
-		+ smoothstep(7.75, 7.82, abs(v_world.x)) * (1.0 - smoothstep(8.08, 8.15, abs(v_world.x)))) * crawler_mask;
-	float tread_wear = smoothstep(8.3, 8.9, abs(v_world.x)) * (1.0 - smoothstep(10.8, 11.4, abs(v_world.x))) * crawler_mask;
+	// 2. Dual Crawler-Transporter Runway Safety Borders (X = +-5.25m & +-7.65m running cleanly to front blast door!)
+	float crawler_mask = step(r, 43.0) * smoothstep(5.6, 6.2, r) * step(v_world.z, 36.0);
+	float track_line = (smoothstep(7.58, 7.64, abs(v_world.x)) * (1.0 - smoothstep(7.92, 7.98, abs(v_world.x)))
+		+ smoothstep(5.12, 5.18, abs(v_world.x)) * (1.0 - smoothstep(5.38, 5.44, abs(v_world.x)))) * crawler_mask;
+	float tread_wear = smoothstep(5.5, 6.0, abs(v_world.x)) * (1.0 - smoothstep(7.1, 7.5, abs(v_world.x))) * crawler_mask;
 	col *= mix(1.0, 0.72, tread_wear * (0.55 + 0.35 * r_fine));
 
-	// 3. Green Aerospace Cleanroom Pedestrian Walkways (X = +-23.2..24.8m & Z = +-30.5..32.0m!)
-	float walk_x = smoothstep(23.15, 23.25, abs(v_world.x)) * (1.0 - smoothstep(24.75, 24.85, abs(v_world.x))) * step(abs(v_world.z), 64.0);
-	float walk_z = smoothstep(30.45, 30.55, abs(v_world.z)) * (1.0 - smoothstep(31.95, 32.05, abs(v_world.z))) * step(abs(v_world.x), 56.0);
-	float walk_edge = (smoothstep(23.02, 23.08, abs(v_world.x)) * (1.0 - smoothstep(23.20, 23.26, abs(v_world.x)))
-		+ smoothstep(24.78, 24.84, abs(v_world.x)) * (1.0 - smoothstep(24.96, 25.02, abs(v_world.x)))) * step(abs(v_world.z), 64.0);
+	// 3. Green Aerospace Cleanroom Pedestrian Walkways (X = +-15.0..16.2m & Z = +-19.5..20.7m!)
+	float walk_x = smoothstep(14.95, 15.05, abs(v_world.x)) * (1.0 - smoothstep(16.15, 16.25, abs(v_world.x))) * step(abs(v_world.z), 40.0);
+	float walk_z = smoothstep(19.45, 19.55, abs(v_world.z)) * (1.0 - smoothstep(20.65, 20.75, abs(v_world.z))) * step(abs(v_world.x), 36.0);
+	float walk_edge = (smoothstep(14.84, 14.90, abs(v_world.x)) * (1.0 - smoothstep(15.00, 15.06, abs(v_world.x)))
+		+ smoothstep(16.18, 16.24, abs(v_world.x)) * (1.0 - smoothstep(16.34, 16.40, abs(v_world.x)))) * step(abs(v_world.z), 40.0);
 
-	// 4. Cleanroom Alignment Survey Crosses (+) every 5.0m inside central staging deck
+	// 4. Cleanroom Alignment Survey Crosses (+) every 4.0m inside central staging deck
 	vec2 cell = abs(fract(v_world.xz / slab_size_m + 0.5) - 0.5) * slab_size_m;
-	float cross_m = clamp(step(cell.x, 0.028) * step(cell.y, 0.36) + step(cell.y, 0.028) * step(cell.x, 0.36), 0.0, 1.0);
-	cross_m *= step(8.6, r) * step(abs(v_world.x), 22.0) * step(abs(v_world.z), 28.0);
+	float cross_m = clamp(step(cell.x, 0.024) * step(cell.y, 0.30) + step(cell.y, 0.024) * step(cell.x, 0.30), 0.0, 1.0);
+	cross_m *= step(6.0, r) * step(abs(v_world.x), 14.5) * step(abs(v_world.z), 18.5);
 
 	// Realistic paint wear & tire scuffing so floor stripes look painted onto concrete, not floating digital lines!
 	float paint_wear = smoothstep(0.18, 0.52, det_a.g * 0.7 + r_fine * 0.45) * (1.0 - seam * 0.85);
@@ -98,13 +98,13 @@ void fragment() {
 	col = mix(col, yellow_p, ym);
 	painted_mask = max(painted_mask, ym);
 
-	// Deep natural perimeter wall-junction ambient occlusion darkening in unlit corners!
-	float wall_ao = smoothstep(60.0, 48.0, abs(v_world.x)) * smoothstep(70.0, 58.0, abs(v_world.z));
+	// Deep natural perimeter wall-junction ambient occlusion darkening in unlit corners (X: +-39m, Z: +-44m)!
+	float wall_ao = smoothstep(39.0, 31.0, abs(v_world.x)) * smoothstep(44.0, 36.0, abs(v_world.z));
 	col *= mix(0.42, 1.0, wall_ao);
 
 	// Rich specular roughness breakup: glossy epoxy-sealed concrete patches & paint lines catch sunlit reflections!
 	float polish_patch = smoothstep(0.32, 0.72, r_mac) * 0.16;
-	float center_polish = smoothstep(40.0, 10.0, r) * 0.10;
+	float center_polish = smoothstep(28.0, 7.0, r) * 0.10;
 	float rough = clamp(0.46 + (r_fine - 0.5) * 0.34 - polish_patch - center_polish - painted_mask * 0.14 + seam * 0.38, 0.18, 0.88);
 
 	ALBEDO = col;

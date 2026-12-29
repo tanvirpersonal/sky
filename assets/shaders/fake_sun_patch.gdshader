@@ -5,7 +5,7 @@ render_mode unshaded, blend_add, depth_draw_never, shadows_disabled, fog_disable
 // Discards inside the circular pedestal & recessed flame-trench pit so zero z-fighting or floating lid ever occurs.
 uniform vec3 sun_color : source_color = vec3(1.0, 0.87, 0.64);
 uniform float strength : hint_range(0.0, 1.0) = 0.21;
-uniform float pedestal_clear_radius = 8.65;
+uniform float pedestal_clear_radius = 5.56;
 
 varying vec3 v_world;
 
