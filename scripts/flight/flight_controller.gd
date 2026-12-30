@@ -41,8 +41,14 @@ var flight_camera: Camera3D
 var cam_yaw: float = 3.10
 var cam_pitch: float = 0.135
 var cam_dist: float = 37.5
-var _pad_lighting_mode: int = 0 # 0=Golden-Hour Sunset, 1=Bright Morning, 2=Twilight Night Launch
-var _pad_light_boost: float = 1.0
+# Dynamic Time-of-Day & Atmospheric Pad Lighting Engine:
+#   0=Golden-Hour Sunset, 1=Blue-Hour Dusk, 2=Midnight Launch, 3=Back-Lit Sunrise, 4=Live Dynamic Solar Cycle!
+#   [L] cycles presets smoothly (1.4s cinematic blend); hold [K] anytime to scrub the living sun live across the sky!
+var _pad_lighting_mode: int = 0
+var _solar_phase: float = 0.72       # 0.0=Midnight, 0.28=Back-Lit Sunrise, 0.50=High Noon, 0.72=Golden Sunset, 0.758=Blue-Hour Dusk
+var _solar_phase_target: float = 0.72
+var _pad_light_boost: float = 0.65
+var _pad_use_spot_shadows: bool = false
 var _pad_look_lift: float = 1.6
 var _sky_cache_sun: Vector3 = Vector3.ZERO
 var _sky_cache_up: Vector3 = Vector3.ZERO
@@ -139,7 +145,7 @@ func _ready() -> void:
 	_setup_local_belt_field()
 
 	_sync_world_transforms(true)
-	_show_toast("On Terra Launchpad! [Z]/[Shift] Throttle, [SPACE] Launch, [L] Cycle Dynamic Lighting.")
+	_show_toast("On Terra Launchpad! [Z]/[Shift] Throttle, [SPACE] Launch, [L] Dynamic Lighting Modes, Hold [K] Live Sun Arc.")
 
 
 # the first picture in assets/textures/sky, whatever its file name
@@ -170,33 +176,44 @@ func _setup_lighting_and_sky() -> void:
 	sky.radiance_size = Sky.RADIANCE_SIZE_64
 	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	env.sky = sky
-	# Hangar-grade dynamic PBR reflections & directional sky fill (crisp sunlit highlights + deep cool shadows!)
+	# Hangar-grade high-contrast dynamic PBR reflections & sculpted directional shadows!
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	env.ambient_light_color = Color(0.18, 0.28, 0.48)
-	env.ambient_light_sky_contribution = 0.52
-	env.ambient_light_energy = 0.28
+	env.ambient_light_color = Color(0.08, 0.16, 0.36)
+	env.ambient_light_sky_contribution = 0.38
+	env.ambient_light_energy = 0.15
 	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.98
-	env.tonemap_white = 6.5
+	env.tonemap_exposure = 0.96
+	env.tonemap_white = 6.8
+
+	# Depth-based coastal golden-hour atmospheric aerial haze (auto-disables smoothly as rocket climbs to space!)
+	env.fog_enabled = true
+	env.fog_mode = Environment.FOG_MODE_DEPTH
+	env.fog_depth_begin = 42.0
+	env.fog_depth_end = 950.0
+	env.fog_depth_curve = 1.35
+	env.fog_density = 0.36
+	env.fog_light_color = Color(0.46, 0.30, 0.22)
+	env.fog_sky_affect = 0.0
 
 	var preset: int = GameState.quality_preset_index
 	env.glow_enabled = preset > 0
-	env.glow_hdr_threshold = 1.12
+	# Crisp 1.38 HDR bloom threshold: ONLY emissive stadium LEDs, red strobes, flame pit & plumes bloom (zero white-hull clipping!)
+	env.glow_hdr_threshold = 1.38
 	env.glow_hdr_scale = 1.55
-	env.glow_intensity = 0.44
-	env.glow_strength = 0.86
-	env.glow_bloom = 0.08
+	env.glow_intensity = 0.46
+	env.glow_strength = 0.88
+	env.glow_bloom = 0.07
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	env.set_glow_level(1, 0.34)
-	env.set_glow_level(2, 0.72)
-	env.set_glow_level(3, 0.78)
-	env.set_glow_level(4, 0.42)
-	env.set_glow_level(5, 0.18)
+	env.set_glow_level(1, 0.36)
+	env.set_glow_level(2, 0.74)
+	env.set_glow_level(3, 0.80)
+	env.set_glow_level(4, 0.45)
+	env.set_glow_level(5, 0.20)
 
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.15
-	env.adjustment_saturation = 1.10
+	env.adjustment_contrast = 1.18
+	env.adjustment_saturation = 1.12
 
 	if preset >= 2:
 		env.ssao_enabled = true
@@ -756,10 +773,21 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_M:
 				_toggle_map_view()
 			KEY_L:
-				_pad_lighting_mode = (_pad_lighting_mode + 1) % 3
+				_pad_lighting_mode = (_pad_lighting_mode + 1) % 5
 				SoundManager.play_sfx("click", -9.0)
-				var mode_names := ["Golden-Hour Sunset", "Bright Morning", "Twilight Night Launch"]
-				_show_toast("Dynamic Pad Lighting: %s [L]" % mode_names[_pad_lighting_mode])
+				const PHASE_PRESETS := [0.72, 0.758, 0.96, 0.28, 0.72]
+				var mode_names := [
+					"Golden-Hour Sunset",
+					"Blue-Hour Dusk",
+					"Midnight Stadium Launch",
+					"Back-Lit Golden Sunrise",
+					"Live Dynamic Day/Night Cycle",
+				]
+				if _pad_lighting_mode < 4:
+					_solar_phase_target = PHASE_PRESETS[_pad_lighting_mode]
+				if launch_tower != null:
+					launch_tower.refresh_reflection_probe()
+				_show_toast("Dynamic Lighting: %s ([L] Mode, Hold [K] Move Sun)" % mode_names[_pad_lighting_mode])
 			KEY_PERIOD:
 				_change_warp(1)
 			KEY_COMMA:
@@ -808,6 +836,21 @@ func _physics_process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_Q): roll += 1.0
 	if Input.is_key_pressed(KEY_E): roll -= 1.0
 	vessel.set_manual_control(pitch, yaw, roll)
+
+	# Continuous Dynamic Solar Progression: Live Cycle mode (mode 4), Hold [K] to scrub sun live, or smooth preset blend!
+	if Input.is_key_pressed(KEY_K):
+		_solar_phase = fposmod(_solar_phase + delta * 0.085, 1.0)
+		_solar_phase_target = _solar_phase
+	elif _pad_lighting_mode == 4:
+		_solar_phase = fposmod(_solar_phase + delta * 0.011, 1.0) # Full 90-second cinematic day/sunset/night/sunrise cycle!
+		_solar_phase_target = _solar_phase
+	else:
+		# Shortest circular arc smooth interpolation between lighting presets
+		var dphase := fposmod(_solar_phase_target - _solar_phase + 0.5, 1.0) - 0.5
+		if absf(dphase) > 0.0005:
+			_solar_phase = fposmod(_solar_phase + dphase * minf(delta * 3.2, 1.0), 1.0)
+		else:
+			_solar_phase = _solar_phase_target
 
 	# Safety auto-drop Time Warp inside atmosphere, near ground, or under thrust
 	var warp: float = WARP_LEVELS[warp_index]
@@ -874,7 +917,7 @@ func _physics_process(delta: float) -> void:
 
 	_sync_world_transforms(false)
 	if launch_tower != null and launchpad_node != null and launchpad_node.visible:
-		launch_tower.update_from_vessel(vessel, delta, _pad_light_boost)
+		launch_tower.update_from_vessel(vessel, delta, _pad_light_boost, _pad_use_spot_shadows)
 
 	if map_mode:
 		var m_orb: Dictionary = maneuver_planner.predicted_orb if maneuver_planner != null else {}
@@ -918,53 +961,44 @@ func _sync_world_transforms(force_patch: bool) -> void:
 		sun_dir = Vector3(1.0, 0.4, 0.3).normalized()
 	var orbital_lit_dir := (sun_dir + Vector3(0.0, 0.48, 0.15)).normalized()
 
-	# Dynamic Hangar-grade Pad Lighting on Terra (raking golden-hour sunset, bright morning, or dramatic twilight!)
-	# Smoothly transitions into true orbital Solis illumination as the rocket climbs out of Terra's atmosphere.
+	# Continuous Physically-Motivated Dynamic Solar Lighting Engine on Terra!
+	# _solar_phase in [0..1): 0.00=Midnight, 0.24=Golden Sunrise (right behind tower!), 0.50=High Noon, 0.72=Golden Sunset (left ocean!), 0.79=Blue-Hour Dusk
 	var is_terra_atmo := (dominant_body.id == "terra" and not map_mode)
 	var terra_atmo_k: float = 0.0
 	if is_terra_atmo:
 		terra_atmo_k = 1.0 - smoothstep(4500.0, 24000.0, vessel.current_altitude_agl)
 
-	var pad_sun_dir := Vector3(-0.83, 0.105, -0.55).normalized()
-	var pad_sun_col := Color(1.0, 0.70, 0.38)
-	var pad_sun_energy: float = 3.25
-	var pad_amb_col := Color(0.16, 0.26, 0.48)
-	var pad_amb_energy: float = 0.28
-	var pad_zenith := Color(0.020, 0.085, 0.28)
-	var pad_horizon := Color(0.84, 0.44, 0.20)
-	var pad_clouds: float = 0.68
-	var pad_sunset_glow: float = 1.0
-	var pad_sky_bright: float = 1.0
-	_pad_light_boost = 0.96
-	if _pad_lighting_mode == 1:
-		# Bright Coastal Morning
-		pad_sun_dir = Vector3(-0.54, 0.54, -0.64).normalized()
-		pad_sun_col = Color(1.0, 0.96, 0.88)
-		pad_sun_energy = 3.05
-		pad_amb_col = Color(0.30, 0.44, 0.68)
-		pad_amb_energy = 0.42
-		pad_zenith = Color(0.06, 0.24, 0.62)
-		pad_horizon = Color(0.54, 0.78, 0.96)
-		pad_clouds = 0.46
-		pad_sunset_glow = 0.0
-		pad_sky_bright = 1.05
-		_pad_light_boost = 0.28
-	elif _pad_lighting_mode == 2:
-		# Dramatic Twilight / Night Launch (deep midnight navy sky — stadium floodlights & flame trench dominate!)
-		pad_sun_dir = Vector3(-0.84, 0.015, -0.54).normalized()
-		pad_sun_col = Color(1.0, 0.40, 0.16)
-		pad_sun_energy = 0.32
-		pad_amb_col = Color(0.06, 0.10, 0.24)
-		pad_amb_energy = 0.16
-		pad_zenith = Color(0.008, 0.020, 0.072)
-		pad_horizon = Color(0.24, 0.13, 0.12)
-		pad_clouds = 0.35
-		pad_sunset_glow = 0.28
-		pad_sky_bright = 0.26
-		_pad_light_boost = 1.28
+	# Smooth continuous 3D solar arc sweeping from East (+X sunrise behind tower) -> Zenith -> West (-X coastal sunset over ocean)
+	var sun_ang := (_solar_phase - 0.5) * TAU # 0 at Noon, +PI/2 at Sunset (-X), -PI/2 at Sunrise (+X), +-PI at Midnight
+	var sun_elev_sin := cos(sun_ang)
+	var pad_sun_dir := Vector3(-sin(sun_ang) * 0.88, sun_elev_sin * 0.68, -0.52 - 0.14 * absf(sin(sun_ang))).normalized()
+
+	# Physically blended atmospheric light curves driven continuously by solar elevation!
+	var pad_day_k := smoothstep(-0.08, 0.24, sun_elev_sin)         # 0 at night -> 1 in full day
+	var pad_golden_k := smoothstep(-0.14, 0.04, sun_elev_sin) * (1.0 - smoothstep(0.18, 0.52, sun_elev_sin))
+	var pad_twilight_k := smoothstep(-0.34, -0.06, sun_elev_sin) * (1.0 - smoothstep(0.02, 0.22, sun_elev_sin))
+	var pad_night_k := 1.0 - smoothstep(-0.12, 0.14, sun_elev_sin) # 1 at night -> 0 in daylight
+
+	var pad_sun_col := Color(1.0, 0.96, 0.88).lerp(Color(1.0, 0.64, 0.26), pad_golden_k * 0.94).lerp(Color(1.0, 0.34, 0.12), pad_twilight_k * 0.65)
+	var pad_sun_energy: float = lerpf(0.05, 3.65, pad_day_k) + pad_golden_k * 0.45
+	# Deep Hangar-grade high-contrast shadow ambient (rich cool cobalt shadows so warm key sunlight & stadium spots sculpt 3D depth!)
+	var pad_amb_col := Color(0.035, 0.065, 0.16).lerp(Color(0.09, 0.17, 0.38), pad_golden_k).lerp(Color(0.24, 0.38, 0.64), pad_day_k * (1.0 - pad_golden_k))
+	var pad_amb_energy: float = 0.065 + 0.085 * pad_golden_k + 0.22 * pad_day_k * (1.0 - pad_golden_k * 0.72)
+	var pad_zenith := Color(0.005, 0.012, 0.042).lerp(Color(0.018, 0.075, 0.26), pad_golden_k).lerp(Color(0.055, 0.22, 0.60), pad_day_k * (1.0 - pad_golden_k * 0.85))
+	var pad_horizon := Color(0.03, 0.05, 0.11).lerp(Color(0.88, 0.42, 0.16), pad_golden_k).lerp(Color(0.52, 0.76, 0.96), pad_day_k * (1.0 - pad_golden_k * 0.92))
+	var pad_clouds: float = lerpf(0.32, 0.68, clampf(pad_golden_k + pad_day_k * 0.6, 0.0, 1.0))
+	var pad_sunset_glow: float = clampf(pad_golden_k * 1.05 + pad_twilight_k * 0.55, 0.0, 1.0)
+	var pad_sky_bright: float = clampf(0.14 + 0.86 * smoothstep(-0.22, 0.14, sun_elev_sin), 0.14, 1.08)
+	# Stadium floodlights stay subtle during Golden-Hour so real raking sun shadows sculpt the rocket,
+	# then ramp up dramatically at Blue-Hour Dusk & Midnight Launch!
+	_pad_light_boost = clampf(0.18 + 0.44 * pad_golden_k + 0.98 * pad_night_k, 0.18, 1.18)
 
 	var lit_dir := orbital_lit_dir.lerp(pad_sun_dir, terra_atmo_k).normalized()
 	var sun_up := Vector3.UP if absf(lit_dir.y) < 0.96 else Vector3.RIGHT
+	# Smart zero-waste shadow handoff: Sun casts 4-split shadows when above horizon; Twin Stadium Spotlights cast shadows at Dusk/Night!
+	var sun_above := (sun_elev_sin > 0.02)
+	sun_light.shadow_enabled = (not is_terra_atmo) or (terra_atmo_k < 0.5) or sun_above
+	_pad_use_spot_shadows = is_terra_atmo and (terra_atmo_k >= 0.5) and (not sun_above)
 	sun_light.look_at_from_position(vessel.position + lit_dir * 60.0, vessel.position, sun_up)
 
 	# Position all planets relative to Floating Origin
@@ -1038,8 +1072,8 @@ func _sync_world_transforms(force_patch: bool) -> void:
 	var eff_dim_p: float = 0.45 if map_mode else 1.0
 	var sky_vec := Vector4(eff_atmo_p, eff_clouds_p, eff_sunset_p, eff_bright_p)
 	var sky_changed: bool = force_patch \
-		or _sky_cache_sun.distance_squared_to(lit_dir) > 1e-5 \
-		or _sky_cache_up.distance_squared_to(planet_up) > 1e-5 \
+		or _sky_cache_sun.distance_squared_to(lit_dir) > 4e-4 \
+		or _sky_cache_up.distance_squared_to(planet_up) > 1e-4 \
 		or absf(_sky_cache_zen.r - zen_col.r) + absf(_sky_cache_zen.g - zen_col.g) + absf(_sky_cache_zen.b - zen_col.b) > 0.004 \
 		or absf(_sky_cache_hor.r - hor_col.r) + absf(_sky_cache_hor.g - hor_col.g) + absf(_sky_cache_hor.b - hor_col.b) > 0.004 \
 		or _sky_cache_params.distance_squared_to(sky_vec) > 1e-4 \
@@ -1061,12 +1095,20 @@ func _sync_world_transforms(force_patch: bool) -> void:
 		sky_mat.set_shader_parameter("sky_brightness", eff_bright_p)
 		sky_mat.set_shader_parameter("space_dim", eff_dim_p)
 
-	# Dynamic high-contrast Hangar-grade launchpad lighting -> seamless orbital lighting & planetshine bounce!
+	# Dynamic high-contrast Hangar-grade launchpad lighting, aerial coastal haze -> seamless orbital lighting & planetshine!
 	if not hide_worlds_for_transit:
 		if world_env != null and world_env.environment != null:
-			var base_amb_e := lerpf(0.032, 0.36, atmo_blend)
-			world_env.environment.ambient_light_energy = lerpf(base_amb_e, pad_amb_energy, terra_atmo_k)
-			world_env.environment.ambient_light_color = Color(0.20, 0.32, 0.52).lerp(pad_amb_col, terra_atmo_k)
+			var env_live := world_env.environment
+			var base_amb_e := lerpf(0.032, 0.34, atmo_blend)
+			env_live.ambient_light_energy = lerpf(base_amb_e, pad_amb_energy, terra_atmo_k)
+			env_live.ambient_light_color = Color(0.16, 0.28, 0.50).lerp(pad_amb_col, terra_atmo_k)
+			# Dynamic atmospheric depth haze on Terra surface (golden peach at sunset, deep sapphire at night, disabled in space!)
+			var haze_k := terra_atmo_k * (1.0 - smoothstep(1200.0, 6500.0, vessel.current_altitude_agl))
+			env_live.fog_enabled = haze_k > 0.02 and not map_mode
+			if env_live.fog_enabled:
+				var fog_col := Color(0.035, 0.055, 0.12).lerp(Color(0.56, 0.34, 0.20), pad_golden_k).lerp(Color(0.46, 0.66, 0.88), pad_day_k * (1.0 - pad_golden_k))
+				env_live.fog_light_color = fog_col
+				env_live.fog_density = (0.34 + 0.14 * pad_golden_k + 0.08 * pad_night_k) * haze_k
 		if sun_light != null:
 			var base_sun_e := lerpf(2.15, 2.05, atmo_blend)
 			sun_light.light_energy = lerpf(base_sun_e, pad_sun_energy, terra_atmo_k)

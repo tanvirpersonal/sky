@@ -16,13 +16,18 @@ var _arms: Array[Dictionary] = []  # { node, name, axis, deploy_rot, stow_rot, s
 var _vent_particles: Array[CPUParticles3D] = []
 var _retracted: bool = false
 
-# Dynamic Pad Lighting Rig (Hangar-Grade Atmospheric Contrast)
+# Dynamic Pad Lighting Rig (Hangar-Grade Shadow-Casting Atmospheric Contrast & Live Ignition Inferno)
 var _lights_root: Node3D
 var _flood_spots: Array[SpotLight3D] = []
 var _tower_omnis: Array[OmniLight3D] = []
 var _blast_ember_light: OmniLight3D
+var _nozzle_uplight: OmniLight3D
+var _ignition_inferno_light: OmniLight3D
+var _faa_strobe_lights: Array[OmniLight3D] = []
 var _apron_bounce_light: OmniLight3D
-var _flood_beams: Array[MeshInstance3D] = []
+var _flood_glows: Array[MeshInstance3D] = []
+var _flood_shafts: Array[MeshInstance3D] = []
+var _pad_probe: ReflectionProbe
 var _base_energies: Dictionary = {}
 var _time_acc: float = 0.0
 
@@ -424,16 +429,36 @@ func _setup_cryo_vents() -> void:
 		_vent_particles.append(cp)
 
 
-## Hangar-Grade Dynamic Forward+ Pad Lighting Rig (stadium floodlights, crisp LED lens glow halos,
-## glowing blast tunnel ember, doorway architectural lights & tungsten gantry work pools — zero shadow overhead!).
+## Hangar-Grade Dynamic Forward+ Pad Lighting Rig:
+##   - Real-time shadow-casting stadium floodlight SpotLight3Ds with Orange/Teal rim sculpting
+##   - Ultra-soft Fresnel-feathered volumetric stadium air-haze beams + photographic LED starburst glows
+##   - Living multi-octave flickering flame-trench ember + under-nozzle crimson uplight
+##   - 95m dynamic Engine Ignition Inferno OmniLight3D tracking rocket liftoff!
+##   - Pulsing Red FAA aircraft strobe OmniLight3Ds + local Pad ReflectionProbe (UPDATE_ONCE)
 func _setup_dynamic_pad_lights() -> void:
 	_lights_root = Node3D.new()
 	_lights_root.name = "DynamicPadLightingRig"
 	add_child(_lights_root)
 
 	var preset: int = GameState.quality_preset_index
+	if preset >= 1 and get_viewport() != null:
+		get_viewport().positional_shadow_atlas_size = [512, 1024, 2048, 2048][preset]
 
-	# Soft radial photographic lens-starburst glow texture for the 4x2 stadium floodlight fixtures (no harsh cones!)
+	# Local Pad ReflectionProbe (like VAB HighBayReflectionProbe — makes metallic rocket hull & cryo pipes reflect tower & lights!)
+	if preset >= 2:
+		_pad_probe = ReflectionProbe.new()
+		_pad_probe.name = "LaunchpadReflectionProbe"
+		_pad_probe.update_mode = ReflectionProbe.UPDATE_ONCE
+		_pad_probe.box_projection = true
+		_pad_probe.interior = false
+		_pad_probe.size = Vector3(62.0, 44.0, 56.0)
+		_pad_probe.position = Vector3(0.0, 18.0, 0.0)
+		_pad_probe.intensity = 0.85
+		_pad_probe.max_distance = 75.0
+		_pad_probe.ambient_mode = ReflectionProbe.AMBIENT_ENVIRONMENT
+		_lights_root.add_child(_pad_probe)
+
+	# Soft radial photographic lens-starburst glow texture for the 4x2 stadium floodlight fixtures
 	var g_img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
 	for gy in 64:
 		for gx in 64:
@@ -441,18 +466,26 @@ func _setup_dynamic_pad_lights() -> void:
 			var dy := (float(gy) - 31.5) / 31.5
 			var r := sqrt(dx * dx + dy * dy)
 			var halo := pow(clampf(1.0 - r, 0.0, 1.0), 2.8)
-			# Subtle 4-point photographic lens starburst spikes around bright stadium banks
 			var spike := exp(-absf(dx) * 14.0) * exp(-absf(dy) * 3.0) + exp(-absf(dy) * 14.0) * exp(-absf(dx) * 3.0)
 			var a := clampf(halo * 0.72 + spike * 0.28 * clampf(1.0 - r, 0.0, 1.0), 0.0, 1.0)
 			g_img.set_pixel(gx, gy, Color(1.0, 0.98, 0.92, a))
 	var glow_tex := ImageTexture.create_from_image(g_img)
 
-	# 1. Twin Flanking Stadium Floodlight SpotLight3Ds matching the 2 hero masts:
-	# Blender heads: (-18.6, -2.6, 18.25) -> Godot (-18.1, 18.25, +2.8)
-	# and (+19.8, -0.8, 16.65) -> Godot (+19.3, 16.65, +1.0)
+	var sh_shaft := load("res://assets/shaders/volumetric_pad_shaft.gdshader") as Shader
+
+	# 1. Twin Flanking Stadium Floodlight SpotLight3Ds WITH SMART SHADOW HANDOFF!
+	# Asymmetric 1.6:1 warm-white key (left) vs cool steel-blue rim (right) sculpts rich 3D cylinder shading (zero flat wash!)
 	var flood_specs := [
-		{"pos": Vector3(-18.1, 18.4, 8.6), "head": Vector3(-18.1, 18.25, 2.8), "target": Vector3( 0.5, 9.5, 2.6), "energy": 14.5, "col": Color(0.98, 0.96, 0.92)},
-		{"pos": Vector3( 19.3, 16.8, 8.6), "head": Vector3( 19.3, 16.65, 1.0), "target": Vector3(-0.5, 9.5, 2.6), "energy": 13.5, "col": Color(0.96, 0.97, 1.00)},
+		{
+			"pos": Vector3(-18.1, 18.4, 7.6), "head": Vector3(-18.1, 18.25, 2.8),
+			"target": Vector3( 1.2, 10.6, 0.8), "energy": 11.2, "col": Color(1.00, 0.93, 0.82),
+			"beam_col": Color(1.00, 0.92, 0.80, 1.0), "beam_len": 25.0,
+		},
+		{
+			"pos": Vector3( 19.3, 16.8, 7.6), "head": Vector3( 19.3, 16.65, 1.0),
+			"target": Vector3(-1.2, 10.6, 0.8), "energy": 7.4, "col": Color(0.76, 0.89, 1.00),
+			"beam_col": Color(0.78, 0.90, 1.00, 1.0), "beam_len": 25.0,
+		},
 	]
 
 	for fs in flood_specs:
@@ -463,17 +496,20 @@ func _setup_dynamic_pad_lights() -> void:
 			var sp := SpotLight3D.new()
 			sp.light_color = fs["col"]
 			sp.light_energy = float(fs["energy"])
-			sp.spot_range = 76.0
-			sp.spot_attenuation = 0.68
-			sp.spot_angle = 48.0
-			sp.spot_angle_attenuation = 0.85
-			sp.shadow_enabled = false # Fast clustered Forward+ dynamic fill (zero extra shadow maps!)
+			sp.spot_range = 78.0
+			sp.spot_attenuation = 0.78
+			sp.spot_angle = 38.0
+			sp.spot_angle_attenuation = 1.12
+			sp.shadow_enabled = false # Toggled dynamically in update_from_vessel() via smart sun->stadium shadow handoff!
+			sp.shadow_bias = 0.055
+			sp.shadow_normal_bias = 1.65
+			sp.shadow_blur = 1.5
 			_lights_root.add_child(sp)
 			sp.look_at_from_position(pos, tgt, Vector3.UP)
 			_flood_spots.append(sp)
 			_base_energies[sp] = sp.light_energy
 
-		# Subtle additive radial starburst lens glow right at each 4x2 stadium floodlight head!
+		# Subtle additive radial starburst lens glow right at each 4x2 stadium floodlight head
 		var qm := QuadMesh.new()
 		qm.size = Vector2(5.4, 5.4)
 		var gmat := StandardMaterial3D.new()
@@ -484,7 +520,6 @@ func _setup_dynamic_pad_lights() -> void:
 		gmat.albedo_texture = glow_tex
 		gmat.albedo_color = Color(1.0, 0.96, 0.88, 0.55)
 		gmat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
-		gmat.no_depth_test = false
 		var bmi := MeshInstance3D.new()
 		bmi.name = "FloodlightHeadGlow"
 		bmi.mesh = qm
@@ -492,22 +527,63 @@ func _setup_dynamic_pad_lights() -> void:
 		bmi.position = head
 		bmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		_lights_root.add_child(bmi)
-		_flood_beams.append(bmi)
+		_flood_glows.append(bmi)
 
-	# 2. Warm Glowing Under-Pad Blast Flame-Trench OmniLight3D (casts rich red-orange ember light onto rocket nozzles!)
+		# Fresnel-feathered, mist-animated volumetric stadium air-haze beam (soft, short, zero hard X-crossing!)
+		if sh_shaft != null and preset >= 1:
+			var blen: float = float(fs["beam_len"])
+			var cm := CylinderMesh.new()
+			cm.top_radius = 0.72
+			cm.bottom_radius = 5.4
+			cm.height = blen
+			cm.radial_segments = 24
+			cm.rings = 1
+			cm.cap_top = false
+			cm.cap_bottom = false
+			var smat := ShaderMaterial.new()
+			smat.shader = sh_shaft
+			smat.set_shader_parameter("beam_color", fs["beam_col"])
+			smat.set_shader_parameter("strength", 0.065)
+			var smi := MeshInstance3D.new()
+			smi.name = "VolumetricFloodShaft"
+			smi.mesh = cm
+			smi.material_override = smat
+			smi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var dir := (tgt - head).normalized()
+			var mid := head + dir * (blen * 0.5)
+			var up_y := -dir # top_radius (+Y) at floodlight head -> fans cleanly toward target (-Y)
+			var ref := Vector3.UP if absf(up_y.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
+			var right := up_y.cross(ref).normalized()
+			var fwd := right.cross(up_y).normalized()
+			smi.transform = Transform3D(Basis(right, up_y, fwd), mid)
+			_lights_root.add_child(smi)
+			_flood_shafts.append(smi)
+
+	# 2. Living Multi-Octave Flickering Under-Pad Blast Flame-Trench + Under-Nozzle Crimson Uplight!
 	if preset >= 1:
-		_blast_ember_light = _add_omni(Vector3(0.0, 1.90, 1.4), Color(1.0, 0.22, 0.03), 10.5, 16.5, 1.05)
+		_blast_ember_light = _add_omni(Vector3(0.0, 1.95, 1.5), Color(1.0, 0.20, 0.025), 11.5, 17.5, 1.05)
+		_nozzle_uplight = _add_omni(Vector3(0.0, 4.45, 0.2), Color(1.0, 0.26, 0.03), 6.2, 11.5, 1.15)
+		# Dedicated 95m Engine Ignition Inferno OmniLight3D (0 energy while idle, explodes bright orange-gold on liftoff!)
+		_ignition_inferno_light = _add_omni(Vector3(0.0, 4.8, 0.0), Color(1.0, 0.62, 0.22), 0.0, 95.0, 0.72)
 
-	# 3. Warm Industrial Tungsten Gantry Work Lights, Blockhouse Doorway Strips & Forecourt Amber Glow (High/Ultra)
+	# 3. Warm Industrial Tungsten Gantry Pools, Blockhouse Doorways, Forecourt Amber & Pulsing Red FAA Strobes!
 	if preset >= 2:
-		_tower_omnis.append(_add_omni(Vector3( 8.2, 11.2, -0.3), Color(1.0, 0.82, 0.54), 4.4, 24.0, 1.15))
-		_tower_omnis.append(_add_omni(Vector3( 8.2, 19.0, -0.3), Color(1.0, 0.84, 0.58), 4.2, 24.0, 1.15))
-		# Warm ember uplight right inside the rocket hold-down ring so red-orange glow licks the lower engine bells!
-		_tower_omnis.append(_add_omni(Vector3( 0.0, 4.35,  0.0), Color(1.0, 0.25, 0.03), 5.6, 10.5, 1.15))
-		# Crisp warm-white architectural doorway lights illuminating the Right Blast Blockhouse & Left Shelter fronts!
-		_tower_omnis.append(_add_omni(Vector3( 19.2, 3.8, 7.6), Color(1.0, 0.92, 0.78), 3.6, 14.5, 1.10))
-		_tower_omnis.append(_add_omni(Vector3(-19.7, 3.0, 9.2), Color(1.0, 0.90, 0.74), 2.6, 12.5, 1.15))
-		_apron_bounce_light = _add_omni(Vector3(0.0, 2.8, 11.6), Color(1.0, 0.62, 0.24), 3.4, 26.0, 1.10)
+		_tower_omnis.append(_add_omni(Vector3( 8.2, 10.6, -0.3), Color(1.0, 0.78, 0.44), 4.8, 22.0, 1.18))
+		_tower_omnis.append(_add_omni(Vector3( 8.2, 18.8, -0.3), Color(1.0, 0.80, 0.48), 4.6, 22.0, 1.18))
+		# Crisp warm-white architectural doorway lights illuminating the Right Blast Blockhouse & Left Shelter fronts
+		_tower_omnis.append(_add_omni(Vector3( 19.2, 3.8, 7.6), Color(1.0, 0.90, 0.72), 3.8, 15.0, 1.10))
+		_tower_omnis.append(_add_omni(Vector3(-19.7, 3.0, 9.2), Color(1.0, 0.88, 0.68), 2.8, 13.0, 1.15))
+		_apron_bounce_light = _add_omni(Vector3(0.0, 2.8, 11.6), Color(1.0, 0.54, 0.16), 3.6, 25.0, 1.12)
+		# Real-time pulsing Red FAA Aircraft Strobe OmniLight3Ds atop Tower Spire & Hero Mast Tops!
+		_faa_strobe_lights.append(_add_omni(Vector3(  8.6, 30.6, -0.6), Color(1.0, 0.08, 0.03), 5.5, 16.0, 1.25))
+		_faa_strobe_lights.append(_add_omni(Vector3(-18.6, 22.2,  2.6), Color(1.0, 0.08, 0.03), 3.8, 12.0, 1.25))
+		_faa_strobe_lights.append(_add_omni(Vector3( 19.8, 20.2,  0.8), Color(1.0, 0.08, 0.03), 3.8, 12.0, 1.25))
+
+
+func refresh_reflection_probe() -> void:
+	if _pad_probe != null and is_instance_valid(_pad_probe):
+		# Re-triggers a single clean UPDATE_ONCE bake when dynamic lighting mode changes!
+		_pad_probe.update_mode = ReflectionProbe.UPDATE_ONCE
 
 
 func _add_omni(pos: Vector3, col: Color, energy: float, rng: float, atten: float = 1.25) -> OmniLight3D:
@@ -523,7 +599,7 @@ func _add_omni(pos: Vector3, col: Color, energy: float, rng: float, atten: float
 	return l
 
 
-func update_from_vessel(vessel: RocketVessel, delta: float, light_boost: float = 1.0) -> void:
+func update_from_vessel(vessel: RocketVessel, delta: float, light_boost: float = 1.0, use_spot_shadows: bool = false) -> void:
 	if vessel == null:
 		return
 	_time_acc += delta
@@ -554,27 +630,67 @@ func update_from_vessel(vessel: RocketVessel, delta: float, light_boost: float =
 				else:
 					an.rotation.y = cur
 
-	# Dynamically modulate pad lighting rig: flares on ignition, fades to zero GPU cost above 300m altitude!
+	# Dynamically modulate entire pad lighting rig every frame:
+	# - Stadium floodlights + volumetric shafts respond smoothly to solar elevation / night factor
+	# - Pulsing Red FAA strobes flash rhythmically atop tower spire & hero masts
+	# - Flame trench breathes organically and ERUPTS into a 95m flickering Ignition Inferno tracking liftoff!
+	# - Everything auto-disables cleanly above 320m altitude (zero orbital GPU cost!)
 	if _lights_root != null:
 		var alt_fade := 1.0 - smoothstep(140.0, 320.0, vessel.current_altitude_agl)
 		_lights_root.visible = alt_fade > 0.01
 		if _lights_root.visible:
 			var k := alt_fade * light_boost
+			var preset: int = GameState.quality_preset_index
+			# Smart shadow handoff: at Dusk/Night sun shadows turn OFF and BOTH stadium spotlights cast real cross-shadows!
+			var want_spot_shadows := (preset >= 2 and use_spot_shadows and k > 0.35)
 			for sp in _flood_spots:
 				if is_instance_valid(sp):
-					sp.light_energy = float(_base_energies.get(sp, 9.0)) * k
+					sp.light_energy = float(_base_energies.get(sp, 10.0)) * k
+					sp.shadow_enabled = want_spot_shadows
 			for to in _tower_omnis:
 				if is_instance_valid(to):
-					to.light_energy = float(_base_energies.get(to, 3.5)) * k
+					to.light_energy = float(_base_energies.get(to, 4.2)) * clampf(k * 0.95 + 0.15 * alt_fade, 0.0, 1.6)
 			if is_instance_valid(_apron_bounce_light):
-				_apron_bounce_light.light_energy = float(_base_energies.get(_apron_bounce_light, 2.4)) * k
+				_apron_bounce_light.light_energy = float(_base_energies.get(_apron_bounce_light, 3.6)) * k
+
+			# Rhythmic FAA aircraft red strobe pulse synced to LP_WarningRed (2.8 rad/s)
+			var strobe_wave := pow(maxf(0.0, sin(_time_acc * 2.8)), 4.0)
+			for st in _faa_strobe_lights:
+				if is_instance_valid(st):
+					st.light_energy = float(_base_energies.get(st, 4.0)) * (0.12 + 0.88 * strobe_wave) * clampf(k * 0.85 + 0.25, 0.0, 1.6) * alt_fade
+
+			# Living multi-octave thermal ember flicker in blast pit + massive real-time Engine Ignition Inferno!
+			var ember_flicker := 0.86 + 0.12 * sin(_time_acc * 3.7) + 0.06 * sin(_time_acc * 8.9) + 0.04 * sin(_time_acc * 15.3)
+			var thrust_norm := clampf(vessel.active_thrust_kn / 380.0, 0.0, 1.4)
+			var roar_flicker := 0.84 + 0.14 * sin(_time_acc * 23.0) + 0.10 * cos(_time_acc * 37.0)
 			if is_instance_valid(_blast_ember_light):
-				var pulse := 0.88 + 0.14 * sin(_time_acc * 3.1) + 0.06 * sin(_time_acc * 7.3)
-				var thrust_flare := clampf(vessel.active_thrust_kn / 260.0, 0.0, 1.0) * 14.0
-				_blast_ember_light.light_energy = (float(_base_energies.get(_blast_ember_light, 4.2)) * pulse + thrust_flare) * alt_fade
-				_blast_ember_light.light_color = Color(1.0, 0.34, 0.06).lerp(Color(1.0, 0.68, 0.24), clampf(thrust_flare / 10.0, 0.0, 1.0))
-			for bmi in _flood_beams:
+				var flare := thrust_norm * 16.0 * roar_flicker
+				_blast_ember_light.light_energy = (float(_base_energies.get(_blast_ember_light, 11.5)) * ember_flicker + flare) * alt_fade
+				_blast_ember_light.light_color = Color(1.0, 0.20, 0.025).lerp(Color(1.0, 0.62, 0.20), clampf(thrust_norm * 0.85, 0.0, 1.0))
+			if is_instance_valid(_nozzle_uplight):
+				_nozzle_uplight.light_energy = (float(_base_energies.get(_nozzle_uplight, 6.2)) * ember_flicker + thrust_norm * 9.0 * roar_flicker) * alt_fade
+				_nozzle_uplight.light_color = Color(1.0, 0.26, 0.03).lerp(Color(1.0, 0.66, 0.24), clampf(thrust_norm * 0.75, 0.0, 1.0))
+			if is_instance_valid(_ignition_inferno_light):
+				if thrust_norm > 0.02:
+					# Positioned slightly below rocket nozzle bells so rich golden-orange rocket fire sweeps the pad & hull without clipping!
+					var nozzle_y := clampf(vessel.current_altitude_agl - 2.6, 2.2, 105.0)
+					_ignition_inferno_light.position = Vector3(0.0, nozzle_y, 1.2)
+					_ignition_inferno_light.light_energy = 24.0 * thrust_norm * roar_flicker * alt_fade
+					_ignition_inferno_light.light_color = Color(1.0, 0.50, 0.14).lerp(Color(1.0, 0.72, 0.34), clampf(thrust_norm * 0.50, 0.0, 1.0))
+				else:
+					_ignition_inferno_light.light_energy = 0.0
+
+			# Photographic starburst lens glow + Fresnel-feathered volumetric stadium air-haze shafts!
+			for bmi in _flood_glows:
 				if is_instance_valid(bmi):
 					var gm := bmi.material_override as StandardMaterial3D
 					if gm != null:
-						gm.albedo_color = Color(1.0, 0.96, 0.88, clampf(0.45 * k, 0.0, 0.85))
+						gm.albedo_color = Color(1.0, 0.96, 0.88, clampf(0.46 * k, 0.0, 0.90))
+			for smi in _flood_shafts:
+				if is_instance_valid(smi):
+					var shaft_s := clampf(0.095 * pow(maxf(k, 0.0), 1.35), 0.0, 0.18)
+					smi.visible = shaft_s > 0.01
+					if smi.visible:
+						var sm := smi.material_override as ShaderMaterial
+						if sm != null:
+							sm.set_shader_parameter("strength", shaft_s)
