@@ -10,6 +10,7 @@ extends Node3D
 
 const Hud := preload("res://scripts/ui/hud_widgets.gd")
 const KSPPhysics := preload("res://scripts/flight/ksp_physics.gd")
+const WaterFXScript := preload("res://scripts/fx/water_fx.gd")
 const LAUNCHPAD_GLB: String = "res://assets/models/env/env_launchpad.glb"
 const WARP_LEVELS: Array[float] = [1.0, 2.0, 5.0, 15.0, 50.0, 200.0, 1000.0, 2500.0, 10000.0, 50000.0, 200000.0]
 
@@ -19,6 +20,7 @@ var vessel: RocketVessel
 var launchpad_node: Node3D
 var launch_tower: LaunchTowerController
 var fx_world_root: Node3D
+var water_fx: Node3D
 var debris_root: Node3D
 var map_view: MapView
 var maneuver_planner: CanvasLayer
@@ -256,6 +258,10 @@ func _setup_world_nodes() -> void:
 	fx_world_root.name = "FXWorldRoot"
 	add_child(fx_world_root)
 
+	water_fx = WaterFXScript.new()
+	fx_world_root.add_child(water_fx)
+	water_fx.setup()
+
 	debris_root = Node3D.new()
 	debris_root.name = "DebrisRoot"
 	add_child(debris_root)
@@ -310,6 +316,10 @@ func _setup_vessel() -> void:
 	vessel.landed_safely.connect(_on_landed_safely)
 	vessel.vessel_crashed.connect(_on_vessel_crashed)
 	vessel.status_message.connect(_show_toast)
+	vessel.ocean_splashed.connect(func(wpos: Vector3, rup: Vector3, spd: float, hrad: float):
+		if water_fx != null:
+			water_fx.trigger_splashdown(wpos, rup, spd, hrad)
+	)
 
 
 func _setup_map_view() -> void:
@@ -1119,6 +1129,35 @@ func _sync_world_transforms(force_patch: bool) -> void:
 		sky_mat.set_shader_parameter("sky_brightness", eff_bright_p)
 		sky_mat.set_shader_parameter("space_dim", eff_dim_p)
 
+	# Synchronize animated 3D Gerstner Ocean waves, Fresnel sky reflections, expanding splash ripples & WaterFX spray!
+	if dominant_body != null and dominant_body.has_ocean and not dominant_body.is_star and not map_mode:
+		var dom_pr: PlanetRenderer = planet_renderers.get(dominant_body.id, null)
+		if dom_pr != null:
+			var ship_rel_ocean := OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.pos_d, dominant_body.pos_d))
+			var ocean_sun_col: Color = sun_light.light_color if sun_light != null else Color(1.0, 0.94, 0.84)
+			dom_pr.update_ocean_state(
+				vessel.ocean_time, zen_col, hor_col, ocean_sun_col,
+				ship_rel_ocean, vessel.hull_water_radius_m, vessel.water_submerged_frac, vessel.water_speed,
+				vessel.splash_planet_pos, vessel.splash_age, vessel.splash_amp
+			)
+		if water_fx != null:
+			var sea_up := planet_up
+			var pad_off := RocketVessel.launchpad_deck_offset(dominant_body, sea_up)
+			var near_sea := KSPPhysics.is_ocean_surface(dominant_body, sea_up, pad_off) and vessel.current_altitude_agl < 38.0
+			var eng_blast := 0.0
+			if near_sea and vessel.active_thrust_kn > 5.0:
+				var alt_fade := 1.0 - smoothstep(4.0, 36.0, maxf(vessel.current_altitude_agl, 0.0))
+				eng_blast = clampf(vessel.active_thrust_kn / maxf(vessel.max_available_thrust_kn, 60.0), 0.25, 1.0) * alt_fade
+			var sea_surf_d := OrbitalMath.add64(dominant_body.pos_d, OrbitalMath.v64(
+				sea_up.x * (dominant_body.radius + vessel.current_wave_height),
+				sea_up.y * (dominant_body.radius + vessel.current_wave_height),
+				sea_up.z * (dominant_body.radius + vessel.current_wave_height)
+			))
+			var sea_world := OrbitalMath.to_vec3(OrbitalMath.sub64(sea_surf_d, origin_d))
+			water_fx.update_water_fx(sea_world, sea_up, vessel.hull_water_radius_m, vessel.water_submerged_frac if near_sea else 0.0, vessel.water_speed, eng_blast)
+	elif water_fx != null:
+		water_fx.update_water_fx(Vector3.ZERO, Vector3.UP, 2.0, 0.0, 0.0, 0.0)
+
 	# Dynamic high-contrast Hangar-grade launchpad lighting, aerial coastal haze -> seamless orbital lighting & planetshine!
 	if not hide_worlds_for_transit:
 		if world_env != null and world_env.environment != null:
@@ -1239,12 +1278,13 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	var hot: String = "  OVERHEAT!" if vessel.current_skin_temp_k / maxf(vessel.max_skin_temp_k, 100.0) >= 0.625 else ""
 	var gload_tag: String = "  G-LOC!" if vessel.crew_g_loc else ("  HIGH-G!" if vessel.crew_g_warn else "")
 	var aero_tag: String = ("  •  M%.2f  Q%.1f" % [vessel.current_mach, vessel.current_dyn_pressure_kpa]) if (vessel.current_dyn_pressure_kpa > 0.15 or vessel.current_mach > 0.15) else ""
+	var wave_tag: String = ("  •  WAVE %+.1fm" % vessel.current_wave_height) if (vessel.is_splashed or vessel.water_submerged_frac > 0.05) else ""
 	var ec_pct: int = int(round(100.0 * vessel.electric_charge / maxf(vessel.max_electric_charge, 1.0)))
 	var ec_tag: String = "  •  EC %d%%%s" % [ec_pct, " (ECL)" if vessel.in_eclipse else ""]
 	var mp_tag: String = ("  •  MP %.0f" % vessel.monopropellant) if vessel.has_rcs else ""
 	var abl_tag: String = ("  •  ABL %.0f" % vessel.ablator_remaining) if vessel.max_ablator > 0.0 and vessel.reentry_heat > 0.08 else ""
 	vessel_stats_lbl.text = "Δv %.0f m/s" % vessel.remaining_dv
-	detail_lbl.text = "TWR %.2f  •  %.1f t%s%s%s%s%s%s" % [twr_now, vessel.total_mass, aero_tag, ec_tag, mp_tag, abl_tag, gload_tag, hot]
+	detail_lbl.text = "TWR %.2f  •  %.1f t%s%s%s%s%s%s%s" % [twr_now, vessel.total_mass, aero_tag, wave_tag, ec_tag, mp_tag, abl_tag, gload_tag, hot]
 	detail_lbl.modulate = Color(1.6, 0.55, 0.45) if (hot != "" or vessel.crew_g_loc) else (Color(1.25, 0.92, 0.48) if vessel.crew_g_warn else Color.WHITE)
 
 	# Update Navball attitude & vector markers (tracks active Surface or Orbit velocity frame!)

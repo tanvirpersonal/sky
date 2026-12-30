@@ -2,6 +2,7 @@ class_name RocketVessel
 extends Node3D
 
 const KSPPhysics := preload("res://scripts/flight/ksp_physics.gd")
+const OceanPhysics := preload("res://scripts/flight/ocean_physics.gd")
 
 ## Full 6-DOF KSP-style Rocket Vessel simulation with:
 ##   - Blender 3D modular parts + real stage decoupling into tumbling DebrisStages
@@ -14,6 +15,7 @@ signal stage_fired(stage_num: int, summary: String)
 signal landed_safely(body: CelestialBody, impact_speed: float)
 signal vessel_crashed(body: CelestialBody, impact_speed: float)
 signal status_message(msg: String)
+signal ocean_splashed(world_pos: Vector3, radial_up: Vector3, impact_speed: float, hull_radius_m: float)
 
 enum VesselState { LANDED, FLYING, CRASHED }
 enum SASMode { OFF, STAB, PROGRADE, RETROGRADE, RADIAL_OUT, TARGET, AUTO_LAND, MANEUVER, NORMAL, ANTI_NORMAL }
@@ -131,6 +133,15 @@ var _in_water: bool = false
 var _splash_settle_timer: float = 0.0
 var _splash_impact_speed: float = 0.0
 var _water_bob_phase: float = 0.0
+var ocean_time: float = 0.0
+var hull_water_radius_m: float = 2.2
+var water_submerged_frac: float = 0.0
+var water_speed: float = 0.0
+var current_wave_height: float = 0.0
+var current_wave_normal: Vector3 = Vector3.UP
+var splash_planet_pos: Vector3 = Vector3.ZERO
+var splash_age: float = 99.0
+var splash_amp: float = 0.0
 
 
 func build_from_blueprint(blueprint: Dictionary) -> void:
@@ -156,6 +167,10 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 	is_splashed = false
 	_in_water = false
 	_splash_settle_timer = 0.0
+	water_submerged_frac = 0.0
+	water_speed = 0.0
+	splash_age = 99.0
+	splash_amp = 0.0
 	_overheat_timer = 0.0
 	crew_g_accum = 0.0
 	crew_g_load_frac = 0.0
@@ -552,6 +567,7 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 	_bottom_y_no_legs = min_y_no_leg if min_y_no_leg < INF else -1.0
 	_bottom_y_with_legs = min_y_leg if min_y_leg < INF else _bottom_y_no_legs
 	_top_y_hull = max_y if max_y > -INF else 1.0
+	hull_water_radius_m = clampf(max_r * VESSEL_SCALE, 1.35, 8.5)
 
 	# Second pass: compute true rigid-body Moment of Inertia (I_pitch, I_roll),
 	# Center of Pressure (CoP), Lifting Surfaces, and Nose Cone / Fairing streamlining!
@@ -983,8 +999,13 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		SoundManager.stop_engine()
 		return
 
+	# Advance synchronized 3D ocean wave clock (matches ocean_water.gdshader & planet_surface.gdshader 1-to-1!)
+	var dt_wave: float = minf(dt, 0.05)
+	ocean_time += dt_wave
+	splash_age = minf(splash_age + dt_wave, 99.0)
+
 	# Animate Blender articulated parts (Landing Legs, Solar Wings, Parachute Canopy)
-	_animate_instruments(minf(dt, 0.05))
+	_animate_instruments(dt_wave)
 
 	# Update detached stage debris
 	_step_debris(minf(dt, 0.05), dominant_body, origin_d)
@@ -1165,24 +1186,49 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		# Hold rocket down if TT18-A Launch Clamps are still attached; otherwise lift off when thrust > weight!
 		var thrust_up: float = (ship_basis.y * (thrust_kn / total_mass)).dot(radial_up)
 		if (not has_active_launch_clamps()) and thrust_up > g_accel_mag * 1.04:
+			var was_splashed: bool = is_splashed
 			state = VesselState.FLYING
 			is_splashed = false
-			_in_water = false
+			_in_water = was_splashed
 			_splash_settle_timer = 0.0
 			_ever_launched = true
 			_last_launch_time = Time.get_ticks_msec() * 0.001
-			# Small upward liftoff kick so it clears pad/water cleanly
-			var kick := radial_up * 0.8
+			var kick := radial_up * 0.9
 			vel_d = OrbitalMath.add64(dominant_body.vel_d, OrbitalMath.v64(kick.x, kick.y, kick.z))
-			emit_signal("status_message", "LIFTOFF from %s!" % dominant_body.display_name)
+			if was_splashed:
+				splash_planet_pos = landed_local_dir * dominant_body.radius
+				splash_age = 0.0
+				splash_amp = 0.85
+				var w_pos_d := OrbitalMath.add64(dominant_body.pos_d, OrbitalMath.v64(splash_planet_pos.x, splash_planet_pos.y, splash_planet_pos.z))
+				emit_signal("ocean_splashed", OrbitalMath.to_vec3(OrbitalMath.sub64(w_pos_d, origin_d)), landed_local_dir, 9.5, hull_water_radius_m)
+				emit_signal("status_message", "SEA LIFTOFF from %s ocean!" % dominant_body.display_name)
+			else:
+				emit_signal("status_message", "LIFTOFF from %s!" % dominant_body.display_name)
 		else:
-			# Keep locked to surface (or gently wave-bobbing if SPLASHED on an ocean!)
+			# Keep locked to solid terrain OR ride live 3D Gerstner ocean waves with real heave + pitch/roll tilt!
 			var pad_extra: float = launchpad_deck_offset(dominant_body, landed_local_dir)
-			var water_bob: float = 0.0
+			var target_r: float
 			if is_splashed:
-				_water_bob_phase += minf(dt, 0.05)
-				water_bob = -1.15 + sin(_water_bob_phase * 1.85) * 0.14
-			var target_r: float = dominant_body.get_surface_radius(landed_local_dir) + pad_extra + water_bob - get_lowest_local_y()
+				var sea_pos: Vector3 = landed_local_dir * dominant_body.radius
+				var winfo := OceanPhysics.sample_wave(dominant_body, sea_pos, ocean_time)
+				current_wave_height = float(winfo["height"])
+				current_wave_normal = winfo["normal"]
+				var liq_d: float = float(winfo["liquid_density"])
+				# Denser alien oceans (Veridia) float higher; Terra seawater immerses lower heat shield ~1.12m
+				var draft_m: float = lerpf(1.24, 0.72, clampf((liq_d - 950.0) / 450.0, 0.0, 1.0))
+				target_r = dominant_body.radius + current_wave_height - draft_m - get_lowest_local_y()
+				# Live 3D buoyant pitch & roll tilting organically with passing ocean swells!
+				var wave_tilt_up: Vector3 = landed_local_dir.lerp(current_wave_normal, 0.82).normalized()
+				var target_basis := _align_basis_up(ship_basis, wave_tilt_up)
+				ship_basis = ship_basis.slerp(target_basis, minf(dt_wave * 3.4, 1.0)).orthonormalized()
+				water_submerged_frac = 0.82
+				water_speed = (winfo["orbital_vel"] as Vector3).length()
+			else:
+				target_r = dominant_body.get_surface_radius(landed_local_dir) + pad_extra - get_lowest_local_y()
+				water_submerged_frac = 0.0
+				water_speed = 0.0
+				current_wave_height = 0.0
+				current_wave_normal = landed_local_dir
 			var r_v := landed_local_dir * target_r
 			pos_d = OrbitalMath.add64(dominant_body.pos_d, OrbitalMath.v64(r_v.x, r_v.y, r_v.z))
 			vel_d = dominant_body.vel_d.duplicate()
@@ -1327,7 +1373,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	)
 	_update_rcs_puffs(clampf(maxf(rcs_active_trans, rcs_rot_act), 0.0, 1.0) if rcs_available else 0.0)
 
-	# --- PLANETARY SURFACE / OCEAN BUOYANCY TOUCHDOWN / CRASH CHECK ---
+	# --- PLANETARY SURFACE / 3D GERSTNER OCEAN BUOYANCY TOUCHDOWN / CRASH CHECK ---
 	var new_rel := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, dominant_body.pos_d))
 	var new_dist: float = new_rel.length()
 	var new_up := new_rel / maxf(new_dist, 1.0)
@@ -1336,7 +1382,14 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	var lowest_r: float = new_dist + get_lowest_local_y()
 	var over_ocean: bool = KSPPhysics.is_ocean_surface(dominant_body, new_up, pad_h)
 
-	if lowest_r <= ground_r or (_in_water and over_ocean and lowest_r <= ground_r + 1.4):
+	var wave_surface_r: float = ground_r
+	if over_ocean and not dominant_body.is_gas:
+		var w_now := OceanPhysics.sample_wave(dominant_body, new_rel, ocean_time)
+		current_wave_height = float(w_now["height"])
+		current_wave_normal = w_now["normal"]
+		wave_surface_r = dominant_body.radius + current_wave_height
+
+	if lowest_r <= wave_surface_r or (_in_water and over_ocean and lowest_r <= wave_surface_r + 1.65):
 		var new_rel_vel := OrbitalMath.to_vec3(OrbitalMath.sub64(vel_d, dominant_body.vel_d))
 		var v_down: float = -new_rel_vel.dot(new_up)
 		var v_total: float = new_rel_vel.length()
@@ -1347,11 +1400,12 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		var recently_launched: bool = (Time.get_ticks_msec() * 0.001 - _last_launch_time) < 1.2
 
 		if over_ocean and not dominant_body.is_gas:
-			# Authentic KSP Ocean Splashdown & Archimedes Buoyancy!
-			var water_safe: float = safe_speed * KSPPhysics.BUOYANCY_CRASH_TOL_MULT
-			if (not _in_water) and (not recently_launched) and (v_total > water_safe or upright_dot < 0.18):
+			# Authentic KSP + Multi-Point 3D Gerstner Ocean Hydrodynamics & Splashdown!
+			var water_safe: float = safe_speed * OceanPhysics.SPLASH_CRASH_MULT
+			if (not _in_water) and (not recently_launched) and (v_total > water_safe or upright_dot < 0.16):
 				state = VesselState.CRASHED
 				throttle = 0.0
+				water_submerged_frac = 0.0
 				_update_all_exhaust(0.0)
 				_update_rcs_puffs(0.0)
 				SoundManager.stop_engine()
@@ -1365,38 +1419,57 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 				_in_water = true
 				_splash_impact_speed = v_total
 				_splash_settle_timer = 0.0
+				# Trigger physical expanding 3D ripple wave + whitewater splashdown geyser!
+				splash_planet_pos = new_up * dominant_body.radius
+				splash_age = 0.0
+				splash_amp = clampf(v_total / 7.5, 0.35, 1.0)
+				var hit_pos_d := OrbitalMath.add64(dominant_body.pos_d, OrbitalMath.v64(splash_planet_pos.x, splash_planet_pos.y, splash_planet_pos.z))
+				emit_signal("ocean_splashed", OrbitalMath.to_vec3(OrbitalMath.sub64(hit_pos_d, origin_d)), new_up, v_total, hull_water_radius_m)
 				if _ever_launched and not recently_launched:
-					emit_signal("status_message", "SPLASHDOWN on %s ocean! Buoyancy stabilizing..." % dominant_body.display_name)
-			var sub_depth: float = maxf(ground_r - lowest_r, 0.0)
+					emit_signal("status_message", "SPLASHDOWN on %s ocean! 3D wave buoyancy stabilizing..." % dominant_body.display_name)
+
 			var hull_h: float = maxf((_top_y_hull - _bottom_y_no_legs) * VESSEL_SCALE, 3.0)
-			var bres := KSPPhysics.step_ocean_buoyancy(new_rel_vel, new_up, g_accel_mag, sub_depth, hull_h, dt)
-			var b_acc: Vector3 = bres["accel"]
+			var hres := OceanPhysics.step_multipoint_hydrodynamics(
+				dominant_body, new_rel, new_rel_vel, ship_basis, ang_vel,
+				get_lowest_local_y(), hull_water_radius_m, hull_h,
+				g_accel_mag, moment_of_inertia_pitch, ocean_time, dt
+			)
+			var b_acc: Vector3 = hres["accel"]
 			vel_d = OrbitalMath.add64(vel_d, OrbitalMath.v64(b_acc.x * dt, b_acc.y * dt, b_acc.z * dt))
+			# Apply multi-point wave-slope pitch/roll + metacentric righting angular acceleration!
+			var h_ang_acc: Vector3 = hres["ang_accel_local"]
+			ang_vel = (ang_vel + h_ang_acc * dt).limit_length(2.0)
+			water_submerged_frac = float(hres["sub_frac"])
+			water_speed = float(hres["water_speed"])
+			current_wave_height = float(hres["wave_height"])
+			current_wave_normal = hres["wave_normal"]
+
 			# Prevent plunging deeper than 45% hull depth into seabed
-			var min_r_water: float = ground_r - minf(hull_h * 0.42, 4.5) - get_lowest_local_y()
+			var min_r_water: float = wave_surface_r - minf(hull_h * 0.44, 4.8) - get_lowest_local_y()
 			if new_dist < min_r_water:
 				var clamp_v := new_up * min_r_water
 				pos_d = OrbitalMath.add64(dominant_body.pos_d, OrbitalMath.v64(clamp_v.x, clamp_v.y, clamp_v.z))
-			# Buoyant righting torque gently uprights the floating capsule
-			ship_basis = ship_basis.slerp(_align_basis_up(ship_basis, new_up), minf(dt * 3.2, 1.0)).orthonormalized()
-			ang_vel = ang_vel.lerp(Vector3.ZERO, minf(dt * 5.0, 1.0))
 			if v_total < 1.5 and chutes_deployed:
 				chute_state = ChuteState.CUT
 				chutes_deployed = false
-			if bool(bres["settled"]) or v_total < 1.15:
+			if bool(hres["settled"]) or v_total < 1.25:
 				_splash_settle_timer += dt
 			else:
 				_splash_settle_timer = maxf(0.0, _splash_settle_timer - dt * 0.5)
 			if _splash_settle_timer >= 0.30 and throttle < 0.05:
-				var float_r: float = ground_r - 1.15 - get_lowest_local_y()
+				var liq_d2: float = OceanPhysics.get_liquid_density(dominant_body)
+				var draft_m2: float = lerpf(1.24, 0.72, clampf((liq_d2 - 950.0) / 450.0, 0.0, 1.0))
+				var float_r: float = wave_surface_r - draft_m2 - get_lowest_local_y()
 				var float_v := new_up * float_r
 				pos_d = OrbitalMath.add64(dominant_body.pos_d, OrbitalMath.v64(float_v.x, float_v.y, float_v.z))
 				vel_d = dominant_body.vel_d.duplicate()
 				ang_vel = Vector3.ZERO
-				ship_basis = _align_basis_up(ship_basis, new_up)
+				var wave_up_f: Vector3 = new_up.lerp(current_wave_normal, 0.80).normalized()
+				ship_basis = _align_basis_up(ship_basis, wave_up_f)
 				state = VesselState.LANDED
 				is_splashed = true
 				_in_water = false
+				water_submerged_frac = 0.82
 				landed_body = dominant_body
 				landed_local_dir = new_up
 				throttle = 0.0
@@ -1416,6 +1489,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 			# CRASH!
 			state = VesselState.CRASHED
 			throttle = 0.0
+			water_submerged_frac = 0.0
 			_update_all_exhaust(0.0)
 			_update_rcs_puffs(0.0)
 			SoundManager.stop_engine()
@@ -1437,6 +1511,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 			state = VesselState.LANDED
 			is_splashed = false
 			_in_water = false
+			water_submerged_frac = 0.0
 			landed_body = dominant_body
 			landed_local_dir = new_up
 			throttle = 0.0
@@ -1451,6 +1526,8 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 				emit_signal("landed_safely", dominant_body, v_total)
 	else:
 		_in_water = false
+		water_submerged_frac = 0.0
+		water_speed = 0.0
 
 
 func _drain_liquid_fuel(liq_tanks: Array[Dictionary], amount: float) -> void:

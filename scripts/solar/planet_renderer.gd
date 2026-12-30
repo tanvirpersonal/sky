@@ -5,9 +5,16 @@ extends Node3D
 ## + Atmosphere Fresnel shell + Sun Corona) AND a dynamic high-resolution LocalTerrainPatch
 ## right under the rocket for crisp, tactile planetary landings on Terra, Luna, Ares, Veridia, Cryon, Nehal, and Laiba!
 
+const OceanPhysics := preload("res://scripts/flight/ocean_physics.gd")
+const KSPPhysics := preload("res://scripts/flight/ksp_physics.gd")
+
 var body: CelestialBody
 var sphere_mesh_inst: MeshInstance3D
 var surface_mat: ShaderMaterial
+var ocean_patch_inst: MeshInstance3D
+var ocean_patch_mat: ShaderMaterial
+var _ocean_patch_dir: Vector3 = Vector3.ZERO
+var _ocean_patch_active: bool = false
 var atmo_mesh_inst: MeshInstance3D
 var atmo_mat: ShaderMaterial
 var cloud_mat: ShaderMaterial
@@ -190,6 +197,10 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			add_child(planet_grass)
 			planet_grass.setup(body)
 
+		# High-Resolution Local 3D Displaced Gerstner Ocean Surface Patch (activates < 480m over ocean worlds!)
+		if body.has_ocean:
+			_setup_ocean_patch()
+
 	# Build 3D Roche-Limit Planetary Ring System (Saturn-class icy bands / Uranus slender rings!)
 	if body.has_ring and not body.is_star:
 		var r_pair := make_planetary_ring(body, body.radius)
@@ -233,6 +244,9 @@ func update_sun_direction(sun_dir_world: Vector3) -> void:
 	if surface_mat != null:
 		surface_mat.set_shader_parameter("sun_dir", sun_dir_world)
 		surface_mat.set_shader_parameter("planet_center", global_position)
+	if ocean_patch_mat != null:
+		ocean_patch_mat.set_shader_parameter("sun_dir", sun_dir_world)
+		ocean_patch_mat.set_shader_parameter("planet_center", global_position)
 	if planet_grass != null:
 		planet_grass.update_lighting(sun_dir_world, global_position)
 	if cloud_mat != null:
@@ -279,9 +293,173 @@ static func aim_aurora(node: Node3D, turn: float, sun_dir_world: Vector3) -> voi
 		(glow.material_override as ShaderMaterial).set_shader_parameter("sun_dir", sun_dir_world)
 
 
-## Keeps boulders scattered under the rocket while it is low.
+func _setup_ocean_patch() -> void:
+	ocean_patch_inst = MeshInstance3D.new()
+	ocean_patch_inst.name = "LocalOceanWavePatch"
+	ocean_patch_inst.visible = false
+	ocean_patch_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	ocean_patch_mat = ShaderMaterial.new()
+	ocean_patch_mat.shader = load("res://assets/shaders/ocean_water.gdshader")
+	ocean_patch_mat.set_shader_parameter("planet_radius", body.radius)
+	ocean_patch_mat.set_shader_parameter("wave_scale", OceanPhysics.get_wave_scale(body))
+	ocean_patch_mat.set_shader_parameter("haze_color", body.atmo_color)
+	ocean_patch_mat.set_shader_parameter("haze_amount", 1.0 if body.has_atmosphere else 0.0)
+	ocean_patch_mat.set_shader_parameter("sky_zenith", body.sky_zenith_color)
+	ocean_patch_mat.set_shader_parameter("sky_horizon", body.sky_horizon_color)
+	# Planet-authentic ocean palette (Terra sapphire-turquoise, Veridia emerald-teal, Nehal royal cobalt!)
+	var deep_c := Color(0.012, 0.068, 0.175)
+	var shallow_c := Color(0.045, 0.305, 0.385)
+	if body.id == "veridia":
+		deep_c = Color(0.018, 0.145, 0.155)
+		shallow_c = Color(0.075, 0.440, 0.360)
+	elif body.id == "nehal":
+		deep_c = Color(0.020, 0.055, 0.185)
+		shallow_c = Color(0.085, 0.285, 0.460)
+	elif body.id.begins_with("x"):
+		deep_c = body.color_low.darkened(0.45)
+		shallow_c = body.color_low.lightened(0.18)
+	ocean_patch_mat.set_shader_parameter("deep_color", deep_c)
+	ocean_patch_mat.set_shader_parameter("shallow_color", shallow_c)
+	ocean_patch_inst.material_override = ocean_patch_mat
+	add_child(ocean_patch_inst)
+
+	if surface_mat != null:
+		surface_mat.set_shader_parameter("wave_scale", OceanPhysics.get_wave_scale(body))
+		surface_mat.set_shader_parameter("sky_zenith", body.sky_zenith_color)
+		surface_mat.set_shader_parameter("sky_horizon", body.sky_horizon_color)
+
+
+## Synchronizes animated ocean time, sky colors, sun color & live ship splashdown/foam uniforms!
+func update_ocean_state(ocean_t: float, zen_col: Color, hor_col: Color, sun_col: Color,
+		ship_rel_pos: Vector3, hull_radius_m: float, ship_in_water_k: float, water_spd: float,
+		splash_rel_pos: Vector3, splash_age_s: float, splash_amp: float) -> void:
+	if not body.has_ocean:
+		return
+	if surface_mat != null:
+		surface_mat.set_shader_parameter("ocean_time", ocean_t)
+		surface_mat.set_shader_parameter("sky_zenith", zen_col)
+		surface_mat.set_shader_parameter("sky_horizon", hor_col)
+		surface_mat.set_shader_parameter("ship_planet_pos", _ocean_patch_dir * body.radius if _ocean_patch_active else ship_rel_pos)
+		surface_mat.set_shader_parameter("ocean_patch_active", 1.0 if (ocean_patch_inst != null and ocean_patch_inst.visible) else 0.0)
+		surface_mat.set_shader_parameter("ocean_patch_radius", 125.0)
+	if ocean_patch_mat != null:
+		ocean_patch_mat.set_shader_parameter("ocean_time", ocean_t)
+		ocean_patch_mat.set_shader_parameter("sky_zenith", zen_col)
+		ocean_patch_mat.set_shader_parameter("sky_horizon", hor_col)
+		ocean_patch_mat.set_shader_parameter("sun_color", sun_col)
+		ocean_patch_mat.set_shader_parameter("ship_planet_pos", ship_rel_pos)
+		ocean_patch_mat.set_shader_parameter("ship_hull_radius", hull_radius_m)
+		ocean_patch_mat.set_shader_parameter("ship_in_water", ship_in_water_k)
+		ocean_patch_mat.set_shader_parameter("ship_water_speed", water_spd)
+		ocean_patch_mat.set_shader_parameter("splash_planet_pos", splash_rel_pos)
+		ocean_patch_mat.set_shader_parameter("splash_age", splash_age_s)
+		ocean_patch_mat.set_shader_parameter("splash_amp", splash_amp)
+
+
+func _update_ocean_patch(ship_dir: Vector3, radar_alt: float) -> void:
+	if ocean_patch_inst == null or not body.has_ocean:
+		return
+	if radar_alt >= 480.0:
+		ocean_patch_inst.visible = false
+		_ocean_patch_active = false
+		return
+	var u := ship_dir.normalized()
+	var move_thresh: float = 22.0 / maxf(body.radius, 1000.0)
+	if (not _ocean_patch_active) or _ocean_patch_dir.angle_to(u) > move_thresh:
+		_ocean_patch_dir = u
+		var has_any_sea := _rebuild_ocean_patch_mesh(u)
+		ocean_patch_inst.visible = has_any_sea
+		_ocean_patch_active = true
+		if has_any_sea and ocean_patch_mat != null:
+			ocean_patch_mat.set_shader_parameter("patch_center_dir", u)
+
+
+func _rebuild_ocean_patch_mesh(center_u: Vector3) -> bool:
+	var grid_n: int = 92
+	var half_span: float = 125.0
+	var ref := Vector3.RIGHT if absf(center_u.x) < 0.85 else Vector3.FORWARD
+	var t1 := center_u.cross(ref).normalized()
+	var t2 := center_u.cross(t1).normalized()
+	var inv_r: float = 1.0 / maxf(body.radius, 500.0)
+
+	var side: int = grid_n + 1
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var cols := PackedColorArray()
+	verts.resize(side * side)
+	norms.resize(side * side)
+	cols.resize(side * side)
+
+	var sea_verts: int = 0
+	var pad_n := CelestialBody.LAUNCHPAD_NORMAL
+	for j in range(side):
+		var fy: float = (float(j) / float(grid_n) * 2.0 - 1.0) * half_span
+		for i in range(side):
+			var fx: float = (float(i) / float(grid_n) * 2.0 - 1.0) * half_span
+			var dir_v := (center_u + (t1 * fx + t2 * fy) * inv_r).normalized()
+			var idx: int = j * side + i
+			verts[idx] = dir_v * body.radius
+			norms[idx] = dir_v
+
+			# Exact ocean & shoreline depth mask (excludes Terra Space Center peninsula!)
+			var th: float = body.get_terrain_height(dir_v)
+			var is_pad: bool = (body.id == "terra" and dir_v.dot(pad_n) > 0.99964)
+			var w_mask: float = 0.0
+			var c_depth: float = 0.0
+			if not is_pad and th <= 0.45:
+				w_mask = clampf(1.0 - smoothstep(0.05, 0.42, th), 0.0, 1.0)
+				if w_mask > 0.1:
+					sea_verts += 1
+				# True open sea = deep (0.85..1.0); only immediate coastline near terrain > 0 is shallow (< 0.25)!
+				var coast_pad: float = 1.0
+				if body.id == "terra":
+					var dp := dir_v.dot(pad_n)
+					coast_pad = clampf((0.99966 - dp) * 9000.0, 0.0, 1.0)
+				c_depth = clampf((1.0 - smoothstep(0.0, 0.42, th)) * coast_pad, 0.04, 1.0)
+			cols[idx] = Color(w_mask, c_depth, 0.0, 1.0)
+
+	if sea_verts < 4:
+		return false
+
+	var indices := PackedInt32Array()
+	indices.resize(grid_n * grid_n * 6)
+	var w: int = 0
+	# Ensure outward-facing CW front face winding relative to center_u!
+	# (t1 x t2) == -center_u -> flip so front face faces OUTWARD toward sky!
+	var flip_w: bool = t1.cross(t2).dot(center_u) > 0.0
+	for j in range(grid_n):
+		for i in range(grid_n):
+			var a: int = j * side + i
+			var b: int = a + 1
+			var c: int = a + side
+			var d: int = a + side + 1
+			if flip_w:
+				indices[w] = a; indices[w + 1] = c; indices[w + 2] = b; w += 3
+				indices[w] = b; indices[w + 1] = c; indices[w + 2] = d; w += 3
+			else:
+				indices[w] = a; indices[w + 1] = b; indices[w + 2] = c; w += 3
+				indices[w] = b; indices[w + 1] = d; indices[w + 2] = c; w += 3
+
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	ocean_patch_inst.mesh = am
+	return true
+
+
+## Keeps boulders scattered & high-res 3D Ocean Wave Patch active under the rocket while low.
 func update_local_patch(ship_rel_dir: Vector3, radar_alt: float) -> void:
-	if body.is_star or scatter_rocks == null:
+	if body.is_star:
+		return
+	if body.has_ocean:
+		_update_ocean_patch(ship_rel_dir, radar_alt)
+	if scatter_rocks == null:
 		return
 	if radar_alt >= 2600.0:
 		scatter_rocks.visible = false

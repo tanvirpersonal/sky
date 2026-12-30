@@ -4,6 +4,13 @@ uniform float surf_roughness = 0.95;
 uniform vec3 planet_center = vec3(0.0);
 uniform float planet_radius = 12000.0;
 uniform vec3 sun_dir = vec3(0.0, 1.0, 0.0);
+uniform float ocean_time = 0.0;
+uniform float wave_scale = 1.0;
+uniform vec3 ship_planet_pos = vec3(0.0, 12000.0, 0.0);
+uniform float ocean_patch_active = 0.0;
+uniform float ocean_patch_radius = 125.0;
+uniform vec3 sky_zenith : source_color = vec3(0.06, 0.22, 0.56);
+uniform vec3 sky_horizon : source_color = vec3(0.56, 0.78, 0.98);
 uniform vec3 haze_color : source_color = vec3(0.45, 0.66, 0.92);
 uniform float haze_amount = 1.0; // 0 on airless worlds
 uniform sampler2D planet_map : source_color, filter_linear_mipmap, repeat_enable, hint_default_black;
@@ -34,6 +41,21 @@ vec3 turned(vec3 d) {
 
 void vertex() {
 	planet_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - planet_center;
+	// Recess coarse flat PlanetLOD ocean vertices cleanly radially INWARD underneath the high-res 3D Gerstner OceanPatch
+	// Note: PlanetLOD vertices are chunk-centered (offset by chunk centre), so radial up MUST come from planet_pos!
+	if (ocean_patch_active > 0.5) {
+		float v_elev = length(planet_pos) - planet_radius;
+		float is_open_sea = (1.0 - smoothstep(0.02, 0.35, v_elev)) * (1.0 - smoothstep(0.15, 0.55, COLOR.a));
+		if (is_open_sea > 0.01) {
+			float d_patch = length(planet_pos - ship_planet_pos);
+			float recess_k = (1.0 - smoothstep(ocean_patch_radius * 0.85, ocean_patch_radius * 1.45, d_patch)) * is_open_sea;
+			if (recess_k > 0.001) {
+				vec3 up_local = normalize(inverse(mat3(MODEL_MATRIX)) * normalize(planet_pos));
+				VERTEX -= up_local * (2.2 * recess_k);
+				planet_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz - planet_center;
+			}
+		}
+	}
 	// a flattened triangle has no normal, which turns into a glaring white blot: use "up" there
 	if (!(dot(NORMAL, NORMAL) > 0.25)) {
 		NORMAL = normalize(inverse(mat3(MODEL_MATRIX)) * planet_pos);
@@ -99,6 +121,10 @@ void fragment() {
 	float mask_land = smoothstep(0.18, 0.82, tint.a + shore_noise * 0.38 * tint.a * (1.0 - tint.a));
 	float land_presence = mix(max(elev_land, mask_land), mask_land, smoothstep(400.0, 2200.0, dist));
 	float water = 1.0 - clamp(land_presence, 0.0, 1.0);
+	// Inside the solid opaque inner disc of the high-res 92x92 3D Gerstner OceanPatch, skip coarse flat LOD sea pixels!
+	if (ocean_patch_active > 0.5 && water > 0.65 && length(planet_pos - ship_planet_pos) < ocean_patch_radius * 0.58) {
+		discard;
+	}
 
 	// vertex colours are picked by eye (sRGB); the lighting needs them linear or everything washes out
 	vec3 base = pow(max(tint.rgb, vec3(0.0)), vec3(1.75)); // edge smoothing can dip below zero
@@ -240,8 +266,57 @@ void fragment() {
 			+ w_sand * (det.a - 0.5) * 0.28;
 	}
 
-	// sea: deeper in places, with small waves that catch the sun
+	// Realistic animated planet-wide ocean shading (matches OceanPhysics + local 3D ocean_water.gdshader seamlessly!)
 	vec3 sea = base * (1.0 + big * 0.35 + mid * 0.2);
+	float ocean_near = (1.0 - smoothstep(280.0, 3400.0, dist)) * (1.0 - from_space) * water;
+	vec3 sea_wave_n = up;
+	float sea_foam = 0.0;
+	float sea_glint_close = 0.0;
+	vec3 sea_fresnel_em = vec3(0.0);
+	if (water > 0.01 && from_space < 0.99) {
+		vec3 sea_p = up * planet_radius;
+		float a0 = 0.56 * wave_scale;
+		float a1 = 0.30 * wave_scale;
+		float a2 = 0.13 * wave_scale;
+		vec3 k0 = vec3( 0.145,  0.042,  0.072);
+		vec3 k1 = vec3(-0.115,  0.068,  0.245);
+		vec3 k2 = vec3( 0.380, -0.175, -0.330);
+		float ph0 = dot(sea_p, k0) - 1.18 * ocean_time;
+		float ph1 = dot(sea_p, k1) - 1.64 * ocean_time;
+		float ph2 = dot(sea_p, k2) - 2.42 * ocean_time;
+		vec3 gh = k0 * (a0 * cos(ph0)) + k1 * (a1 * cos(ph1)) + k2 * (a2 * cos(ph2)) * ocean_near;
+		vec3 gt = gh - up * dot(gh, up);
+		float wave_amp_vis = mix(0.28, 1.0, ocean_near) * (1.0 - from_space) * smoothstep(0.03, 0.25, max(dot(v_norm, up), 0.0));
+		sea_wave_n = normalize(up - gt * wave_amp_vis);
+
+		// Physically-calibrated dark linear ocean ALBEDO (no blown-out white diffuse glare!)
+		float shore_zone = clamp(1.0 - smoothstep(0.02, 0.65, water), 0.0, 1.0);
+		vec3 deep_sea = base * vec3(0.22, 0.34, 0.48);
+		vec3 shallow_sea = mix(base * vec3(0.45, 0.68, 0.72), vec3(0.025, 0.18, 0.22), 0.50);
+		sea = mix(deep_sea, shallow_sea, shore_zone * 0.72 + clamp(big + 0.3, 0.0, 0.4) * 0.30);
+
+		float ndv_s = clamp(dot(sea_wave_n, v_norm), 0.0, 1.0);
+		float fresnel_s = 0.02 + 0.98 * pow(1.0 - ndv_s, 4.4);
+		vec3 r_dir = reflect(-v_norm, sea_wave_n);
+		float day_s = smoothstep(-0.15, 0.30, dot(up, normalize(sun_dir)));
+		vec3 sky_z_s = pow(max(sky_zenith, vec3(0.001)), vec3(2.2));
+		vec3 sky_h_s = pow(max(sky_horizon, vec3(0.001)), vec3(2.2));
+		vec3 sky_r = mix(sky_h_s, sky_z_s, pow(clamp(dot(r_dir, up), 0.0, 1.0), 0.58)) * mix(0.08, 0.52, day_s);
+		sea_fresnel_em = sky_r * fresnel_s * (1.0 - from_space) * water;
+
+		// Animated wave whitecaps + shoreline surf foam lapping onto beaches!
+		float wcap = clamp((max(sin(ph0), 0.0) * 0.56 + max(sin(ph1), 0.0) * 0.30 - 0.46) * 2.4, 0.0, 1.0) * ocean_near;
+		float surf_f = smoothstep(0.18, 0.75, shore_zone) * (0.55 + 0.45 * sin(elev * 14.0 - ocean_time * 2.6 + small * 4.0)) * ocean_near;
+		float f_grain = smoothstep(0.38, 0.74, noise(sea_p * 0.55 + vec3(ocean_time * 0.25, 0.0, -ocean_time * 0.2)));
+		sea_foam = clamp(max(wcap * f_grain * 0.52, surf_f * (0.45 + 0.55 * f_grain)), 0.0, 0.85);
+		sea = mix(sea, vec3(0.58, 0.66, 0.72), sea_foam);
+		sea_fresnel_em *= (1.0 - sea_foam * 0.82);
+
+		// Crisp close/mid-altitude sunlight sparkle glints across ocean swells
+		vec3 h_close = normalize(v_norm + normalize(sun_dir));
+		float ndh_c = max(dot(sea_wave_n, h_close), 0.0);
+		sea_glint_close = (pow(ndh_c, 220.0) * 1.8 + pow(ndh_c, 36.0) * 0.22) * (1.0 - from_space) * day_s * (1.0 - sea_foam * 0.7);
+	}
 	ALBEDO = mix(land, sea, water);
 	if (has_map) {
 		// KSP MaterialFadeAltitudeDouble-style transition: driven by camera altitude & isotropic distance,
@@ -306,13 +381,14 @@ void fragment() {
 			if (map_has_sea) water = mix(water, smoothstep(0.0, 0.06, dot(painted, sea_key)) * (1.0 - smoothstep(0.3, 0.6, painted.r)), far_off);
 		}
 	}
-	// Grazing-safe silky ocean roughness & wave attenuation (eliminates distant water shimmer!)
+	// Crisp reflective ocean roughness + smooth space transition (zero distant shimmer!)
 	float view_up = clamp(dot(v_norm, up), 0.0, 1.0);
-	float water_grazing = 1.0 - smoothstep(0.06, 0.38, view_up);
-	float ocean_rough = mix(mix(0.22, 0.48, water_grazing), 0.62, from_space);
+	float water_grazing = 1.0 - smoothstep(0.05, 0.34, view_up);
+	float ocean_rough = mix(mix(0.09, 0.26, water_grazing), 0.62, from_space);
+	ocean_rough = mix(ocean_rough, 0.68, sea_foam);
 	ROUGHNESS = mix(mat_rough, ocean_rough, water);
-	SPECULAR = mix(mat_spec * (1.0 - from_space), mix(0.45 * (1.0 - water_grazing * 0.45), 0.12, from_space), water);
-	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0 - water * (1.0 - from_space) * (1.0 - water_grazing * 0.5));
+	SPECULAR = mix(mat_spec * (1.0 - from_space), mix(0.75 * (1.0 - sea_foam * 0.7), 0.14, from_space), water);
+	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0 - water * (1.0 - from_space) * 0.85);
 
 	// Smooth analytic relief perturbation (no 2x2 dFdx pixel-quad speckle at grazing angles!)
 	float relief_fade = (1.0 - smoothstep(140.0, 1200.0, dist)) * (1.0 - water) * smoothstep(0.10, 0.35, abs(dot(v_norm, n_surf)));
@@ -322,13 +398,13 @@ void fragment() {
 		NORMAL = normalize(NORMAL + relief_v * (0.24 * relief_fade * clamp(abs(micro_bump_h) * 1.6, 0.0, 1.0)));
 	}
 
-	// the sea is level: without this the slope of the shore tilts whole triangles into mirrors
-	NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(up, 0.0)).xyz, water));
-	float ripple = (1.0 - smoothstep(120.0, 1100.0, dist)) * smoothstep(0.08, 0.40, view_up) * water;
+	// Ocean uses animated 3D Gerstner swell normals (eliminates flat shore-slope mirror artifacts!)
+	NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(sea_wave_n, 0.0)).xyz, water));
+	float ripple = (1.0 - smoothstep(90.0, 950.0, dist)) * smoothstep(0.06, 0.34, view_up) * water * (1.0 - from_space);
 	if (ripple > 0.005) {
-		vec3 wave = vec3(noise(planet_pos / 8.5 + TIME * 0.22), noise(planet_pos / 8.5 + 19.0 - TIME * 0.18),
-				noise(planet_pos / 8.5 + 47.0 + TIME * 0.20)) - 0.5;
-		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wave, 0.0)).xyz * (0.22 * ripple));
+		vec3 wave = vec3(noise(planet_pos / 5.5 + ocean_time * 0.42), noise(planet_pos / 5.5 + 19.0 - ocean_time * 0.35),
+				noise(planet_pos / 5.5 + 47.0 + ocean_time * 0.38)) - 0.5;
+		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wave, 0.0)).xyz * (0.18 * ripple));
 	}
 
 	// Smooth aerial-perspective haze: blends distant mountains & ocean seamlessly into the sky horizon
@@ -367,7 +443,8 @@ void fragment() {
 	}
 
 	EMISSION = mix(haze_color, vec3(0.54, 0.78, 1.0), grazing) * haze * day * 0.62
-		+ vec3(1.0, 0.95, 0.86) * ocean_glint * (1.0 - grazing * 0.45)
+		+ sea_fresnel_em * (1.0 - haze)
+		+ vec3(1.0, 0.95, 0.86) * (ocean_glint + sea_glint_close * water) * (1.0 - grazing * 0.45) * (1.0 - haze)
 		+ city_lights;
 	// along very thin slivers every blended value can come out broken (not a number), and the
 	// glow then blows that into a glaring white blot: give such pixels plain safe values
