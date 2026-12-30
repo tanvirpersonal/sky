@@ -29,13 +29,12 @@ const PRESETS := [
 	{"near_r": 42.0, "near_step": 1.08, "near_cap": 5600, "far_r": 155.0, "far_step": 2.65, "far_cap": 10800, "fade_start": 96.0},
 ]
 
-# With the photo clumps (assets/textures/grass/grass_atlas.png) the blades only cover the nearest
-# ground, and cheap picture cards take over from there.
+# With the photo clumps every ring is picture cards, packed closer around the camera.
 const CARD_PRESETS := [
 	{"near_r": 0.0,  "near_step": 0.0,  "near_cap": 0,    "far_r": 52.0,  "far_step": 2.05, "far_cap": 2200,  "fade_start": 32.0},
 	{"near_r": 0.0,  "near_step": 0.0,  "near_cap": 0,    "far_r": 76.0,  "far_step": 1.95, "far_cap": 5000,  "fade_start": 48.0},
-	{"near_r": 20.0, "near_step": 1.15, "near_cap": 1300, "far_r": 100.0, "far_step": 1.95, "far_cap": 8600,  "fade_start": 70.0},
-	{"near_r": 28.0, "near_step": 1.08, "near_cap": 2700, "far_r": 128.0, "far_step": 1.95, "far_cap": 13800, "fade_start": 90.0},
+	{"near_r": 22.0, "near_step": 1.30, "near_cap": 1200, "far_r": 100.0, "far_step": 1.95, "far_cap": 8600,  "fade_start": 70.0},
+	{"near_r": 30.0, "near_step": 1.25, "near_cap": 2400, "far_r": 128.0, "far_step": 1.95, "far_cap": 13800, "fade_start": 90.0},
 ]
 const ATLAS := "res://assets/textures/grass/grass_atlas.png"
 const FOLDER := "res://assets/textures/grass/"
@@ -84,9 +83,12 @@ func setup(celestial_body: CelestialBody) -> void:
 	var atlas := clump_atlas()
 	if atlas != null:
 		presets = CARD_PRESETS
+		# the same photo clumps near and far, so the meadow reads as one layer
 		_far_tuft_mesh = _build_card_mesh()
-		_far_mat.shader = load("res://assets/shaders/grass_card.gdshader")
-		_far_mat.set_shader_parameter("atlas", atlas)
+		_near_tuft_mesh = _far_tuft_mesh
+		for mat: ShaderMaterial in [_near_mat, _far_mat]:
+			mat.shader = load("res://assets/shaders/grass_card.gdshader")
+			mat.set_shader_parameter("atlas", atlas)
 
 	_near_mmi = _make_ring("GrassNearShadow", _near_tuft_mesh, _near_mat, true)
 	_far_mmi = _make_ring("GrassFarNoShadow", _far_tuft_mesh, _far_mat, false)
