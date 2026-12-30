@@ -288,8 +288,10 @@ func _run_all() -> void:
 	_check(
 		f.toroid_arch != null and sas_count == 8 and max_rad_err < 1.5
 		and (not f.top_status_box.visible) and (not f.speed_ruler.visible)
+		and f.navball_cluster.is_ancestor_of(f.rcs_btn) and f.navball_cluster.is_ancestor_of(f.gear_btn)
+		and f.solar_btn == null and f.chute_btn == null and f.flag_btn == null and f.comm_btn == null
 		and f.stage_panel.custom_minimum_size.x <= 220.0 and f.go_btn.custom_minimum_size.y <= 32.0,
-		"6b. Curved Toroid SAS Arch (8 buttons) sits above Navball; Map hides top banner/ruler; Stage panel compact",
+		"6b. Curved Toroid SAS + Navball RCS/GEAR; top banner & extra top-right buttons removed; Stage compact",
 		"sas=%d max_rad_err=%.2fpx stage_w=%.0f" % [sas_count, max_rad_err, f.stage_panel.custom_minimum_size.x]
 	)
 

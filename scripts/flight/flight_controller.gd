@@ -438,10 +438,11 @@ func _text(parent: Control, value: String, size: int, col: Color, strong := fals
 
 
 func _hud_top() -> void:
-	# where we are, and the destination just under it (Flight View only — hidden cleanly in Map View!)
+	# Kept hidden so top-center sky & rocket nose stay 100% unobstructed in both Flight and Map views!
 	top_status_box = VBoxContainer.new()
 	top_status_box.add_theme_constant_override("separation", 2)
 	top_status_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	top_status_box.visible = false
 	_place(top_status_box, 0.5, 0.0, Vector2(0, 10))
 
 	var title := PanelContainer.new()
@@ -561,6 +562,23 @@ func _hud_cluster() -> void:
 	navball_hide_btn.pressed.connect(func(): _set_navball_collapsed(true))
 	navball_cluster.add_child(navball_hide_btn)
 
+	# KSP-style RCS & Landing Gear indicator pills tucked cleanly beside the lower-right rim of the Navball!
+	rcs_btn = Hud.chip("RCS", Hud.CYAN, 10)
+	rcs_btn.custom_minimum_size = Vector2(46, 22)
+	rcs_btn.size = Vector2(46, 22)
+	rcs_btn.position = c + Vector2(114.0, 84.0)
+	rcs_btn.tooltip_text = "RCS Thrusters [R] (WASDQE attitude + H/B/Arrows translate)"
+	rcs_btn.pressed.connect(func(): vessel.toggle_rcs())
+	navball_cluster.add_child(rcs_btn)
+
+	gear_btn = Hud.chip("GEAR", Hud.DIM, 10)
+	gear_btn.custom_minimum_size = Vector2(46, 22)
+	gear_btn.size = Vector2(46, 22)
+	gear_btn.position = c + Vector2(114.0, 108.0)
+	gear_btn.tooltip_text = "Landing Gear [G]"
+	gear_btn.pressed.connect(func(): vessel.toggle_gear())
+	navball_cluster.add_child(gear_btn)
+
 	# Small unobtrusive restore arrow tucked at bottom-left edge when Navball is collapsed
 	navball_show_btn = Hud.ArrowTab.new()
 	navball_show_btn.point_right = true
@@ -671,7 +689,7 @@ func _fuel_bar(parent: Control, caption: String, col: Color) -> ProgressBar:
 
 
 func _hud_menu() -> void:
-	# Top-right: Flight vessel controls (hidden in Map View) + Vector Eye clean-HUD toggle + Slide-down MENU!
+	# Top-right: Ultra-clean [Eye Icon] + [MENU] only (transient G-meter only >3G); everything else inside slide-down MENU or part PAW!
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 6)
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -687,27 +705,6 @@ func _hud_menu() -> void:
 	gp.add_child(g_meter)
 	g_panel = gp
 	gp.visible = false
-	rcs_btn = Hud.chip("RCS", Hud.CYAN)
-	rcs_btn.tooltip_text = "RCS Thrusters [R] (WASDQE attitude + H/B/Arrows translate)"
-	rcs_btn.pressed.connect(func(): vessel.toggle_rcs())
-	gear_btn = Hud.chip("GEAR")
-	gear_btn.tooltip_text = "Landing gear [G]"
-	gear_btn.pressed.connect(func(): vessel.toggle_gear())
-	comm_btn = Hud.chip("ANT", Hud.CYAN)
-	comm_btn.tooltip_text = "Fold / Unfold Antennas & CommNet [C] (fold before high-Q atmosphere!)"
-	comm_btn.pressed.connect(func(): vessel.toggle_antennas())
-	chute_btn = Hud.chip("CHUTE")
-	chute_btn.tooltip_text = "Arm / Deploy 2-stage Parachutes [P] (drogue -> full @ 750m)"
-	chute_btn.pressed.connect(func(): vessel.deploy_parachutes())
-	solar_btn = Hud.chip("SCAN")
-	solar_btn.tooltip_text = "Science and solar panels [U]"
-	solar_btn.pressed.connect(_run_solar_and_science)
-	flag_btn = Hud.chip("FLAG")
-	flag_btn.disabled = true
-	flag_btn.pressed.connect(_plant_flag)
-	for b in [rcs_btn, gear_btn, comm_btn, chute_btn, solar_btn, flag_btn]:
-		b.custom_minimum_size = Vector2(58, 32)
-		head.add_child(b)
 
 	# Crisp custom vector Eye icon right beside MENU to hide/show ALL HUD data on screen!
 	hud_eye_btn = Hud.EyeButton.new()
@@ -1634,25 +1631,20 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 		guidance_lbl.text = "TARGET: %s  [%.1f km]   •   %s" % [target_body.display_name.to_upper(), float(_guidance_info["dist"]) / 1000.0, _guidance_info["status"]]
 	orbit_box.visible = guided
 
-	rcs_btn.text = "RCS ON" if vessel.rcs_enabled else "RCS"
-	rcs_btn.modulate = Color(0.55, 1.35, 1.55) if vessel.rcs_enabled else Color(1, 1, 1, 0.72)
-	gear_btn.text = "GEAR ▼" if vessel.gear_deployed else "GEAR ▲"
-	if vessel.intact_antenna_count <= 0:
-		comm_btn.text = "ANT BRK"
-		comm_btn.modulate = Color(1.45, 0.45, 0.40)
-	elif vessel.antennas_deployed:
-		comm_btn.text = "ANT ▼"
-		comm_btn.modulate = Color(0.65, 1.40, 1.55)
-	else:
-		comm_btn.text = "ANT ▲"
-		comm_btn.modulate = Color(1, 1, 1, 0.78)
-	match vessel.chute_state:
-		RocketVessel.ChuteState.ARMED: chute_btn.text = "CHUTE ARM"
-		RocketVessel.ChuteState.SEMI_DEPLOYED: chute_btn.text = "CHUTE SEMI"
-		RocketVessel.ChuteState.FULLY_DEPLOYED: chute_btn.text = "CHUTE OPEN"
-		RocketVessel.ChuteState.CUT: chute_btn.text = "CHUTE CUT"
-		_: chute_btn.text = "CHUTE"
-	flag_btn.disabled = not (vessel.state == RocketVessel.VesselState.LANDED and (not vessel.is_splashed) and not map_mode)
+	if rcs_btn != null:
+		var rcs_on: bool = vessel.rcs_enabled
+		rcs_btn.text = "RCS"
+		rcs_btn.add_theme_color_override("font_color", Hud.CYAN if rcs_on else Hud.DIM)
+		var rcs_sb := Hud.box(4, 2, 6, Color(Hud.CYAN, 0.24) if rcs_on else Hud.INK)
+		rcs_sb.border_color = Hud.CYAN if rcs_on else Hud.LINE
+		rcs_btn.add_theme_stylebox_override("normal", rcs_sb)
+	if gear_btn != null:
+		var gear_on: bool = vessel.gear_deployed
+		gear_btn.text = "GEAR"
+		gear_btn.add_theme_color_override("font_color", Hud.GREEN if gear_on else Hud.DIM)
+		var gear_sb := Hud.box(4, 2, 6, Color(Hud.GREEN, 0.22) if gear_on else Hud.INK)
+		gear_sb.border_color = Hud.GREEN if gear_on else Hud.LINE
+		gear_btn.add_theme_stylebox_override("normal", gear_sb)
 	if map_mode and flight_paw != null and flight_paw.visible:
 		flight_paw.close_paw()
 	if _menu_open:
@@ -1861,7 +1853,7 @@ func _apply_hud_visibility() -> void:
 	if menu_drawer != null and not vis:
 		menu_drawer.visible = false
 	if top_status_box != null:
-		top_status_box.visible = vis and (not map_mode)
+		top_status_box.visible = false
 	if top_left_warp_panel != null:
 		top_left_warp_panel.visible = vis
 	if speed_ruler != null:
@@ -1874,18 +1866,10 @@ func _apply_hud_visibility() -> void:
 		toast_lbl.visible = vis
 
 	var show_flight_actions := vis and (not map_mode)
-	if solar_btn != null:
-		solar_btn.visible = show_flight_actions
 	if rcs_btn != null:
-		rcs_btn.visible = show_flight_actions and vessel.has_rcs
+		rcs_btn.visible = vessel.has_rcs
 	if gear_btn != null:
-		gear_btn.visible = show_flight_actions and vessel.has_landing_legs
-	if comm_btn != null:
-		comm_btn.visible = show_flight_actions and vessel.has_antennas
-	if chute_btn != null:
-		chute_btn.visible = show_flight_actions and vessel.has_parachutes
-	if flag_btn != null:
-		flag_btn.visible = show_flight_actions and vessel.state == RocketVessel.VesselState.LANDED and (not vessel.is_splashed)
+		gear_btn.visible = vessel.has_landing_legs
 	if g_panel != null and not show_flight_actions:
 		g_panel.visible = false
 
