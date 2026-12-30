@@ -10,12 +10,10 @@ var flight: Node3D
 var map_view: MapView
 var planner: CanvasLayer
 
-# Top KSP Map Focus + Filter Bar
+# Top KSP Map Focus + Filter Bar (compact & unobtrusive — click planets directly in 3D space!)
 var _top_bar: PanelContainer
 var _focus_lbl: Label
 var _filter_btns: Dictionary = {}
-var _body_quick_box: HBoxContainer
-var _body_quick_key: String = ""
 
 # Right-Edge KSP Knowledge Base Panel (Planet Info + Orbit & Craft Readout)
 var _info_panel: PanelContainer
@@ -37,6 +35,7 @@ var _canvas: Control
 var _markers: Array[Dictionary] = [] # { id, tag, col, pos, title, lines, shape }
 var _pinned_ids: Dictionary = {}     # marker_id -> true
 var _hover_marker_id: String = ""
+var _hover_body_id: String = ""
 var _hover_orbit: Dictionary = {"hit": false}
 
 # Interactive 6-handle maneuver gizmo state
@@ -114,14 +113,7 @@ func _build_ui() -> void:
 	var sep1 := VSeparator.new()
 	top_hb.add_child(sep1)
 
-	_body_quick_box = HBoxContainer.new()
-	_body_quick_box.add_theme_constant_override("separation", 3)
-	top_hb.add_child(_body_quick_box)
-
-	var sep2 := VSeparator.new()
-	top_hb.add_child(sep2)
-
-	# KSP Map Layer Filter Toggles
+	# KSP Map Layer Filter Toggles (compact — no planet list cluttering the sky!)
 	var filter_defs := [
 		["orbits", "ORB", "Toggle Planetary Orbit Rings"],
 		["soi", "SOI", "Toggle 3D Sphere of Influence Wireframes"],
@@ -214,9 +206,9 @@ func set_map_active(enable: bool) -> void:
 		_drag_mode = ""
 		_hover_handle_id = ""
 		_hover_marker_id = ""
+		_hover_body_id = ""
 		_hover_orbit = {"hit": false}
 	else:
-		_rebuild_quick_bodies()
 		_refresh_focus_label()
 		_refresh_filter_styles()
 
@@ -272,28 +264,6 @@ func _refresh_filter_styles() -> void:
 			col = Color(0.32, 0.24, 0.08)
 			border = Hud.AMBER
 		UITheme.style_button(_filter_btns[fid], col, border)
-
-
-func _rebuild_quick_bodies() -> void:
-	if flight == null or flight.solar == null:
-		return
-	var key := str(flight.solar.body_order)
-	if key == _body_quick_key:
-		return
-	_body_quick_key = key
-	for c in _body_quick_box.get_children():
-		_body_quick_box.remove_child(c)
-		c.queue_free()
-	for bid in flight.solar.body_order:
-		var b: CelestialBody = flight.solar.bodies[bid]
-		var short_nm: String = b.display_name.substr(0, 5) if b.display_name.length() > 6 else b.display_name
-		var qb := _bar_btn(short_nm, "Focus %s (%s)" % [b.display_name, b.subtitle], Color(0.08, 0.12, 0.20), 40)
-		qb.pressed.connect(func():
-			map_view.focus_body(bid)
-			_refresh_focus_label()
-			SoundManager.play_sfx("click", -10.0)
-		)
-		_body_quick_box.add_child(qb)
 
 
 func _cycle_focus(dir: int) -> void:
@@ -804,7 +774,7 @@ func _handle_map_click(scr: Vector2) -> void:
 			if is_tgt:
 				var cb_clr := func() -> void:
 					flight.clear_target_body()
-				acts.append(["Clear Target", Color(0.38, 0.16, 0.22), cb_clr])
+				acts.append(["Unset Target", Color(0.38, 0.16, 0.22), cb_clr])
 			else:
 				var cb_set := func() -> void:
 					flight._select_target_body(hit_bid)
@@ -865,8 +835,13 @@ func _update_hover(scr: Vector2) -> void:
 				best_md = d
 				_hover_marker_id = str(m["id"])
 
+	_hover_body_id = ""
 	if _hover_handle_id == "" and _hover_marker_id == "" and _hover_mini_id == "" and not _popup.visible:
-		_hover_orbit = _pick_orbit_at(scr, 14.0)
+		_hover_body_id = _pick_body_at(scr)
+		if _hover_body_id == "":
+			_hover_orbit = _pick_orbit_at(scr, 14.0)
+		else:
+			_hover_orbit = {"hit": false}
 	else:
 		_hover_orbit = {"hit": false}
 
@@ -877,6 +852,8 @@ func _pick_body_at(scr: Vector2) -> String:
 		return ""
 	var best_bid := ""
 	var best_d := 99999.0
+	var vp_h := get_viewport().get_visible_rect().size.y
+	var tan_half_fov := tan(deg_to_rad(cam.fov * 0.5))
 	for bid in flight.solar.body_order:
 		var info := map_view.get_body_visual_info(bid)
 		if not info.get("valid", false):
@@ -885,13 +862,27 @@ func _pick_body_at(scr: Vector2) -> String:
 		if cam.is_position_behind(wp):
 			continue
 		var sp := cam.unproject_position(wp)
-		# Compute approximate screen pixel radius of the globe
+		# Compute screen pixel radius of the globe (generous 24px min so distant worlds are easy to click!)
 		var cam_d := maxf(cam.position.distance_to(wp), 1.0)
-		var vp_h := get_viewport().get_visible_rect().size.y
-		var r_px: float = (float(info["vis_radius"]) / (cam_d * tan(deg_to_rad(cam.fov * 0.5)))) * (vp_h * 0.5)
-		var hit_r: float = clampf(maxf(r_px, 16.0), 16.0, 96.0)
+		var r_px: float = (float(info["vis_radius"]) / (cam_d * tan_half_fov)) * (vp_h * 0.5)
+		var hit_r: float = clampf(maxf(r_px, 24.0), 24.0, 110.0)
 		var d := scr.distance_to(sp)
-		if d <= hit_r and d < best_d:
+		var hit_here: bool = d <= hit_r
+
+		# Also allow clicking directly on the planet's floating 3D name label!
+		if not hit_here and map_view.body_nodes.has(bid):
+			var node: Node3D = map_view.body_nodes[bid]
+			if node.get_child_count() > 1 and node.get_child(1) is Label3D:
+				var lbl := node.get_child(1) as Label3D
+				if lbl.visible and not cam.is_position_behind(lbl.global_position):
+					var k_lbl: float = 0.0012 * vp_h / (2.0 * tan_half_fov)
+					var l_mid: Vector2 = cam.unproject_position(lbl.global_position) - Vector2(0.0, lbl.offset.y * k_lbl)
+					var l_sz := Vector2(maxf(lbl.text.length() * lbl.font_size * 0.62, 42.0), lbl.font_size * 1.4) * k_lbl
+					if Rect2(l_mid - l_sz * 0.5, l_sz).has_point(scr):
+						hit_here = true
+						d = minf(d, scr.distance_to(l_mid))
+
+		if hit_here and d < best_d:
 			best_d = d
 			best_bid = bid
 	return best_bid
@@ -988,6 +979,21 @@ func draw_overlay(c: Control) -> void:
 	if not visible or map_view == null or not map_view.active:
 		return
 	var font := ThemeDB.fallback_font
+
+	# 0. Hover reticle around a clickable Planet/Moon in 3D space (click -> Focus / Set as Target / Info!)
+	if _hover_body_id != "" and not _popup.visible:
+		var b_inf := map_view.get_body_visual_info(_hover_body_id)
+		if b_inf.get("valid", false):
+			var b_pr := _project(b_inf["pos"] as Vector3)
+			if b_pr["ok"]:
+				var b_obj: CelestialBody = b_inf["body"]
+				var bp: Vector2 = b_pr["pos"]
+				var cam_d := maxf(map_view.map_camera.position.distance_to(b_inf["pos"] as Vector3), 1.0)
+				var vp_h := c.get_viewport_rect().size.y
+				var r_px := clampf((float(b_inf["vis_radius"]) / (cam_d * tan(deg_to_rad(map_view.map_camera.fov * 0.5)))) * (vp_h * 0.5) + 6.0, 18.0, 108.0)
+				var bc: Color = b_obj.map_color.lightened(0.22)
+				c.draw_arc(bp, r_px, 0.0, TAU, 36, Color(bc.r, bc.g, bc.b, 0.72), 1.8, true)
+				_draw_tag_box(c, font, bp + Vector2(r_px * 0.72 + 8.0, -18.0), b_obj.display_name + "  •  Click: Focus / Target", [], bc)
 
 	# 1. Hover bead along ship's orbit line ("Click to Add Maneuver / Warp Here")
 	if _hover_orbit.get("hit", false):
