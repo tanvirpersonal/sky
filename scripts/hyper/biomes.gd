@@ -373,9 +373,31 @@ static func dress(b: CelestialBody, rng: RandomNumberGenerator) -> void:
 		b.color_high = surface(b, Vector3(1, 0, 0), b.terrain_amp * 0.55, 0.2)
 		b.color_peak = surface(b, Vector3(1, 0, 0), b.terrain_amp * 0.95, 0.6)
 	if b.has_atmosphere:
-		b.atmo_height = b.radius * 0.3
-		b.atmo_scale_height = b.atmo_height * 0.2
-		b.atmo_density_sl = rng.randf_range(0.48, 1.85)
+		match k:
+			Kind.TOXIC:
+				b.atmo_height = b.radius * rng.randf_range(0.38, 0.50)
+				b.atmo_scale_height = b.atmo_height * 0.185
+				b.atmo_density_sl = rng.randf_range(1.65, 2.85)
+				b.atmo_pressure_sl = b.atmo_density_sl * rng.randf_range(1.05, 1.35)
+				b.atmo_molar_mass = rng.randf_range(38.0, 46.0)
+			Kind.DESERT:
+				b.atmo_height = b.radius * rng.randf_range(0.22, 0.30)
+				b.atmo_scale_height = b.atmo_height * 0.205
+				b.atmo_density_sl = rng.randf_range(0.24, 0.62)
+				b.atmo_pressure_sl = b.atmo_density_sl * 0.78
+				b.atmo_molar_mass = 43.5
+			Kind.ICE:
+				b.atmo_height = b.radius * rng.randf_range(0.18, 0.26)
+				b.atmo_scale_height = b.atmo_height * 0.22
+				b.atmo_density_sl = rng.randf_range(0.12, 0.36)
+				b.atmo_pressure_sl = b.atmo_density_sl * 0.80
+				b.atmo_molar_mass = 26.5
+			_:
+				b.atmo_height = b.radius * rng.randf_range(0.27, 0.34)
+				b.atmo_scale_height = b.atmo_height * 0.18
+				b.atmo_density_sl = rng.randf_range(0.82, 1.48)
+				b.atmo_pressure_sl = b.atmo_density_sl / 1.225
+				b.atmo_molar_mass = 29.0
 		b.atmo_color = Color.from_hsv(air, 0.6, 1.0)
 		b.sky_zenith_color = Color.from_hsv(air, 0.75, 0.42)
 		b.sky_horizon_color = Color.from_hsv(air, 0.35, 0.95)

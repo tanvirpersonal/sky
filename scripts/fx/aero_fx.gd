@@ -4,30 +4,40 @@ extends Node3D
 ## Complete Aerospace Air-Resistance & Wind-Friction Heating VFX System:
 ##   1. Prandtl-Glauert Transonic Mach Vapor Cone ("batas er badha" — Mach 0.72..2.0 white mist collar!)
 ##   2. Dual-Layer Hypersonic Wind-Friction Aerodynamic Heating Fire & Reentry Plasma
-##      - Layer 0: Incandescent white-yellow bow-shock stagnation cap hugging nose cone or heat shield
-##      - Layer 1: Swept roaring turbulent amber -> crimson -> violet friction fire wrapping the whole hull!
+##      - Layer 0: Incandescent white-yellow bow-shock stagnation cap hugging windward nose/flank/shield
+##      - Layer 1: Swept roaring turbulent amber -> crimson -> violet friction fire wrapping the pitched hull!
 ##   3. Dynamic Flickering Aero-Heating OmniLight3D illuminating the rocket skin & boosters in fiery orange
 ##   4. High-Speed Airflow Slipstream Wind Streaks + Glowing Hypersonic Friction Ember Sparks!
-## Automatically scales & positions itself to fit ANY live vessel silhouette (full stack -> tiny capsule!).
+## Root node stays locked at Basis.IDENTITY in vessel-local space; dedicated hull-anchored sub-pivots
+## keep vapor collar, bow shock, friction fire & wind streaks glued to the rocket at ANY pitch or AoA!
 
+var _vapor_pivot: Node3D
 var _vapor_mesh: MeshInstance3D
 var _vapor_mat: ShaderMaterial
 var _vapor_booster_mesh: MeshInstance3D
 
+var _shock_pivot: Node3D
 var _bow_cap_mesh: MeshInstance3D
 var _bow_cap_mat: ShaderMaterial
 var _fire_wake_mesh: MeshInstance3D
 var _fire_wake_mat: ShaderMaterial
 
 var _heat_light: OmniLight3D
+var _wind_pivot: Node3D
 var _wind_streaks: GPUParticles3D
 var _wind_mat: StandardMaterial3D
 var _friction_sparks: GPUParticles3D
 
 var _vessel_radius: float = 1.25
+var _max_radius: float = 1.65
 var _vessel_length: float = 9.0
 var _top_y: float = 5.0
 var _bot_y: float = -3.0
+
+var _base_collar_scale: Vector3 = Vector3.ONE
+var _base_shock_r: float = 1.2
+var _base_cap_y: float = 1.0
+var _base_wake_len: float = 1.6
 
 static var _streak_tex: ImageTexture = null
 
@@ -106,14 +116,43 @@ func _build_cross_streak_mesh(width: float, length: float, mat: Material) -> Arr
 	return am
 
 
+## Builds an orthonormal basis whose +Y aligns with `up_dir` and whose +Z aligns with the projection
+## of the rocket's longitudinal +Y axis onto the cross-flow plane (so pitched elongation wraps the hull!).
+static func _basis_from_air_and_hull(up_dir: Vector3) -> Basis:
+	var ay := up_dir.normalized() if up_dir.length_squared() > 1e-6 else Vector3.UP
+	var hull_proj := Vector3.UP - ay * ay.y
+	var az: Vector3
+	if hull_proj.length_squared() > 1e-4:
+		az = hull_proj.normalized()
+	else:
+		var fallback := Vector3.FORWARD if absf(ay.dot(Vector3.FORWARD)) < 0.9 else Vector3.RIGHT
+		az = (fallback - ay * fallback.dot(ay)).normalized()
+	var ax := ay.cross(az).normalized()
+	az = ax.cross(ay).normalized()
+	return Basis(ax, ay, az)
+
+
 func setup() -> void:
 	name = "AeroFrictionFX"
+	basis = Basis.IDENTITY
+
+	# Dedicated hull-anchored pivots (root stays Basis.IDENTITY so pitching NEVER swings FX off the rocket!)
+	_vapor_pivot = Node3D.new()
+	_vapor_pivot.name = "MachVaporPivot"
+	add_child(_vapor_pivot)
+
+	_shock_pivot = Node3D.new()
+	_shock_pivot.name = "AeroShockPivot"
+	add_child(_shock_pivot)
+
+	_wind_pivot = Node3D.new()
+	_wind_pivot.name = "AeroWindPivot"
+	add_child(_wind_pivot)
 
 	# 1. Silky 24-Ring Sculpted Prandtl-Glauert Transonic Mach Vapor Cone (soft fluffy rounded cloud collar!)
 	var vapor_prof: Array = []
 	for i in range(24):
 		var u := float(i) / 23.0
-		# Smooth rounded bell-curve flare: hugs hull at u=0 -> billows softly out to R=2.25 -> fades gently
 		var r := 0.78 + 1.55 * pow(u, 0.62)
 		var y := 0.24 - 2.10 * pow(u, 1.15)
 		vapor_prof.append([r, y])
@@ -127,7 +166,7 @@ func setup() -> void:
 	_vapor_mesh.material_override = _vapor_mat
 	_vapor_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_vapor_mesh.visible = false
-	add_child(_vapor_mesh)
+	_vapor_pivot.add_child(_vapor_mesh)
 
 	_vapor_booster_mesh = MeshInstance3D.new()
 	_vapor_booster_mesh.name = "MachVaporCollarBooster"
@@ -135,7 +174,7 @@ func setup() -> void:
 	_vapor_booster_mesh.material_override = _vapor_mat
 	_vapor_booster_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_vapor_booster_mesh.visible = false
-	add_child(_vapor_booster_mesh)
+	_vapor_pivot.add_child(_vapor_booster_mesh)
 
 	# 2. Layer 0: Silky 26-Ring Parabolic Bow-Shock Stagnation Cap (ZERO polygon corners!)
 	var cap_prof: Array = []
@@ -153,7 +192,7 @@ func setup() -> void:
 	_bow_cap_mesh.material_override = _bow_cap_mat
 	_bow_cap_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_bow_cap_mesh.visible = false
-	add_child(_bow_cap_mesh)
+	_shock_pivot.add_child(_bow_cap_mesh)
 
 	# 3. Layer 1: Silky 32-Ring Swept Turbulent Wind-Friction Fire & Plasma Wake (100% smooth liquid fire!)
 	var wake_prof: Array = []
@@ -171,7 +210,7 @@ func setup() -> void:
 	_fire_wake_mesh.material_override = _fire_wake_mat
 	_fire_wake_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_fire_wake_mesh.visible = false
-	add_child(_fire_wake_mesh)
+	_shock_pivot.add_child(_fire_wake_mesh)
 
 	# 4. Dynamic Flickering Aero-Heating OmniLight3D (casts fiery orange plasma light directly across rocket hull!)
 	_heat_light = OmniLight3D.new()
@@ -180,7 +219,8 @@ func setup() -> void:
 	_heat_light.light_energy = 0.0
 	_heat_light.omni_range = 32.0
 	_heat_light.omni_attenuation = 1.15
-	add_child(_heat_light)
+	_heat_light.position = Vector3(0.0, 0.55, 0.0)
+	_shock_pivot.add_child(_heat_light)
 
 	# 5. High-Speed Airflow Slipstream Wind Streaks (visceral "batas er badha" air rush at high dynamic pressure!)
 	_wind_streaks = GPUParticles3D.new()
@@ -189,7 +229,7 @@ func setup() -> void:
 	_wind_streaks.lifetime = 0.36
 	_wind_streaks.emitting = false
 	_wind_streaks.local_coords = true
-	_wind_streaks.visibility_aabb = AABB(Vector3(-14, -22, -14), Vector3(28, 36, 28))
+	_wind_streaks.visibility_aabb = AABB(Vector3(-16, -24, -16), Vector3(32, 40, 32))
 
 	var wpm := ParticleProcessMaterial.new()
 	wpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
@@ -227,7 +267,7 @@ func setup() -> void:
 	_wind_mat.albedo_texture = _get_streak_texture()
 	_wind_mat.albedo_color = Color(0.88, 0.95, 1.0, 0.42)
 	_wind_streaks.draw_pass_1 = _build_cross_streak_mesh(0.11, 3.8, _wind_mat)
-	add_child(_wind_streaks)
+	_wind_pivot.add_child(_wind_streaks)
 
 	# 6. Glowing White-Hot Hypersonic Friction Ember Sparks peeling off the bow shock!
 	_friction_sparks = GPUParticles3D.new()
@@ -236,7 +276,8 @@ func setup() -> void:
 	_friction_sparks.lifetime = 0.55
 	_friction_sparks.emitting = false
 	_friction_sparks.local_coords = true
-	_friction_sparks.visibility_aabb = AABB(Vector3(-12, -24, -12), Vector3(24, 34, 24))
+	_friction_sparks.position = Vector3(0.0, 0.14, 0.0)
+	_friction_sparks.visibility_aabb = AABB(Vector3(-14, -24, -14), Vector3(28, 36, 28))
 
 	var fpm := ParticleProcessMaterial.new()
 	fpm.emission_shape = ParticleProcessMaterial.EMISSION_SHAPE_RING
@@ -273,38 +314,59 @@ func setup() -> void:
 	fdraw.vertex_color_use_as_albedo = true
 	fdraw.albedo_texture = _get_streak_texture()
 	_friction_sparks.draw_pass_1 = _build_cross_streak_mesh(0.14, 2.2, fdraw)
-	add_child(_friction_sparks)
+	_shock_pivot.add_child(_friction_sparks)
 
 
 ## Adapts bow-shock, Mach vapor cone & wind-friction fire envelope cleanly to current vessel dimensions (unscaled local units).
 func fit_to_vessel(core_radius: float, max_radius: float, top_y: float, bot_y: float) -> void:
 	_vessel_radius = maxf(core_radius, 0.55)
+	_max_radius = maxf(max_radius, _vessel_radius)
 	_top_y = top_y
 	_bot_y = bot_y
 	_vessel_length = maxf(top_y - bot_y, 1.8)
 
-	# Upper Prandtl-Glauert fluffy condensation collar sits cleanly on the upper interstage / fairing waist (Reference match!)
+	# Upper Prandtl-Glauert fluffy condensation collar sits cleanly on the upper interstage / fairing waist
 	var collar_r := clampf(core_radius * 1.18, 0.65, 2.2)
-	_vapor_mesh.scale = Vector3(collar_r, clampf(_vessel_length * 0.15, 0.55, 1.6), collar_r)
-	_vapor_mesh.position = Vector3(0.0, top_y - _vessel_length * 0.28, 0.0)
+	_base_collar_scale = Vector3(collar_r, clampf(_vessel_length * 0.15, 0.55, 1.6), collar_r)
+	_vapor_mesh.scale = _base_collar_scale
+	_vapor_mesh.position = Vector3.ZERO
+	_vapor_pivot.position = Vector3(0.0, top_y - _vessel_length * 0.28, 0.0)
 
-	# Keep single clean iconic waist condensation cone (like the reference!) — only subtle lower collar on huge rockets
+	# Keep single clean iconic waist condensation cone
 	_vapor_booster_mesh.set_meta("enabled_for_ship", false)
 
 	# Bow-shock cap & swept friction fire wake scale proportionally to vessel silhouette!
-	var shock_r := clampf(lerpf(core_radius, max_radius, 0.58) * 1.08, 0.72, 2.8)
-	var wake_len := clampf(_vessel_length * 0.24, 0.75, 2.4)
-	_bow_cap_mesh.scale = Vector3(shock_r, clampf(shock_r * 0.92, 0.65, 1.9), shock_r)
-	_fire_wake_mesh.scale = Vector3(shock_r * 1.12, wake_len, shock_r * 1.12)
+	_base_shock_r = clampf(lerpf(core_radius, _max_radius, 0.58) * 1.08, 0.72, 2.8)
+	_base_cap_y = clampf(_base_shock_r * 0.92, 0.65, 1.9)
+	_base_wake_len = clampf(_vessel_length * 0.24, 0.75, 2.4)
+	_bow_cap_mesh.scale = Vector3(_base_shock_r, _base_cap_y, _base_shock_r)
+	_bow_cap_mesh.position = Vector3.ZERO
+	_fire_wake_mesh.scale = Vector3(_base_shock_r * 1.12, _base_wake_len, _base_shock_r * 1.12)
+	_fire_wake_mesh.position = Vector3.ZERO
 
-	# Keep slipstream & spark emitters centered near leading shock edge
-	_wind_streaks.position = Vector3(0.0, top_y * 0.65, 0.0)
-	_friction_sparks.position = Vector3(0.0, top_y * 0.85, 0.0)
-	_heat_light.position = Vector3(0.0, top_y + 0.45, 0.0)
+	_shock_pivot.position = Vector3(0.0, top_y * 0.95, 0.0)
+	_wind_pivot.position = Vector3(0.0, top_y * 0.75 + 1.0, 0.0)
+	_wind_streaks.position = Vector3.ZERO
+
+
+## Inspection helpers (in vessel-local unscaled coordinates) used by automated alignment tests.
+func get_vapor_local_pos() -> Vector3:
+	return _vapor_pivot.position if _vapor_pivot != null else Vector3.ZERO
+
+
+func get_stagnation_local_pos() -> Vector3:
+	return _shock_pivot.position if _shock_pivot != null else Vector3.ZERO
+
+
+func get_wind_local_pos() -> Vector3:
+	return _wind_pivot.position if _wind_pivot != null else Vector3.ZERO
 
 
 func update_aero(local_air_dir: Vector3, vapor_intensity: float, fire_intensity: float,
 		thermal_blend: float, dyn_q_kpa: float, engine_thrust_frac: float) -> void:
+	# Root ALWAYS stays aligned to vessel hull so child pivots never swing off the rocket on pitch/AoA!
+	basis = Basis.IDENTITY
+
 	var any_active := (vapor_intensity > 0.015) or (fire_intensity > 0.015) or (dyn_q_kpa > 2.0)
 	visible = any_active
 	if not any_active:
@@ -318,21 +380,44 @@ func update_aero(local_air_dir: Vector3, vapor_intensity: float, fire_intensity:
 		return
 
 	var t_s: float = Time.get_ticks_msec() * 0.001
-	# Align +Y of AeroFX cleanly into the oncoming airflow vector (works both nose-first ascent & heat-shield-first reentry!)
-	var air_up := local_air_dir.normalized() if local_air_dir.length_squared() > 0.01 else Vector3.UP
-	var ref_x := Vector3.RIGHT if absf(air_up.dot(Vector3.RIGHT)) < 0.92 else Vector3.FORWARD
-	var ax := air_up.cross(ref_x).normalized()
-	var az := ax.cross(air_up).normalized()
-	basis = Basis(ax, air_up, az)
-
-	# Flip leading edge offset cleanly if flying retrograde (heat-shield reentry where air hits -Y bottom!)
+	var air_up := local_air_dir.normalized() if local_air_dir.length_squared() > 0.001 else Vector3.UP
+	var lat := Vector3(air_up.x, 0.0, air_up.z)
+	var sin_aoa := lat.length()
 	var is_retro := air_up.y < -0.25
-	var lead_offset: float = absf(_bot_y) * 0.92 if is_retro else _top_y * 0.96
-	_bow_cap_mesh.position = Vector3(0.0, lead_offset, 0.0)
-	_fire_wake_mesh.position = Vector3(0.0, lead_offset, 0.0)
-	_friction_sparks.position = Vector3(0.0, lead_offset + 0.15, 0.0)
-	_heat_light.position = Vector3(0.0, lead_offset + 0.55, 0.0)
-	_wind_streaks.position = Vector3(0.0, lead_offset + 1.2, 0.0)
+
+	var y_mid := (_top_y + _bot_y) * 0.5
+	var half_len := maxf((_top_y - _bot_y) * 0.5, 0.5)
+
+	# --- A. TRUE WINDWARD STAGNATION ANCHOR ON ROCKET HULL CYLINDER ---
+	# Smoothly tracks nose tip (0° prograde) -> windward upper nose/shoulder (30-60° pitch)
+	# -> windward mid-fuselage (90° broadside) -> heat shield (180° retrograde)!
+	var y_blend: float = clampf(air_up.y / maxf(absf(air_up.y) + sin_aoa * 0.24, 0.001), -1.0, 1.0)
+	var stag_y: float = y_mid + y_blend * half_len * 0.95
+	var eff_hull_r: float = lerpf(_vessel_radius, _max_radius, clampf(sin_aoa * 0.35, 0.0, 0.35))
+	var stag_xz: Vector3 = (lat / sin_aoa) * (eff_hull_r * clampf(sin_aoa * 0.78, 0.0, 0.78)) if sin_aoa > 1e-4 else Vector3.ZERO
+	_shock_pivot.position = Vector3(stag_xz.x, stag_y, stag_xz.z)
+	_shock_pivot.basis = _basis_from_air_and_hull(air_up)
+
+	# Sleek aerodynamic plasma wrap along pitched hull projection (+Z of _shock_pivot) without bloated skirt flare!
+	var body_stretch: float = 1.0 + sin_aoa * clampf((_vessel_length * 0.10) / maxf(_base_shock_r, 0.65), 0.18, 0.56)
+	var wake_y_scale: float = _base_wake_len * lerpf(1.0, 0.78, sin_aoa)
+	_bow_cap_mesh.scale = Vector3(_base_shock_r * (1.0 + 0.06 * sin_aoa), _base_cap_y * lerpf(1.0, 0.85, sin_aoa), _base_shock_r * body_stretch)
+	_fire_wake_mesh.scale = Vector3(_base_shock_r * 1.02 * (1.0 + 0.06 * sin_aoa), wake_y_scale, _base_shock_r * 1.04 * body_stretch)
+
+	# --- B. HULL-ANCHORED MACH VAPOR COLLAR (STAYS LOCKED ON ROCKET WAIST AT ALL PITCH ANGLES!) ---
+	var waist_y: float = (_bot_y + _vessel_length * 0.26) if is_retro else (_top_y - _vessel_length * 0.28)
+	_vapor_pivot.position = Vector3(0.0, waist_y, 0.0)
+	var axial_dir := Vector3.DOWN if is_retro else Vector3.UP
+	var collar_up := axial_dir.lerp(air_up, 0.36).normalized()
+	_vapor_pivot.basis = _basis_from_air_and_hull(collar_up)
+	var collar_widen: float = 1.0 + 0.18 * sin_aoa
+	_vapor_mesh.scale = Vector3(_base_collar_scale.x * collar_widen, _base_collar_scale.y, _base_collar_scale.z * (1.0 + 0.30 * sin_aoa))
+
+	# --- C. HULL-CENTERED SLIPSTREAM WIND STREAKS ---
+	# Always spawns just upstream of the actual rocket silhouette and streams straight across the hull along -air_up!
+	var upstream_d: float = half_len * (0.78 * absf(air_up.y) + 0.32 * sin_aoa) + _vessel_radius * 0.65 + 1.15
+	_wind_pivot.position = Vector3(0.0, y_mid, 0.0) + air_up * upstream_d
+	_wind_pivot.basis = _shock_pivot.basis
 
 	# 1. Transonic Prandtl-Glauert Vapor Cone (fades out gracefully as wind-friction fire takes over!)
 	var eff_vapor := clampf(vapor_intensity * (1.0 - thermal_blend * 0.80), 0.0, 1.0)
@@ -373,5 +458,5 @@ func update_aero(local_air_dir: Vector3, vapor_intensity: float, fire_intensity:
 		)
 		_wind_mat.albedo_color = wcol
 
-	# 5. Glowing White-Hot Friction Ember Sparks peeling off the heated nose/shield!
+	# 5. Glowing White-Hot Friction Ember Sparks peeling off the heated nose/flank/shield!
 	_friction_sparks.emitting = (eff_fire > 0.18 and thermal_blend > 0.32)

@@ -12,7 +12,7 @@ uniform float layer_mode = 0.0; // 0 = Bow Shock Cap, 1 = Swept Turbulent Fire W
 uniform float time_s = 0.0;
 
 varying float v_u; // 0 = stagnation nose tip (+Y), 1 = trailing wake tail (-Y)
-varying float v_ang;
+varying vec2 v_dir; // unit XZ direction — interpolates smoothly across -X with ZERO atan wrap seam!
 
 float hash21(vec2 p) {
 	p = fract(p * vec2(127.1, 311.7));
@@ -46,20 +46,22 @@ float fbm(vec2 p) {
 void vertex() {
 	// UV.y = 0 at leading bow-shock tip (+Y), UV.y = 1 at trailing wake (-Y)
 	v_u = clamp(UV.y, 0.0, 1.0);
-	v_ang = atan(VERTEX.z, VERTEX.x);
+	float ang = atan(VERTEX.z, VERTEX.x);
+	v_dir = vec2(cos(ang), sin(ang));
 
 	// Violent hypersonic shockwave ripple & turbulent flame-tongue flutter along the hull!
 	float amp = mix(0.04, 0.14, layer_mode) * pow(v_u, 1.15) * (0.4 + 0.6 * intensity);
-	float rip = sin(time_s * 36.0 - v_u * 14.0 + v_ang * 3.0) * amp
-			+ cos(time_s * 57.0 - v_u * 23.0 - v_ang * 5.0) * amp * 0.55;
+	float rip = sin(time_s * 36.0 - v_u * 14.0 + ang * 3.0) * amp
+			+ cos(time_s * 57.0 - v_u * 23.0 - ang * 5.0) * amp * 0.55;
 	VERTEX.x *= 1.0 + rip;
 	VERTEX.z *= 1.0 + rip;
 }
 
 void fragment() {
 	float u = clamp(v_u, 0.0, 1.0);
-	float ca = cos(v_ang);
-	float sa = sin(v_ang);
+	vec2 d_ang = normalize(v_dir + vec2(1e-5, 0.0));
+	float ca = d_ang.x;
+	float sa = d_ang.y;
 	float flow = time_s * mix(9.5, 19.5, thermal_blend);
 
 	// Seamless high-velocity domain-warped turbulent plasma tongues streaming backward from bow shock

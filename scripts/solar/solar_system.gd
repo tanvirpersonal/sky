@@ -65,9 +65,12 @@ func _build_system() -> void:
 	ver.soi_radius = 38000.0
 	ver.rotation_speed = 0.0005
 	ver.has_atmosphere = true
-	ver.atmo_height = 4200.0
-	ver.atmo_scale_height = 950.0
+	ver.equilibrium_temp_k = 445.0
+	ver.atmo_height = 4600.0
+	ver.atmo_scale_height = 820.0
 	ver.atmo_density_sl = 2.40
+	ver.atmo_pressure_sl = 2.65
+	ver.atmo_molar_mass = 42.0
 	ver.atmo_color = Color(0.28, 0.92, 0.68)
 	ver.sky_zenith_color = Color(0.08, 0.28, 0.24)
 	ver.sky_horizon_color = Color(0.42, 0.88, 0.72)
@@ -97,9 +100,12 @@ func _build_system() -> void:
 	ter.soi_radius = 85000.0
 	ter.rotation_speed = 0.0004
 	ter.has_atmosphere = true
+	ter.equilibrium_temp_k = 288.15
 	ter.atmo_height = 3600.0
-	ter.atmo_scale_height = 720.0
+	ter.atmo_scale_height = 640.0
 	ter.atmo_density_sl = 1.225
+	ter.atmo_pressure_sl = 1.00
+	ter.atmo_molar_mass = 28.97
 	ter.atmo_color = Color(0.34, 0.68, 1.0)
 	ter.sky_zenith_color = Color(0.06, 0.22, 0.56)
 	ter.sky_horizon_color = Color(0.56, 0.78, 0.98)
@@ -129,6 +135,7 @@ func _build_system() -> void:
 	lun.soi_radius = 15500.0
 	lun.rotation_speed = 0.0002
 	lun.has_atmosphere = false
+	lun.equilibrium_temp_k = 250.0
 	lun.atmo_height = 0.0
 	lun.terrain_amp = 115.0
 	lun.terrain_freq = 3.6
@@ -155,9 +162,12 @@ func _build_system() -> void:
 	are.soi_radius = 44000.0
 	are.rotation_speed = 0.0005
 	are.has_atmosphere = true
-	are.atmo_height = 2600.0
-	are.atmo_scale_height = 600.0
+	are.equilibrium_temp_k = 215.0
+	are.atmo_height = 2400.0
+	are.atmo_scale_height = 510.0
 	are.atmo_density_sl = 0.42
+	are.atmo_pressure_sl = 0.30
+	are.atmo_molar_mass = 44.01
 	are.atmo_color = Color(0.92, 0.48, 0.24)
 	are.sky_zenith_color = Color(0.28, 0.12, 0.08)
 	are.sky_horizon_color = Color(0.86, 0.48, 0.28)
@@ -186,12 +196,15 @@ func _build_system() -> void:
 	GasGiant.make(jov, bands, 0)
 	jov.subtitle = "Ringed Gas Giant"
 	jov.formation_zone = "gas_giant"
-	jov.equilibrium_temp_k = 132.0
+	jov.equilibrium_temp_k = 148.0
 	jov.bulk_density_gcc = 1.15
 	jov.radius = 90000.0
 	jov.gravity_surface = 7.85
 	jov.atmo_height = 18000.0
-	jov.atmo_scale_height = 3600.0
+	jov.atmo_scale_height = 3200.0
+	jov.atmo_density_sl = 4.50
+	jov.atmo_pressure_sl = 6.50
+	jov.atmo_molar_mass = 2.3
 	jov.has_ring = true
 	jov.ring_inner_ratio = 1.36
 	jov.ring_outer_ratio = 2.42
@@ -219,9 +232,12 @@ func _build_system() -> void:
 	cry.soi_radius = 48000.0
 	cry.rotation_speed = 0.0003
 	cry.has_atmosphere = true
-	cry.atmo_height = 1400.0
-	cry.atmo_scale_height = 420.0
+	cry.equilibrium_temp_k = 118.0
+	cry.atmo_height = 1350.0
+	cry.atmo_scale_height = 320.0
 	cry.atmo_density_sl = 0.18
+	cry.atmo_pressure_sl = 0.14
+	cry.atmo_molar_mass = 26.5
 	cry.atmo_color = Color(0.58, 0.86, 1.0)
 	cry.sky_zenith_color = Color(0.04, 0.10, 0.22)
 	cry.sky_horizon_color = Color(0.45, 0.72, 0.90)
@@ -250,9 +266,12 @@ func _build_system() -> void:
 	neh.soi_radius = 78000.0
 	neh.rotation_speed = 0.0004
 	neh.has_atmosphere = true
-	neh.atmo_height = 3200.0
-	neh.atmo_scale_height = 680.0
+	neh.equilibrium_temp_k = 296.0
+	neh.atmo_height = 3300.0
+	neh.atmo_scale_height = 620.0
 	neh.atmo_density_sl = 1.05
+	neh.atmo_pressure_sl = 0.90
+	neh.atmo_molar_mass = 29.4
 	neh.atmo_color = Color(1.00, 0.64, 0.70)
 	neh.sky_zenith_color = Color(0.20, 0.16, 0.42)
 	neh.sky_horizon_color = Color(0.98, 0.70, 0.66)
@@ -282,6 +301,7 @@ func _build_system() -> void:
 	lai.soi_radius = 11000.0
 	lai.rotation_speed = 0.0002
 	lai.has_atmosphere = false
+	lai.equilibrium_temp_k = 230.0
 	lai.atmo_height = 0.0
 	lai.terrain_amp = 90.0
 	lai.terrain_freq = 3.8
@@ -342,10 +362,15 @@ func get_body(body_id: String) -> CelestialBody:
 
 ## Updates 64-bit positions & orbital velocities of all celestial bodies at universal time `t`.
 func update_positions(t: float) -> void:
+	var advanced: bool = absf(t - sim_time) > 1e-9
 	sim_time = t
 	# Order guarantees parents (solis -> terra -> luna) update before children!
 	for bid in body_order:
 		var b: CelestialBody = bodies[bid]
+		if advanced:
+			b.prev_pos_d = b.pos_d.duplicate()
+			b.prev_vel_d = b.vel_d.duplicate()
+			b.update_epoch += 1
 		if b.parent_id == "":
 			b.pos_d = OrbitalMath.v64(0.0, 0.0, 0.0)
 			b.vel_d = OrbitalMath.v64(0.0, 0.0, 0.0)
@@ -364,6 +389,9 @@ func update_positions(t: float) -> void:
 				p.vel_d[1],
 				p.vel_d[2] - cos(ang) * v
 			)
+		if not advanced:
+			b.prev_pos_d = b.pos_d.duplicate()
+			b.prev_vel_d = b.vel_d.duplicate()
 
 
 ## Finds the smallest-SOI celestial body currently dominating `ship_pos_d` (patched conics!).

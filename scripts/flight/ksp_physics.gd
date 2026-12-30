@@ -225,9 +225,11 @@ static func compute_aero_forces_and_torque(
 		ship_basis: Basis,
 		rho: float,
 		aero_profile: Dictionary,
-		dt: float) -> Dictionary:
+		dt: float,
+		sonic_speed: float = SONIC_SPEED_SCALED) -> Dictionary:
 	var speed: float = air_vel_world.length()
-	var mach: float = (speed / SONIC_SPEED_SCALED) if rho > 0.0002 else 0.0
+	var c_local: float = maxf(sonic_speed, 35.0)
+	var mach: float = (speed / c_local) if rho > 0.0002 else 0.0
 	var q_kpa: float = 0.5 * rho * speed * speed * 0.001
 
 	if rho <= 0.0001 or speed <= 0.1:
@@ -346,15 +348,17 @@ static func step_thermal_two_node(
 		rho: float,
 		speed: float,
 		engine_heat_frac: float,
-		dt: float) -> Dictionary:
+		dt: float,
+		ambient_temp_k: float = -1.0,
+		sonic_speed: float = SONIC_SPEED_SCALED) -> Dictionary:
 	var dt_c: float = clampf(dt, 0.0, 0.1)
 	var atmo_frac: float = clampf(rho / 1.225, 0.0, 2.0)
-	var ambient_k: float = lerpf(4.0, 288.0, clampf(atmo_frac, 0.0, 1.0))
+	var ambient_k: float = ambient_temp_k if ambient_temp_k > 0.0 else lerpf(4.0, 288.0, clampf(atmo_frac, 0.0, 1.0))
 
 	# 1. Stagnation / Convective shock temperature (physically scales ~Mach^1.85 * rho^0.45: safe ascent, lethal unshielded reentry!)
 	var raw_shock_k: float = ambient_k
 	if rho > 0.0001 and speed > 1.0:
-		var mach_t: float = speed / SONIC_SPEED_SCALED
+		var mach_t: float = speed / maxf(sonic_speed, 35.0)
 		raw_shock_k = ambient_k + 215.0 * pow(mach_t, 1.85) * pow(clampf(rho, 0.0, 2.2), 0.45)
 
 	# 2. Heat Shield ModuleAblator pyrolysis (ablationTempThresh = 500 K, reentryConductivity = 0.01)

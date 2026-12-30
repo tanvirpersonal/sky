@@ -83,7 +83,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		var roll_z: float = body.ring_roll_deg if body.has_ring else 0.0
 		sphere_mesh_inst.rotation_degrees = Vector3(90.0 + tilt_x, 0.0, roll_z)
 		var air := SphereMesh.new()
-		air.radius = body.radius * 1.06
+		air.radius = body.radius + maxf(body.atmo_height, body.radius * 0.08)
 		air.height = air.radius * 2.0
 		air.radial_segments = 64
 		air.rings = 32
@@ -94,7 +94,9 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		atmo_mat.set_shader_parameter("atmo_color", body.atmo_color)
 		atmo_mat.set_shader_parameter("planet_radius", body.radius)
 		atmo_mat.set_shader_parameter("shell_radius", air.radius)
-		atmo_mat.set_shader_parameter("intensity", 0.4)
+		atmo_mat.set_shader_parameter("scale_height", maxf(body.atmo_scale_height, body.radius * 0.025))
+		atmo_mat.set_shader_parameter("density_sl", clampf(body.atmo_density_sl, 0.25, 3.0))
+		atmo_mat.set_shader_parameter("intensity", 0.45)
 		atmo_mat.render_priority = 1
 		atmo_mesh_inst.material_override = atmo_mat
 		add_child(atmo_mesh_inst)
@@ -151,21 +153,24 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 			atmo_mesh_inst = MeshInstance3D.new()
 			atmo_mesh_inst.name = "AtmosphereShell"
 			var am := SphereMesh.new()
-			var atmo_r: float = body.radius + minf(body.atmo_height * 0.55, body.radius * 0.16)
+			# Exact 1-to-1 match with physical planetary atmosphere thickness (Karman boundary atmo_height!)
+			var atmo_r: float = body.radius + maxf(body.atmo_height, body.radius * 0.06)
 			am.radius = atmo_r
 			am.height = atmo_r * 2.0
-			am.radial_segments = 64
-			am.rings = 32
+			am.radial_segments = 72
+			am.rings = 36
 			atmo_mesh_inst.mesh = am
 			atmo_mat = ShaderMaterial.new()
 			atmo_mat.shader = load("res://assets/shaders/atmosphere.gdshader")
 			atmo_mat.set_shader_parameter("atmo_color", body.atmo_color)
 			atmo_mat.set_shader_parameter("planet_radius", body.radius)
 			atmo_mat.set_shader_parameter("shell_radius", atmo_r)
-			# bright coloured or icy air would wash out the ground below
-			# Forward+ adds light in linear space; tuned for KSP2-style crisp cerulean limb glow
-			var gain := 1.0 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 0.62
-			atmo_mat.set_shader_parameter("intensity", gain * (0.50 if body.id in ["veridia", "cryon", "nehal"] or body.id.begins_with("x") else 1.0))
+			atmo_mat.set_shader_parameter("scale_height", maxf(body.atmo_scale_height, 120.0))
+			atmo_mat.set_shader_parameter("density_sl", maxf(body.atmo_density_sl, 0.08))
+			# Forward+ adds light in linear space; optical thickness itself differentiates dense vs thin worlds!
+			var gain := 1.0 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 0.72
+			var col_damp := 0.62 if body.id in ["veridia", "cryon", "nehal"] or body.id.begins_with("x") else 1.0
+			atmo_mat.set_shader_parameter("intensity", gain * col_damp)
 			atmo_mat.render_priority = 1  # always after the clouds; they share a centre and would swap
 			atmo_mesh_inst.material_override = atmo_mat
 			add_child(atmo_mesh_inst)

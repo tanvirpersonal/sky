@@ -478,8 +478,11 @@ func step_maneuver(dt_sim: float) -> void:
 	burn_dir_world = dv_vec.normalized() if remaining_dv > 0.05 else Vector3.ZERO
 	node_rel_pos = state_at["r_vec"]
 
-	# Predicted post-burn Keplerian orbit!
-	predicted_orb = OrbitalMath.compute_orbit(state_at["r_vec"], state_at["v_vec"] + dv_vec, dom.mu, dom.radius)
+	# Predicted post-burn Keplerian orbit (64-bit, matching live Karman atmosphere boundary & true body pole!)
+	predicted_orb = OrbitalMath.compute_orbit(
+		state_at["r_vec"], state_at["v_vec"] + dv_vec,
+		dom.mu, dom.radius, dom.atmo_height, OrbitalMath.body_north_pole(dom)
+	)
 
 	# Exact Tsiolkovsky burn duration (falls back to next stage's engines when current engines aren't lit yet!)
 	var eff_thrust: float = flight.vessel.max_available_thrust_kn

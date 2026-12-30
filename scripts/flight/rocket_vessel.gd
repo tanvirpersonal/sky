@@ -70,6 +70,11 @@ var monopropellant: float = 0.0
 var max_monopropellant: float = 0.0
 var remaining_dv: float = 0.0
 var current_atmo_density: float = 0.0
+var current_atmo_pressure_atm: float = 0.0
+var current_atmo_temp_k: float = 288.15
+var current_speed_of_sound: float = 115.0
+var current_atmo_layer: String = "VACUUM"
+var current_atmo_layer_short: String = "VAC"
 var current_altitude_asl: float = 0.0
 var current_altitude_agl: float = 0.0
 var current_g_force: float = 1.0
@@ -145,6 +150,8 @@ var _last_ctrl_cmd: Vector3 = Vector3.ZERO
 var _last_launch_time: float = 0.0
 var _ever_launched: bool = false
 var _overheat_timer: float = 0.0
+var _last_dom_id: String = ""
+var _last_dom_epoch: int = -1
 var _in_water: bool = false
 var _splash_settle_timer: float = 0.0
 var _splash_impact_speed: float = 0.0
@@ -1122,9 +1129,12 @@ func has_active_launch_clamps() -> bool:
 
 
 ## Main physics step called from FlightController (supports 1x physics & high-speed orbital Time Warp!).
+## Optional `prev_dom_pos_d` / `prev_dom_vel_d` carry dominant_body's state at step start t0 (before solar.update_positions(t1))
+## so relative patched-conics integration has ZERO planet-motion phase error at both 1x and 200,000x Time Warp!
 func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_burn_dir: Vector3,
 		origin_d: PackedFloat64Array, fx_parent: Node3D, maneuver_burn_dir: Vector3 = Vector3.ZERO,
-		sun_pos_d: PackedFloat64Array = PackedFloat64Array(), terra_pos_d: PackedFloat64Array = PackedFloat64Array()) -> void:
+		sun_pos_d: PackedFloat64Array = PackedFloat64Array(), terra_pos_d: PackedFloat64Array = PackedFloat64Array(),
+		prev_dom_pos_d: PackedFloat64Array = PackedFloat64Array(), prev_dom_vel_d: PackedFloat64Array = PackedFloat64Array()) -> void:
 	if state == VesselState.CRASHED:
 		SoundManager.stop_engine()
 		return
@@ -1143,9 +1153,22 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	# Update detached stage debris
 	_step_debris(minf(dt, 0.05), dominant_body, origin_d)
 
-	# Compute relative state to dominant celestial body (Inertial Orbit Frame + Rotating Surface Frame!)
-	var rel_pos_d := OrbitalMath.sub64(pos_d, dominant_body.pos_d)
-	var rel_vel_d := OrbitalMath.sub64(vel_d, dominant_body.vel_d)
+	# Compute true t0 relative state to dominant celestial body (Inertial Orbit Frame + Rotating Surface Frame!)
+	var ref_dom_pos_d: PackedFloat64Array
+	var ref_dom_vel_d: PackedFloat64Array
+	if prev_dom_pos_d.size() == 3 and prev_dom_vel_d.size() == 3:
+		ref_dom_pos_d = prev_dom_pos_d
+		ref_dom_vel_d = prev_dom_vel_d
+	elif _last_dom_id == dominant_body.id and dominant_body.update_epoch == _last_dom_epoch + 1:
+		ref_dom_pos_d = dominant_body.prev_pos_d
+		ref_dom_vel_d = dominant_body.prev_vel_d
+	else:
+		ref_dom_pos_d = dominant_body.pos_d
+		ref_dom_vel_d = dominant_body.vel_d
+	_last_dom_id = dominant_body.id
+	_last_dom_epoch = dominant_body.update_epoch
+	var rel_pos_d := OrbitalMath.sub64(pos_d, ref_dom_pos_d)
+	var rel_vel_d := OrbitalMath.sub64(vel_d, ref_dom_vel_d)
 	var rel_pos := OrbitalMath.to_vec3(rel_pos_d)
 	var rel_vel := OrbitalMath.to_vec3(rel_vel_d)
 	var dist_center: float = maxf(rel_pos.length(), 10.0)
@@ -1153,7 +1176,13 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	var surf_r: float = dominant_body.get_surface_radius(radial_up)
 	current_altitude_asl = dist_center - dominant_body.radius
 	current_altitude_agl = dist_center - surf_r + get_lowest_local_y()
-	current_atmo_density = dominant_body.get_atmo_density(current_altitude_asl)
+	var atmo_sample: Dictionary = dominant_body.get_atmosphere_sample(current_altitude_asl)
+	current_atmo_density = float(atmo_sample["density"])
+	current_atmo_pressure_atm = float(atmo_sample["pressure_atm"])
+	current_atmo_temp_k = float(atmo_sample["temp_k"])
+	current_speed_of_sound = float(atmo_sample["speed_of_sound"])
+	current_atmo_layer = str(atmo_sample["layer_name"])
+	current_atmo_layer_short = str(atmo_sample["layer_short"])
 
 	# KSP Surface vs Orbit velocity frames (co-rotating surface/atmosphere velocity omega x r ramps in above launch tower)
 	orbit_vel = rel_vel
@@ -1205,8 +1234,8 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	if sas_enabled and sas_mode == SASMode.AUTO_LAND and state == VesselState.FLYING:
 		_compute_autoland_throttle(dominant_body, radial_up, surface_vel)
 
-	# Authentic KSP Engine atmosphereCurve (mass flow mdot constant at fixed throttle; thrust scales with Isp(P)/Isp_vac!)
-	var atmo_atm: float = maxf(current_atmo_density / 1.225, 0.0)
+	# Authentic KSP Engine atmosphereCurve using real local static atmospheric pressure (Earth atm)!
+	var atmo_atm: float = maxf(current_atmo_pressure_atm, 0.0)
 	var liq_fuel_needed: float = 0.0
 
 	for p in live_parts:
@@ -1346,6 +1375,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 			_ever_launched = true
 			_last_launch_time = Time.get_ticks_msec() * 0.001
 			var kick := radial_up * 0.9
+			pos_d = OrbitalMath.add64(dominant_body.pos_d, rel_pos_d)
 			vel_d = OrbitalMath.add64(dominant_body.vel_d, OrbitalMath.v64(kick.x, kick.y, kick.z))
 			if was_splashed:
 				splash_planet_pos = landed_local_dir * dominant_body.radius
@@ -1416,8 +1446,8 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	_aero_profile["chute_drag_area"] = chute_area
 	_aero_profile["total_mass"] = total_mass
 
-	# Authentic KSP Aerodynamics: Mach DRAG_MULTIPLIER, DRAG_TIP streamlining, Pseudo-Reynolds, Lifting Surfaces & CoP-vs-CoM Torque!
-	var aero_res := KSPPhysics.compute_aero_forces_and_torque(surface_vel, ship_basis, current_atmo_density, _aero_profile, dt)
+	# Authentic KSP Aerodynamics using real local atmospheric layer speed of sound c(h)!
+	var aero_res := KSPPhysics.compute_aero_forces_and_torque(surface_vel, ship_basis, current_atmo_density, _aero_profile, dt, current_speed_of_sound)
 	current_mach = float(aero_res["mach"])
 	current_dyn_pressure_kpa = float(aero_res["q_kpa"])
 	current_aoa_deg = float(aero_res["aoa_deg"])
@@ -1445,7 +1475,8 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	var eng_heat_frac: float = clampf(active_thrust_kn / maxf(max_available_thrust_kn, 1.0), 0.0, 1.0) if active_thrust_kn > 0.5 else 0.0
 	var therm_res := KSPPhysics.step_thermal_two_node(
 		current_skin_temp_k, current_internal_temp_k, ablator_remaining,
-		has_hs, heat_shield_aligned, current_atmo_density, surface_speed, eng_heat_frac, dt
+		has_hs, heat_shield_aligned, current_atmo_density, surface_speed, eng_heat_frac, dt,
+		current_atmo_temp_k, current_speed_of_sound
 	)
 	current_skin_temp_k = float(therm_res["skin_temp_k"])
 	current_internal_temp_k = float(therm_res["internal_temp_k"])
@@ -1507,7 +1538,6 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	_step_electric_charge(dt, dominant_body, sun_pos_d)
 
 	var non_grav_accel: Vector3 = thrust_accel + drag_accel + lift_accel + rcs_trans_accel
-	var total_accel: Vector3 = gravity_vec + non_grav_accel
 	current_g_force = non_grav_accel.length() / 9.81
 
 	# KSP Crew Sustained G-Load Accumulation (kerbalGPower = 4)
@@ -1517,9 +1547,11 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	crew_g_warn = bool(g_res["warn"])
 	crew_g_loc = bool(g_res["loc"])
 
-	# Symplectic Euler integration in 64-bit coordinates
-	vel_d = OrbitalMath.add64(vel_d, OrbitalMath.v64(total_accel.x * dt, total_accel.y * dt, total_accel.z * dt))
-	pos_d = OrbitalMath.add64(pos_d, OrbitalMath.scale64(vel_d, dt))
+	# 4-substep 64-bit Symplectic Velocity-Verlet integration in dominant_body's patched-conics inertial frame!
+	# Eliminates solar-orbit frame drift at 1x AND matches high-warp Velocity-Verlet seamlessly!
+	var verlet_res := OrbitalMath.integrate_orbit_verlet_accel(rel_pos_d, rel_vel_d, dominant_body.mu, non_grav_accel, dt, 4)
+	pos_d = OrbitalMath.add64(dominant_body.pos_d, verlet_res[0])
+	vel_d = OrbitalMath.add64(dominant_body.vel_d, verlet_res[1])
 
 	# --- ATTITUDE TORQUE: REAL MOMENT OF INERTIA, PID SAS, ENGINE GIMBAL, FINS, CoP-vs-CoM & RCS ---
 	var rcs_rot_act: float = _step_attitude(

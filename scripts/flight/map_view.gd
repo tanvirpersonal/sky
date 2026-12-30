@@ -244,14 +244,17 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 	if b.has_atmosphere:
 		var halo := MeshInstance3D.new()
 		var hm := SphereMesh.new()
-		hm.radius = r * 1.09
-		hm.height = r * 2.18
+		# Scale map atmosphere halo proportionally to each world's real physical atmosphere thickness ratio!
+		var atmo_ratio: float = clampf((b.atmo_height / maxf(b.radius, 1.0)) * 0.34, 0.045, 0.145)
+		hm.radius = r * (1.0 + atmo_ratio)
+		hm.height = hm.radius * 2.0
 		hm.radial_segments = 64
 		hm.rings = 32
 		halo.mesh = hm
 		var glow := ShaderMaterial.new()
 		glow.shader = load("res://assets/shaders/map_glow.gdshader")
 		glow.set_shader_parameter("air_color", b.atmo_color)
+		glow.set_shader_parameter("air_density", clampf(b.atmo_density_sl / 1.225, 0.15, 2.2))
 		halo.material_override = glow
 		globe.add_child(halo)
 		_lit_mats[b.id].append(glow)
@@ -471,7 +474,7 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 	# Redraw live Keplerian predicted trajectory
 	_orbit_im.clear_surfaces()
 	var dom_pos := OrbitalMath.to_vec3(OrbitalMath.sub64(dominant.pos_d, origin)) * MAP_SCALE
-	var pts := OrbitalMath.sample_orbit_points(orb, dominant.soi_radius, dominant.radius, 96)
+	var pts := OrbitalMath.sample_orbit_points(orb, dominant.soi_radius, dominant.radius, 128)
 	if pts.size() >= 2:
 		_orbit_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
 		for pt in pts:
@@ -481,7 +484,7 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 	# Redraw Predicted Post-Burn Maneuver Trajectory (amber-gold) if maneuver plan is active!
 	_maneuver_im.clear_surfaces()
 	if maneuver_orb.get("valid", false):
-		var mpts := OrbitalMath.sample_orbit_points(maneuver_orb, dominant.soi_radius, dominant.radius, 96)
+		var mpts := OrbitalMath.sample_orbit_points(maneuver_orb, dominant.soi_radius, dominant.radius, 128)
 		if mpts.size() >= 2:
 			_maneuver_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
 			for pt in mpts:
@@ -500,7 +503,7 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 
 	if orb.get("valid", false) and cam_dist < 3000.0:
 		var msc: float = clampf(cam_dist * 0.007, 0.5, 6.0)
-		if is_finite(orb["ap_alt"]) and orb["ap_alt"] > 500.0:  # not while sitting on the ground
+		if is_finite(orb["ap_alt"]) and orb["ap_alt"] > 250.0 and float(orb["r_ap"]) <= dominant.soi_radius * 1.02:
 			ap_marker.visible = true
 			ap_marker.position = dom_pos + orb["ap_pos"] * MAP_SCALE
 			ap_marker.scale = Vector3(msc, msc, msc)
@@ -508,7 +511,8 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 		else:
 			ap_marker.visible = false
 
-		if orb["pe_alt"] > -dominant.radius * 0.9:
+		# Only display PE marker when periapsis is actually above the planet's surface (no underground PE dot!)
+		if float(orb["pe_alt"]) >= 0.0:
 			pe_marker.visible = true
 			pe_marker.position = dom_pos + orb["pe_pos"] * MAP_SCALE
 			pe_marker.scale = Vector3(msc, msc, msc)

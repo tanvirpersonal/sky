@@ -936,10 +936,30 @@ func _physics_process(delta: float) -> void:
 	if warp > 50.0:
 		warp = minf(warp, _safe_warp(delta))
 	var dt_sim: float = delta * warp
+	# Snapshot dominant_body at t0 BEFORE advancing planets to t1 so patched-conics integration has ZERO planet-motion shift!
+	var prev_dom_pos_d: PackedFloat64Array = dominant_body.pos_d.duplicate()
+	var prev_dom_vel_d: PackedFloat64Array = dominant_body.vel_d.duplicate()
 	sim_time += dt_sim
 	solar.update_positions(sim_time)
 
-	# Patched-conics Sphere of Influence check!
+	# Compute live Transfer Guidance
+	_guidance_info = OrbitalMath.compute_transfer_guidance(
+		vessel.pos_d, vessel.vel_d, dominant_body, target_body, solar.get_body("solis")
+	)
+	var tgt_burn_dir: Vector3 = _guidance_info.get("burn_dir", Vector3.ZERO)
+
+	# Step rocket physics in dominant_body's patched-conics inertial frame (t0 -> t1)
+	var man_burn_dir: Vector3 = maneuver_planner.burn_dir_world if maneuver_planner != null else Vector3.ZERO
+	var sun_body := solar.get_body("solis")
+	var sun_pos_d: PackedFloat64Array = sun_body.pos_d if sun_body != null else OrbitalMath.v64(0.0, 0.0, 0.0)
+	var terra_body := solar.get_body("terra")
+	var terra_pos_d: PackedFloat64Array = terra_body.pos_d if terra_body != null else sun_pos_d
+	vessel.step_physics(
+		dt_sim, warp, dominant_body, tgt_burn_dir, origin_d, fx_world_root,
+		man_burn_dir, sun_pos_d, terra_pos_d, prev_dom_pos_d, prev_dom_vel_d
+	)
+
+	# Patched-conics Sphere of Influence check at synchronized t1 positions!
 	var new_dom := solar.find_dominant_body(vessel.pos_d)
 	if new_dom != dominant_body:
 		var old_name := dominant_body.display_name
@@ -950,30 +970,21 @@ func _physics_process(delta: float) -> void:
 			if GameState.award_milestone("soi_" + dominant_body.id, "Reached %s SOI" % dominant_body.display_name, 30.0 * dominant_body.science_multiplier):
 				SoundManager.play_sfx("science", -6.0)
 
-	# Compute live Transfer Guidance & Orbital Elements
-	_guidance_info = OrbitalMath.compute_transfer_guidance(
-		vessel.pos_d, vessel.vel_d, dominant_body, target_body, solar.get_body("solis")
-	)
-	var tgt_burn_dir: Vector3 = _guidance_info.get("burn_dir", Vector3.ZERO)
-
-	# Step rocket physics (with Maneuver SAS vector & Sun position for solar/eclipse flux!)
-	var man_burn_dir: Vector3 = maneuver_planner.burn_dir_world if maneuver_planner != null else Vector3.ZERO
-	var sun_body := solar.get_body("solis")
-	var sun_pos_d: PackedFloat64Array = sun_body.pos_d if sun_body != null else OrbitalMath.v64(0.0, 0.0, 0.0)
-	var terra_body := solar.get_body("terra")
-	var terra_pos_d: PackedFloat64Array = terra_body.pos_d if terra_body != null else sun_pos_d
-	vessel.step_physics(dt_sim, warp, dominant_body, tgt_burn_dir, origin_d, fx_world_root, man_burn_dir, sun_pos_d, terra_pos_d)
-
 	# Floating Origin Recenter (keeps 32-bit GPU rendering razor-sharp across millions of meters!)
 	# On the pad the origin follows the rocket every frame. Otherwise the planet's spin slides the whole
 	# scene through the shadow map and the shadows crawl over the hull.
 	if vessel.state == RocketVessel.VesselState.LANDED or OrbitalMath.dist64(vessel.pos_d, origin_d) > 180.0:
 		origin_d = vessel.pos_d.duplicate()
 
-	# Compute live Keplerian orbital elements relative to dominant body
-	var rel_p := OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.pos_d, dominant_body.pos_d))
-	var rel_v := OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.vel_d, dominant_body.vel_d))
-	_orbit_info = OrbitalMath.compute_orbit(rel_p, rel_v, dominant_body.mu, dominant_body.radius)
+	# Compute exact 64-bit Keplerian orbital elements relative to dominant body (with true pole & Karman boundary!)
+	var rel_p_d := OrbitalMath.sub64(vessel.pos_d, dominant_body.pos_d)
+	var rel_v_d := OrbitalMath.sub64(vessel.vel_d, dominant_body.vel_d)
+	var rel_p := OrbitalMath.to_vec3(rel_p_d)
+	var rel_v := OrbitalMath.to_vec3(rel_v_d)
+	_orbit_info = OrbitalMath.compute_orbit64(
+		rel_p_d, rel_v_d, dominant_body.mu, dominant_body.radius,
+		dominant_body.atmo_height, OrbitalMath.body_north_pole(dominant_body)
+	)
 
 	if maneuver_planner != null:
 		maneuver_planner.step_maneuver(dt_sim)
@@ -1040,7 +1051,9 @@ func _sync_world_transforms(force_patch: bool) -> void:
 	var is_terra_atmo := (dominant_body.id == "terra" and not map_mode)
 	var terra_atmo_k: float = 0.0
 	if is_terra_atmo:
-		terra_atmo_k = 1.0 - smoothstep(4500.0, 24000.0, vessel.current_altitude_agl)
+		# Transitions cleanly through Terra's real atmospheric thickness (Troposphere -> Karman line 3.6 km -> Space!)
+		var ah: float = maxf(dominant_body.atmo_height, 1000.0)
+		terra_atmo_k = 1.0 - smoothstep(ah * 0.32, ah * 1.12, vessel.current_altitude_asl)
 
 	# Smooth continuous 3D solar arc sweeping from East (+X sunrise behind tower) -> Zenith -> West (-X coastal sunset over ocean)
 	var sun_ang := (_solar_phase - 0.5) * TAU # 0 at Noon, +PI/2 at Sunset (-X), -PI/2 at Sunrise (+X), +-PI at Midnight
@@ -1135,12 +1148,15 @@ func _sync_world_transforms(force_patch: bool) -> void:
 	var zen_col: Color = dominant_body.sky_zenith_color
 	var hor_col: Color = dominant_body.sky_horizon_color
 	if dominant_body.has_atmosphere:
-		atmo_blend = clampf(vessel.current_atmo_density / maxf(dominant_body.atmo_density_sl, 0.1), 0.0, 1.0)
-		atmo_blend = pow(atmo_blend, 0.58)
+		var atmo_s: Dictionary = dominant_body.get_atmosphere_sample(vessel.current_altitude_asl)
+		var p_norm: float = clampf(float(atmo_s["pressure_atm"]) / maxf(dominant_body.atmo_pressure_sl if dominant_body.atmo_pressure_sl > 0.001 else (dominant_body.atmo_density_sl / 1.225), 0.05), 0.0, 1.0)
+		var dens_vis: float = clampf(pow(dominant_body.atmo_density_sl / 1.0, 0.45), 0.32, 1.15)
+		atmo_blend = clampf(pow(p_norm, 0.42) * dens_vis, 0.0, 1.0)
 		zen_col = dominant_body.sky_zenith_color.lerp(pad_zenith, terra_atmo_k)
 		hor_col = dominant_body.sky_horizon_color.lerp(pad_horizon, terra_atmo_k)
 	var eff_atmo_p: float = 0.0 if map_mode else atmo_blend
-	var eff_clouds_p: float = pad_clouds * terra_atmo_k if is_terra_atmo else (0.35 if dominant_body.has_atmosphere else 0.0)
+	var tropo_cloud_fade: float = 1.0 - smoothstep(dominant_body.atmo_height * 0.20, dominant_body.atmo_height * 0.50, vessel.current_altitude_asl) if dominant_body.has_atmosphere else 0.0
+	var eff_clouds_p: float = (pad_clouds * terra_atmo_k if is_terra_atmo else (0.35 if dominant_body.has_atmosphere else 0.0)) * tropo_cloud_fade
 	var eff_sunset_p: float = pad_sunset_glow * terra_atmo_k if is_terra_atmo else 0.0
 	var eff_bright_p: float = lerpf(1.0, pad_sky_bright, terra_atmo_k) if is_terra_atmo else 1.0
 	var eff_dim_p: float = 0.45 if map_mode else 1.0
@@ -1205,8 +1221,8 @@ func _sync_world_transforms(force_patch: bool) -> void:
 			var base_amb_e := lerpf(0.032, 0.34, atmo_blend)
 			env_live.ambient_light_energy = lerpf(base_amb_e, pad_amb_energy, terra_atmo_k)
 			env_live.ambient_light_color = Color(0.16, 0.28, 0.50).lerp(pad_amb_col, terra_atmo_k)
-			# Dynamic atmospheric depth haze on Terra surface (golden peach at sunset, deep sapphire at night, disabled in space!)
-			var haze_k := terra_atmo_k * (1.0 - smoothstep(1200.0, 6500.0, vessel.current_altitude_agl))
+			# Dynamic atmospheric depth haze confined realistically to Terra's lower Troposphere/Stratosphere (disabled in space!)
+			var haze_k := terra_atmo_k * (1.0 - smoothstep(dominant_body.atmo_height * 0.20, dominant_body.atmo_height * 0.72, vessel.current_altitude_asl))
 			env_live.fog_enabled = haze_k > 0.02 and not map_mode
 			if env_live.fog_enabled:
 				var fog_col := Color(0.035, 0.055, 0.12).lerp(Color(0.56, 0.34, 0.20), pad_golden_k).lerp(Color(0.46, 0.66, 0.88), pad_day_k * (1.0 - pad_golden_k))
@@ -1318,6 +1334,7 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	var hot: String = "  OVERHEAT!" if vessel.current_skin_temp_k / maxf(vessel.max_skin_temp_k, 100.0) >= 0.625 else ""
 	var gload_tag: String = "  G-LOC!" if vessel.crew_g_loc else ("  HIGH-G!" if vessel.crew_g_warn else "")
 	var aero_tag: String = ("  •  M%.2f  Q%.1f" % [vessel.current_mach, vessel.current_dyn_pressure_kpa]) if (vessel.current_dyn_pressure_kpa > 0.15 or vessel.current_mach > 0.15) else ""
+	var atmo_layer_tag: String = ("  •  %s %.0fK" % [vessel.current_atmo_layer_short, vessel.current_atmo_temp_k]) if (dominant_body.has_atmosphere and vessel.current_atmo_density > 0.0001 and vessel.state == RocketVessel.VesselState.FLYING) else ""
 	var wave_tag: String = ("  •  WAVE %+.1fm" % vessel.current_wave_height) if (vessel.is_splashed or vessel.water_submerged_frac > 0.05) else ""
 	var ec_pct: int = int(round(100.0 * vessel.electric_charge / maxf(vessel.max_electric_charge, 1.0)))
 	var ec_tag: String = "  •  EC %d%%%s" % [ec_pct, " (ECL)" if vessel.in_eclipse else ""]
@@ -1333,7 +1350,7 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	var mp_tag: String = ("  •  MP %.0f" % vessel.monopropellant) if vessel.has_rcs else ""
 	var abl_tag: String = ("  •  ABL %.0f" % vessel.ablator_remaining) if vessel.max_ablator > 0.0 and vessel.reentry_heat > 0.08 else ""
 	vessel_stats_lbl.text = "Δv %.0f m/s" % vessel.remaining_dv
-	detail_lbl.text = "TWR %.2f  •  %.1f t%s%s%s%s%s%s%s%s" % [twr_now, vessel.total_mass, aero_tag, wave_tag, ec_tag, comm_tag, mp_tag, abl_tag, gload_tag, hot]
+	detail_lbl.text = "TWR %.2f  •  %.1f t%s%s%s%s%s%s%s%s%s" % [twr_now, vessel.total_mass, atmo_layer_tag, aero_tag, wave_tag, ec_tag, comm_tag, mp_tag, abl_tag, gload_tag, hot]
 	detail_lbl.modulate = Color(1.6, 0.55, 0.45) if (hot != "" or vessel.crew_g_loc) else (Color(1.25, 0.92, 0.48) if vessel.crew_g_warn else Color.WHITE)
 
 	# Update Navball attitude & vector markers (tracks active Surface or Orbit velocity frame!)
@@ -1349,14 +1366,18 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	var inc_txt := ""
 	var status := ("SPLASHED" if vessel.is_splashed else "LANDED") if vessel.state == RocketVessel.VesselState.LANDED else ("CRASHED" if vessel.state == RocketVessel.VesselState.CRASHED else "FLYING")
 	if flying:
-		ap = "ESCAPE" if not is_finite(_orbit_info["ap_alt"]) else _fmt_dist(_orbit_info["ap_alt"])
-		pe = _fmt_dist(_orbit_info["pe_alt"])
+		var t_ap_v: float = float(_orbit_info.get("time_to_ap", INF))
+		var t_pe_v: float = float(_orbit_info.get("time_to_pe", INF))
+		var t_ap_s: String = (" [color=#7aa6c8](%s)[/color]" % _fmt_eta(t_ap_v)) if (is_finite(t_ap_v) and t_ap_v < 86400.0) else ""
+		var t_pe_s: String = (" [color=#c8a472](%s)[/color]" % _fmt_eta(t_pe_v)) if (is_finite(t_pe_v) and t_pe_v < 86400.0 and float(_orbit_info["pe_alt"]) >= 0.0) else ""
+		ap = "ESC" if not is_finite(_orbit_info["ap_alt"]) else (_fmt_dist(_orbit_info["ap_alt"]) + t_ap_s)
+		pe = _fmt_dist(_orbit_info["pe_alt"]) + t_pe_s
 		status = "ORBIT" if _orbit_info["is_orbit"] else ("ESCAPE" if _orbit_info["is_hyperbolic"] else "SUBORBITAL")
-		inc_txt = "   [color=#94b0cc]INC[/color] %.1f°   [color=#94b0cc]ECC[/color] %.2f" % [float(_orbit_info.get("inc_deg", 0.0)), float(_orbit_info.get("ecc", 0.0))]
+		inc_txt = "  [color=#94b0cc]i[/color] %.1f°  [color=#94b0cc]e[/color] %.2f" % [float(_orbit_info.get("inc_deg", 0.0)), float(_orbit_info.get("ecc", 0.0))]
 	var path := "%s  •  %s" % [dominant_body.display_name.to_upper(), status]
 	if soi_lbl.text != path:
 		soi_lbl.text = path
-	var txt := "[color=#94b0cc]AP[/color] %s   [color=#94b0cc]PE[/color] %s%s" % [ap, pe, inc_txt]
+	var txt := "[color=#94b0cc]AP[/color] %s  [color=#94b0cc]PE[/color] %s%s" % [ap, pe, inc_txt]
 	if orbit_info_lbl.text != txt:
 		orbit_info_lbl.text = txt
 
@@ -1674,6 +1695,15 @@ func _fmt_dist(m: float) -> String:
 	elif am >= 1000.0:
 		return "%.2f km" % (m / 1000.0)
 	return "%.0f m" % m
+
+
+static func _fmt_eta(sec: float) -> String:
+	var a := int(maxf(sec, 0.0))
+	if a >= 3600:
+		return "%dh%02dm" % [a / 3600, (a / 60) % 60]
+	if a >= 60:
+		return "%dm%02ds" % [a / 60, a % 60]
+	return "%ds" % a
 
 
 func _setup_local_belt_field() -> void:

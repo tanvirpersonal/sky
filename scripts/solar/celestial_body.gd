@@ -28,6 +28,8 @@ var has_atmosphere: bool = false
 var atmo_height: float = 0.0
 var atmo_scale_height: float = 650.0
 var atmo_density_sl: float = 1.225
+var atmo_pressure_sl: float = 0.0 # Earth atm at sea level (0 = derive from atmo_density_sl / 1.225)
+var atmo_molar_mass: float = 28.97 # g/mol (Earth N2/O2 = 28.97, CO2 = 44.0, H2/He = 2.3)
 var atmo_color: Color = Color(0.35, 0.65, 1.0)
 var sky_zenith_color: Color = Color(0.08, 0.25, 0.58)
 var sky_horizon_color: Color = Color(0.55, 0.78, 0.98)
@@ -76,9 +78,12 @@ var ring_gap_pos: float = 0.62
 var ring_gap_width: float = 0.075
 var ring_seed: float = 17.0
 
-# Live 64-bit universal position & velocity [x, y, z]
+# Live 64-bit universal position & velocity [x, y, z] + previous update_positions state for patched-conics sync
 var pos_d: PackedFloat64Array = PackedFloat64Array([0.0, 0.0, 0.0])
 var vel_d: PackedFloat64Array = PackedFloat64Array([0.0, 0.0, 0.0])
+var prev_pos_d: PackedFloat64Array = PackedFloat64Array([0.0, 0.0, 0.0])
+var prev_vel_d: PackedFloat64Array = PackedFloat64Array([0.0, 0.0, 0.0])
+var update_epoch: int = 0
 
 # Space Center launchpad sits at +Y pole of Terra with a smooth flat coastal plateau
 const LAUNCHPAD_NORMAL: Vector3 = Vector3(0.0, 1.0, 0.0)
@@ -260,13 +265,118 @@ func get_surface_color(n: Vector3, h: float) -> Color:
 		return color_high.lerp(color_peak, (t2 - 0.75) / 0.25)
 
 
+## Closed-form hydrostatic integral of dz / T_ratio(z) across a piecewise-linear atmospheric layer.
+static func _barometric_segment(z_a: float, z_b: float, t_a: float, t_b: float, z_end: float) -> float:
+	if z_end <= z_a:
+		return 0.0
+	var z_hi: float = minf(z_end, z_b)
+	var span: float = maxf(z_b - z_a, 1e-6)
+	var dz: float = z_hi - z_a
+	var t_hi: float = lerpf(t_a, t_b, dz / span)
+	var dt: float = t_hi - t_a
+	if absf(dt) < 1e-5:
+		return dz / maxf(t_a, 0.1)
+	return (dz / dt) * log(maxf(t_hi, 0.1) / maxf(t_a, 0.1))
+
+
+## Realistic 4-layer vertical planetary atmosphere profile (US Standard Atmosphere scaled per planet):
+##   0.00..0.22  TROPOSPHERE  — dense weather & cloud band (~75% of air mass, adiabatic cooling)
+##   0.22..0.52  STRATOSPHERE — ozone/absorber warming inversion, sky turns deep indigo
+##   0.52..0.78  MESOSPHERE   — cold rarefied upper air where hypersonic reentry plasma ignites
+##   0.78..1.00  THERMOSPHERE — ultra-thin exobase tapering C1-smoothly to exact 0 at Karman line
+## Returns { density, pressure_atm, temp_k, speed_of_sound, layer_name, layer_short, optical_depth, normalized_alt }.
+func get_atmosphere_sample(alt_m: float) -> Dictionary:
+	if not has_atmosphere or atmo_height <= 1.0 or alt_m >= atmo_height:
+		return {
+			"density": 0.0,
+			"pressure_atm": 0.0,
+			"temp_k": 4.0,
+			"speed_of_sound": 115.0,
+			"layer_name": "VACUUM",
+			"layer_short": "VAC",
+			"optical_depth": 0.0,
+			"normalized_alt": 1.0,
+		}
+
+	var h_top: float = maxf(atmo_height, 1.0)
+	var clamped_alt: float = maxf(alt_m, 0.0)
+	var z: float = clampf(clamped_alt / h_top, 0.0, 1.0)
+
+	# Four standard vertical thermal layer boundaries (normalized to Karman boundary atmo_height)
+	const Z1: float = 0.22 # Tropopause
+	const Z2: float = 0.52 # Stratopause
+	const Z3: float = 0.78 # Mesopause
+	const T0: float = 1.00 # Sea-level surface temperature
+	const T1: float = 0.76 # Cold tropopause (Earth: 288K -> 219K)
+	const T2: float = 0.93 # Warm stratopause (ozone/UV absorption)
+	const T3: float = 0.63 # Cold mesopause (Earth: ~181K)
+	const T4: float = 1.15 # Solar-heated lower thermosphere
+
+	var t_ratio: float
+	var layer_name: String
+	var layer_short: String
+	if z < Z1:
+		t_ratio = lerpf(T0, T1, z / Z1)
+		layer_name = "TROPOSPHERE"
+		layer_short = "TROPO"
+	elif z < Z2:
+		t_ratio = lerpf(T1, T2, (z - Z1) / (Z2 - Z1))
+		layer_name = "STRATOSPHERE"
+		layer_short = "STRATO"
+	elif z < Z3:
+		t_ratio = lerpf(T2, T3, (z - Z2) / (Z3 - Z2))
+		layer_name = "MESOSPHERE"
+		layer_short = "MESO"
+	else:
+		t_ratio = lerpf(T3, T4, (z - Z3) / (1.0 - Z3))
+		layer_name = "THERMOSPHERE"
+		layer_short = "THERMO"
+
+	# Exact hydrostatic barometric column integral: d(ln P)/dh = -1 / (H0 * T_ratio(h))
+	var h0: float = maxf(atmo_scale_height, 50.0)
+	var baro_int: float = (h_top / h0) * (
+		_barometric_segment(0.0, Z1, T0, T1, z)
+		+ _barometric_segment(Z1, Z2, T1, T2, z)
+		+ _barometric_segment(Z2, Z3, T2, T3, z)
+		+ _barometric_segment(Z3, 1.0, T3, T4, z)
+	)
+	# Smooth C1 exobase taper over upper thermosphere (84%..100%) -> exact 0.0 at Karman line
+	var karman_taper: float = 1.0 - smoothstep(0.84, 1.0, z)
+	var p_ratio: float = exp(-baro_int) * karman_taper
+	var p_sl: float = atmo_pressure_sl if atmo_pressure_sl > 0.0001 else (atmo_density_sl / 1.225)
+	var pressure_atm: float = p_sl * p_ratio
+	# Ideal gas law: rho / rho_sl = (P / P_sl) / (T / T_sl) -> strictly monotonic across all layers
+	var density: float = atmo_density_sl * (p_ratio / maxf(t_ratio, 0.25))
+	var t_sl: float = maxf(equilibrium_temp_k, 60.0)
+	var temp_k: float = t_sl * t_ratio
+	# Local acoustic speed scaled to Skyward's 115 m/s at Terra SL (288.15 K, M = 28.97 g/mol)
+	var speed_of_sound: float = clampf(115.0 * sqrt((temp_k / 288.15) * (28.97 / maxf(atmo_molar_mass, 2.0))), 42.0, 320.0)
+	var optical_depth: float = clampf(p_ratio * clampf(atmo_density_sl / 1.0, 0.20, 2.2), 0.0, 1.5)
+
+	return {
+		"density": density,
+		"pressure_atm": pressure_atm,
+		"temp_k": temp_k,
+		"speed_of_sound": speed_of_sound,
+		"layer_name": layer_name,
+		"layer_short": layer_short,
+		"optical_depth": optical_depth,
+		"normalized_alt": z,
+	}
+
+
 ## Atmospheric density (kg/m^3) at sea-level altitude `alt_m`.
 func get_atmo_density(alt_m: float) -> float:
 	if not has_atmosphere or alt_m >= atmo_height:
 		return 0.0
-	var clamped_alt := maxf(alt_m, 0.0)
-	var fade: float = clampf(1.0 - (clamped_alt / atmo_height), 0.0, 1.0)
-	return atmo_density_sl * exp(-clamped_alt / maxf(atmo_scale_height, 50.0)) * minf(fade * 4.0, 1.0)
+	return float(get_atmosphere_sample(alt_m)["density"])
+
+
+## Atmospheric static pressure (Earth atm) at sea-level altitude `alt_m`.
+func get_atmo_pressure_atm(alt_m: float) -> float:
+	if not has_atmosphere or alt_m >= atmo_height:
+		return 0.0
+	return float(get_atmosphere_sample(alt_m)["pressure_atm"])
 
 
 ## Per-vertex ground material blend weights for triplanar terrain shading:
