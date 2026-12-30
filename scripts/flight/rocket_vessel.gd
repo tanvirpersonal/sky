@@ -3,6 +3,7 @@ extends Node3D
 
 const KSPPhysics := preload("res://scripts/flight/ksp_physics.gd")
 const OceanPhysics := preload("res://scripts/flight/ocean_physics.gd")
+const AntennaRig := preload("res://scripts/flight/antenna_rig.gd")
 
 ## Full 6-DOF KSP-style Rocket Vessel simulation with:
 ##   - Blender 3D modular parts + real stage decoupling into tumbling DebrisStages
@@ -46,6 +47,8 @@ var gear_deployed: bool = false
 var gear_anim: float = 0.0 # 0=stowed, 1=deployed
 var solar_deployed: bool = false
 var solar_anim: float = 0.0
+var antennas_deployed: bool = false
+var antenna_anim: float = 0.0 # 0=folded/stowed, 1=unfolded/deployed
 var chutes_deployed: bool = false
 var chute_state: ChuteState = ChuteState.STOWED
 var chute_inflate: float = 0.0
@@ -106,6 +109,14 @@ var has_landing_legs: bool = false
 var has_parachutes: bool = false
 var has_solar_panels: bool = false
 var has_science_dish: bool = false
+var has_antennas: bool = false
+var intact_antenna_count: int = 0
+var broken_antenna_count: int = 0
+var comm_signal_strength: float = 1.0
+var comm_link_status: String = "LOCAL"
+var comm_occluded: bool = false
+var comm_range_m: float = AntennaRig.INTERNAL_POD_RANGE_M
+var comm_distance_m: float = 0.0
 var has_rcs: bool = false
 var rcs_part_count: int = 0
 var rcs_puff_intensity: float = 0.0
@@ -160,6 +171,15 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 	gear_anim = 0.0
 	solar_deployed = false
 	solar_anim = 0.0
+	antennas_deployed = false
+	antenna_anim = 0.0
+	intact_antenna_count = 0
+	broken_antenna_count = 0
+	comm_signal_strength = 1.0
+	comm_link_status = "LOCAL"
+	comm_occluded = false
+	comm_range_m = AntennaRig.INTERNAL_POD_RANGE_M
+	comm_distance_m = 0.0
 	chutes_deployed = false
 	chute_state = ChuteState.STOWED
 	chute_inflate = 0.0
@@ -231,6 +251,12 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 			if found_sw is Node3D:
 				solar_wing = found_sw
 				solar_wing.scale.x = 0.06 # Folded inside housing for launch!
+
+		var antenna_rig: Dictionary = {}
+		if bool(def.get("is_antenna", false)) and model != null:
+			antenna_rig = AntennaRig.bind_antenna_rig(model, str(def.get("antenna_anim_kind", "")))
+			if bool(antenna_rig.get("valid", false)):
+				AntennaRig.apply_pose(antenna_rig, 0.0, false) # Cleanly folded/stowed on launchpad!
 
 		var chute_canopy: Node3D = null
 		if role == "parachute":
@@ -324,6 +350,8 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 			"exhaust_fx": fx,
 			"leg_strut": leg_strut,
 			"solar_wing": solar_wing,
+			"antenna_rig": antenna_rig,
+			"antenna_broken": false,
 			"chute_canopy": chute_canopy,
 			"rcs_puff_root": rcs_puff_root,
 			"rcs_puff_mat": rcs_puff_mat,
@@ -492,6 +520,9 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 	has_parachutes = false
 	has_solar_panels = false
 	has_science_dish = false
+	has_antennas = false
+	intact_antenna_count = 0
+	broken_antenna_count = 0
 	has_rcs = false
 	rcs_part_count = 0
 
@@ -538,6 +569,12 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 			has_solar_panels = true
 		elif role == "science_dish":
 			has_science_dish = true
+		if bool(def.get("is_antenna", false)):
+			has_antennas = true
+			if bool(p.get("antenna_broken", false)):
+				broken_antenna_count += 1
+			else:
+				intact_antenna_count += 1
 
 	total_mass = maxf(m_tot, 0.2)
 	dry_mass = maxf(m_dry, 0.2)
@@ -920,6 +957,43 @@ func toggle_solar() -> void:
 	emit_signal("status_message", "Solar Arrays: " + ("EXTENDED" if solar_deployed else "RETRACTED"))
 
 
+func toggle_antennas() -> void:
+	if not has_antennas:
+		emit_signal("status_message", "No Deployable Antennas installed on this rocket!")
+		return
+	if intact_antenna_count <= 0:
+		antennas_deployed = false
+		emit_signal("status_message", "All deployable antennas snapped off! Return to VAB to repair.")
+		return
+	antennas_deployed = not antennas_deployed
+	SoundManager.play_sfx("gear", -7.5, 1.32 if antennas_deployed else 0.88)
+	emit_signal("status_message", "Antennas: " + ("UNFOLDING [C]" if antennas_deployed else "FOLDING [C]"))
+
+
+func get_best_science_multiplier() -> float:
+	var best: float = 1.0
+	for p in live_parts:
+		if p["decoupled"]:
+			continue
+		var def: Dictionary = p["def"]
+		var bonus: float = float(def.get("science_bonus", 1.0))
+		if bonus <= 1.0:
+			continue
+		if bool(def.get("is_antenna", false)):
+			if not bool(p.get("antenna_broken", false)) and (antennas_deployed or antenna_anim > 0.45):
+				best = maxf(best, bonus)
+		else:
+			best = maxf(best, bonus)
+	return best
+
+
+func consume_transmission_ec(amount: float) -> bool:
+	if electric_charge < amount * 0.5:
+		return false
+	electric_charge = maxf(0.0, electric_charge - amount)
+	return true
+
+
 func deploy_parachutes() -> void:
 	if not has_parachutes:
 		emit_signal("status_message", "No Parachute installed on this rocket!")
@@ -994,7 +1068,8 @@ func has_active_launch_clamps() -> bool:
 
 ## Main physics step called from FlightController (supports 1x physics & high-speed orbital Time Warp!).
 func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_burn_dir: Vector3,
-		origin_d: PackedFloat64Array, fx_parent: Node3D, maneuver_burn_dir: Vector3 = Vector3.ZERO, sun_pos_d: PackedFloat64Array = PackedFloat64Array()) -> void:
+		origin_d: PackedFloat64Array, fx_parent: Node3D, maneuver_burn_dir: Vector3 = Vector3.ZERO,
+		sun_pos_d: PackedFloat64Array = PackedFloat64Array(), terra_pos_d: PackedFloat64Array = PackedFloat64Array()) -> void:
 	if state == VesselState.CRASHED:
 		SoundManager.stop_engine()
 		return
@@ -1004,8 +1079,11 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	ocean_time += dt_wave
 	splash_age = minf(splash_age + dt_wave, 99.0)
 
-	# Animate Blender articulated parts (Landing Legs, Solar Wings, Parachute Canopy)
+	# Animate Blender articulated parts (Landing Legs, Solar Wings, Folding Antennas, Parachute Canopy)
 	_animate_instruments(dt_wave)
+
+	# Update live KSP CommNet link range, signal strength & planetary horizon occlusion!
+	_step_commnet(dominant_body, terra_pos_d)
 
 	# Update detached stage debris
 	_step_debris(minf(dt, 0.05), dominant_body, origin_d)
@@ -1274,6 +1352,9 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	var lift_accel: Vector3 = aero_res["lift_accel"]
 	var aero_torque_local: Vector3 = aero_res["aero_torque_local"]
 	var aero_ctrl_torque: float = float(aero_res["aero_ctrl_torque"])
+
+	# Authentic KSP ModuleDeployableAntenna aerodynamic snap breakage under high atmospheric Q!
+	_step_antenna_aero_breakage()
 
 	# Authentic KSP Two-Node Thermal Physics (Skin <-> Internal Conduction, T^4 Radiation, ModuleAblator Pyrolysis!)
 	var has_hs: bool = false
@@ -1787,6 +1868,8 @@ func _step_electric_charge(dt: float, dominant_body: CelestialBody, sun_pos_d: P
 	var drain: float = 0.05 # Baseline avionics draw
 	if sas_enabled and state == VesselState.FLYING:
 		drain += 0.24 + ang_vel.length() * 0.30
+	if antennas_deployed and antenna_anim > 0.5 and intact_antenna_count > 0:
+		drain += 0.06 * float(intact_antenna_count)
 
 	# Engine alternator charges batteries while liquid engines fire!
 	if active_thrust_kn > 5.0:
@@ -1848,11 +1931,79 @@ func _update_rcs_puffs(intensity: float) -> void:
 					mat.albedo_color = Color(0.74, 0.92, 1.0, clampf(intensity * 0.44, 0.0, 0.48))
 
 
+func _step_antenna_aero_breakage() -> void:
+	if not has_antennas or not antennas_deployed or antenna_anim <= 0.35:
+		return
+	var snapped_any: bool = false
+	for p in live_parts:
+		if p["decoupled"] or bool(p.get("antenna_broken", false)):
+			continue
+		var def: Dictionary = p["def"]
+		if not bool(def.get("is_antenna", false)):
+			continue
+		var break_q: float = float(def.get("break_q_kpa", 15.0))
+		if current_dyn_pressure_kpa > break_q:
+			p["antenna_broken"] = true
+			snapped_any = true
+			var rig: Dictionary = p.get("antenna_rig", {})
+			if not rig.is_empty():
+				AntennaRig.apply_pose(rig, 0.0, true)
+			SoundManager.play_sfx("decouple", -5.0, 1.45)
+			emit_signal("status_message", "%s snapped off by aerodynamic pressure (Q=%.1f kPa)! Fold antennas [C] in atmosphere!" % [
+				str(def.get("short_name", "Antenna")), current_dyn_pressure_kpa
+			])
+	if snapped_any:
+		intact_antenna_count = 0
+		broken_antenna_count = 0
+		for p in live_parts:
+			if p["decoupled"]:
+				continue
+			if bool(p["def"].get("is_antenna", false)):
+				if bool(p.get("antenna_broken", false)):
+					broken_antenna_count += 1
+				else:
+					intact_antenna_count += 1
+		if intact_antenna_count <= 0:
+			antennas_deployed = false
+
+
+func _step_commnet(dominant_body: CelestialBody, terra_pos_d: PackedFloat64Array) -> void:
+	var active_powers: Array[float] = []
+	var has_active_relay: bool = false
+	var has_stowed: bool = false
+	var is_open: bool = antennas_deployed and antenna_anim > 0.60
+	for p in live_parts:
+		if p["decoupled"] or bool(p.get("antenna_broken", false)):
+			continue
+		var def: Dictionary = p["def"]
+		if not bool(def.get("is_antenna", false)):
+			continue
+		if is_open:
+			active_powers.append(float(def.get("antenna_power_m", 1.0e6)))
+			if bool(def.get("antenna_relay", false)):
+				has_active_relay = true
+		else:
+			has_stowed = true
+	var ref_terra_d: PackedFloat64Array = terra_pos_d
+	if ref_terra_d.size() != 3 and dominant_body != null and str(dominant_body.id) == "terra":
+		ref_terra_d = dominant_body.pos_d
+	var res := AntennaRig.compute_commnet_link(
+		pos_d, ref_terra_d, dominant_body, active_powers, has_active_relay, has_stowed
+	)
+	comm_signal_strength = float(res["signal"])
+	comm_link_status = str(res["status"])
+	comm_occluded = bool(res["occluded"])
+	comm_range_m = float(res["range_m"])
+	comm_distance_m = float(res["distance_m"])
+
+
 func _animate_instruments(dt: float) -> void:
 	var target_gear: float = 1.0 if gear_deployed else 0.0
 	gear_anim = move_toward(gear_anim, target_gear, dt * 1.4)
 	var target_solar: float = 1.0 if solar_deployed else 0.0
 	solar_anim = move_toward(solar_anim, target_solar, dt * 1.1)
+	var target_ant: float = 1.0 if (antennas_deployed and intact_antenna_count > 0) else 0.0
+	antenna_anim = move_toward(antenna_anim, target_ant, dt * 0.54)
 	var target_chute: float = 0.0
 	if chute_state == ChuteState.SEMI_DEPLOYED:
 		target_chute = 0.38
@@ -1871,6 +2022,9 @@ func _animate_instruments(dt: float) -> void:
 			var sw: Node3D = p["solar_wing"]
 			var s_s: float = solar_anim * solar_anim * (3.0 - 2.0 * solar_anim)
 			sw.scale.x = lerpf(0.06, 1.0, s_s)
+		var arig = p.get("antenna_rig")
+		if arig is Dictionary and not arig.is_empty():
+			AntennaRig.apply_pose(arig, antenna_anim, bool(p.get("antenna_broken", false)))
 		if p["chute_canopy"] != null:
 			var cc: Node3D = p["chute_canopy"]
 			cc.visible = chute_inflate > 0.02

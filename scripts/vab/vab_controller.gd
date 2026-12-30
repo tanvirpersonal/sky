@@ -4,6 +4,7 @@ extends Node3D
 ## Preserves full vehicle assembly workflow while integrating modular `HangarEnvironment`,
 ## 7 custom PBR industrial shaders, Low/Medium/High/Ultra quality presets, and upgraded aerospace UI.
 
+const AntennaRig := preload("res://scripts/flight/antenna_rig.gd")
 const SYM_MODES: Array[int] = [1, 2, 3, 4, 6, 8]
 const ENV_NAMES: Array[String] = ["Terra", "Vacuum", "Luna", "Ares", "Veridia", "Cryon"]
 
@@ -89,6 +90,8 @@ var _ghost_pool_mat: Material = null
 var selected_uid: int = -1
 var preview_gear_down: bool = false
 var preview_solar_open: bool = false
+var preview_antennas_open: bool = false
+var _vab_antenna_rigs: Array[Dictionary] = [] # { uid, rig, t }
 var show_com: bool = false
 var show_cot: bool = false
 var show_col: bool = false
@@ -984,7 +987,7 @@ func _setup_ui() -> void:
 	gear_prev_btn.custom_minimum_size = Vector2(38, 38)
 	gear_prev_btn.icon = VABIcons.get_icon("deploy_preview", Color(0.84, 0.92, 1.0), 20)
 	gear_prev_btn.icon_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	gear_prev_btn.tooltip_text = "Toggle Landing Gear & Solar Preview"
+	gear_prev_btn.tooltip_text = "Toggle Landing Gear, Solar & Antenna Fold/Unfold Preview"
 	UITheme.style_button(gear_prev_btn, Color(0.11, 0.16, 0.23), Color(0.28, 0.40, 0.56), Color.WHITE, 19, 4, 4)
 	gear_prev_btn.pressed.connect(_toggle_deploy_preview)
 	br_h.add_child(gear_prev_btn)
@@ -2297,6 +2300,7 @@ func _rebuild_rocket_3d(force_floor_snap: bool = false) -> void:
 	_normalize_rocket_floor_clearance(force_floor_snap)
 	_clear_children(rocket_root)
 	part_nodes.clear()
+	_vab_antenna_rigs.clear()
 
 	var bp_list: Array = blueprint.get("parts", [])
 	for entry in bp_list:
@@ -2326,6 +2330,14 @@ func _rebuild_rocket_3d(force_floor_snap: bool = false) -> void:
 			var solar_wing := model.find_child("SolarWing", true, false)
 			if solar_wing is Node3D:
 				solar_wing.scale.x = 1.0 if preview_solar_open else 0.08
+			if bool(def.get("is_antenna", false)):
+				var a_kind: String = str(def.get("antenna_anim_kind", ""))
+				var a_rig := AntennaRig.bind_antenna_rig(model, a_kind)
+				if bool(a_rig.get("valid", false)):
+					var init_open: bool = bool(entry.get("antenna_preview_open", preview_antennas_open))
+					var init_t: float = 1.0 if init_open else 0.0
+					AntennaRig.apply_pose(a_rig, init_t, false)
+					_vab_antenna_rigs.append({"uid": uid, "rig": a_rig, "t": init_t})
 
 		# Render custom Procedural Payload Fairing Shell if built on this Fairing Base!
 		if entry["type"] == "fairing_base" and bool(entry.get("fairing_built", false)):
@@ -2751,9 +2763,30 @@ func _open_paw_for_part(uid: int, screen_pos: Vector2) -> void:
 	)
 	paw_body_box.add_child(sub_b)
 
-	# Deploy preview toggle for Legs / Solar Panels
+	# Deploy preview toggle for Legs / Solar Panels / Folding Antennas (KSP PAW right-click fold/unfold!)
 	var role: String = def.get("part_role", "")
-	if role == "landing_leg" or role == "solar_panel":
+	if bool(def.get("is_antenna", false)):
+		var r_str: String = AntennaRig.format_range_m(float(def.get("antenna_power_m", 0.0)))
+		var a_type: String = "RELAY" if bool(def.get("antenna_relay", false)) else "DIRECT"
+		var bq: float = float(def.get("break_q_kpa", 15.0))
+		paw_body_box.add_child(UITheme.make_label("CommNet: %s  •  Range %s  •  Max Q %.0f kPa" % [a_type, r_str, bq], 12, Color(0.56, 0.90, 1.0)))
+		var ant_open: bool = bool(entry.get("antenna_preview_open", preview_antennas_open))
+		var ant_b := Button.new()
+		ant_b.text = "Retract Antenna (Fold)" if ant_open else "Extend Antenna (Unfold)"
+		ant_b.tooltip_text = "Preview smooth fold / unfold mechanical animation right inside the Hangar (Flight hotkey: [C])"
+		UITheme.style_button(ant_b, Color(0.12, 0.30, 0.38), Color(0.32, 0.86, 0.96))
+		ant_b.pressed.connect(func():
+			var next_open: bool = not bool(entry.get("antenna_preview_open", preview_antennas_open))
+			var ant_sg: int = int(entry.get("sym_group", 0))
+			for e2 in blueprint.get("parts", []):
+				if int(e2["uid"]) == uid or (ant_sg > 0 and int(e2.get("sym_group", 0)) == ant_sg):
+					e2["antenna_preview_open"] = next_open
+			SoundManager.play_sfx("gear", -8.0, 1.28 if next_open else 0.90)
+			_show_toast("%s: %s" % [def["short_name"], "UNFOLDING (Preview)" if next_open else "FOLDING (Preview)"])
+			_open_paw_for_part(uid, screen_pos)
+		)
+		paw_body_box.add_child(ant_b)
+	elif role == "landing_leg" or role == "solar_panel":
 		var dep_b := Button.new()
 		dep_b.text = "Toggle Deploy Preview"
 		UITheme.style_button(dep_b, Color(0.14, 0.28, 0.36), Color(0.35, 0.78, 0.92))
@@ -3027,6 +3060,18 @@ func _process(delta: float) -> void:
 	cam_target = cam_target.lerp(_cam_target_goal, t_lerp)
 	_apply_camera_immediate()
 	_update_gizmo_transform_and_highlight()
+
+	# Smooth live mechanical fold / unfold animation for all antennas in the Hangar!
+	for ar in _vab_antenna_rigs:
+		var a_uid: int = int(ar["uid"])
+		var e_ant := _find_part_entry(a_uid)
+		var want_open: bool = bool(e_ant.get("antenna_preview_open", preview_antennas_open)) if not e_ant.is_empty() else preview_antennas_open
+		var tgt: float = 1.0 if want_open else 0.0
+		var cur_t: float = float(ar["t"])
+		if absf(cur_t - tgt) > 0.0005:
+			cur_t = move_toward(cur_t, tgt, delta * 0.56)
+			ar["t"] = cur_t
+			AntennaRig.apply_pose(ar["rig"], cur_t, false)
 
 
 func _is_typing_text() -> bool:
@@ -4213,8 +4258,21 @@ func _toggle_deploy_preview() -> void:
 	SoundManager.play_sfx("gear", -9.0)
 	preview_gear_down = not preview_gear_down
 	preview_solar_open = preview_gear_down
+	preview_antennas_open = preview_gear_down
+	for e in blueprint.get("parts", []):
+		if e.has("antenna_preview_open"):
+			e["antenna_preview_open"] = preview_antennas_open
+	# Rebuild legs/solar immediately while keeping live antenna rigs smoothly animating!
+	var prev_ts: Dictionary = {}
+	for ar in _vab_antenna_rigs:
+		prev_ts[int(ar["uid"])] = float(ar["t"])
 	_rebuild_rocket_3d()
-	_show_toast("Landing Gear & Solar Arrays preview: " + ("DEPLOYED" if preview_gear_down else "STOWED"))
+	for ar in _vab_antenna_rigs:
+		var a_uid: int = int(ar["uid"])
+		if prev_ts.has(a_uid):
+			ar["t"] = prev_ts[a_uid]
+			AntennaRig.apply_pose(ar["rig"], float(ar["t"]), false)
+	_show_toast("Gear, Solar & Antennas preview: " + ("UNFOLDING" if preview_gear_down else "FOLDING"))
 
 
 func _on_cycle_quality() -> void:
@@ -4829,6 +4887,7 @@ func _rebuild_actions_tab() -> void:
 	var groups := [
 		{"key": "[Space]", "name": "Stage Sequence", "roles": ["liquid_engine", "srb", "decoupler", "radial_decoupler"]},
 		{"key": "[G]",     "name": "Landing Gear",   "roles": ["landing_leg"]},
+		{"key": "[C]",     "name": "Fold/Unfold Antennas", "roles": ["antenna", "science_dish"], "antenna_only": true},
 		{"key": "[U]",     "name": "Solar & Science","roles": ["solar_panel", "science_dish"]},
 		{"key": "[P]",     "name": "Recovery Chutes","roles": ["parachute"]},
 	]
@@ -4841,9 +4900,14 @@ func _rebuild_actions_tab() -> void:
 		card.add_child(cv)
 		cv.add_child(UITheme.make_label("%s  %s" % [g["key"], g["name"]], 13, Color(0.54, 0.88, 1.0)))
 		var bound: Dictionary = {}
+		var ant_only: bool = bool(g.get("antenna_only", false))
 		for e in blueprint.get("parts", []):
 			var d := PartCatalog.get_part(e.get("type", ""))
-			if g["roles"].has(d.get("part_role", "")):
+			if ant_only:
+				if bool(d.get("is_antenna", false)):
+					var nm: String = d["short_name"]
+					bound[nm] = int(bound.get(nm, 0)) + 1
+			elif g["roles"].has(d.get("part_role", "")):
 				var nm: String = d["short_name"]
 				bound[nm] = int(bound.get(nm, 0)) + 1
 		if bound.is_empty():

@@ -521,16 +521,66 @@ func _init_parts() -> void:
 	})
 
 	_reg({
-		"id": "science_dish", "name": "Communotron HG-55 & Scanner", "short_name": "Science Dish",
+		"id": "science_dish", "name": "Communotron HG-55 Folding Dish", "short_name": "HG-55 Dish",
 		"category": "Utility", "mfr": "Ionic Symphonic", "cost": 900,
 		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": false,
+		"outboard_x": 0.28,
 		"height": 0.65, "radius": 0.20,
 		"has_top_node": false, "has_bottom_node": false,
 		"dry_mass": 0.12, "fuel_mass": 0.0, "fuel_type": "none",
 		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.06,
-		"stageable": false, "part_role": "science_dish", "science_bonus": 1.6, "crash_tol": 8,
+		"stageable": false, "part_role": "science_dish", "is_antenna": true,
+		"antenna_anim_kind": "petal_dish", "antenna_power_m": 1.4e9, "antenna_relay": false,
+		"transmit_ec": 12.0, "break_q_kpa": 16.0, "science_bonus": 1.6, "crash_tol": 8,
 		"accent": Color(0.32, 0.94, 0.88),
-		"desc": "Parabolic high-gain dish & optical planetary spectrometer. Multiplies Science earned on alien worlds [U]!",
+		"desc": "8-petal folding parabolic high-gain dish & spectrometer. Unfold in space with [C] (fold in atmosphere to avoid aero snap!).",
+	})
+
+	_reg({
+		"id": "antenna_whip", "name": "Communotron 16 Telescoping Whip", "short_name": "Comm-16 Whip",
+		"category": "Utility", "mfr": "Ionic Symphonic", "cost": 300,
+		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": false,
+		"outboard_x": 0.18,
+		"height": 0.24, "radius": 0.10,
+		"has_top_node": false, "has_bottom_node": false,
+		"dry_mass": 0.015, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.03,
+		"stageable": false, "part_role": "antenna", "is_antenna": true,
+		"antenna_anim_kind": "whip", "antenna_power_m": 1.2e6, "antenna_relay": false,
+		"transmit_ec": 8.0, "break_q_kpa": 14.0, "science_bonus": 1.25, "crash_tol": 7,
+		"accent": Color(0.30, 0.88, 1.0),
+		"desc": "Lightweight 5-stage telescoping whip antenna for Terra orbit & Luna telemetry. Extend/retract with [C]; fold before supersonic flight!",
+	})
+
+	_reg({
+		"id": "antenna_dts", "name": "Communotron DTS-M1 Clamshell Dish", "short_name": "DTS-M1 Dish",
+		"category": "Utility", "mfr": "Ionic Symphonic", "cost": 900,
+		"attach_mode": "radial", "surface_attach": true, "allow_surface_children": false,
+		"outboard_x": 0.14,
+		"height": 0.64, "radius": 0.18,
+		"has_top_node": false, "has_bottom_node": false,
+		"dry_mass": 0.05, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.04,
+		"stageable": false, "part_role": "antenna", "is_antenna": true,
+		"antenna_anim_kind": "clamshell", "antenna_power_m": 7.5e8, "antenna_relay": false,
+		"transmit_ec": 12.0, "break_q_kpa": 18.0, "science_bonus": 1.45, "crash_tol": 8,
+		"accent": Color(0.96, 0.78, 0.24),
+		"desc": "Armored flush clamshell bay housing a tri-fold planar high-gain dish. Doors swing open & wings unfold with [C]!",
+	})
+
+	_reg({
+		"id": "antenna_relay", "name": "RA-15 Deep-Space Folding Relay", "short_name": "RA-15 Relay",
+		"category": "Utility", "mfr": "Ionic Symphonic", "cost": 2200,
+		"attach_mode": "stack", "surface_attach": false, "allow_surface_children": false,
+		"height": 0.68, "radius": 0.34, "top_radius": 0.20, "bottom_radius": 0.34,
+		"has_top_node": false, "has_bottom_node": true,
+		"dry_mass": 0.18, "fuel_mass": 0.0, "fuel_type": "none",
+		"thrust_kn": 0.0, "isp_atm": 0.0, "isp_vac": 0.0, "torque": 0.0, "drag_coeff": 0.14,
+		"stageable": false, "part_role": "antenna", "is_antenna": true,
+		"antenna_anim_kind": "relay_umbrella", "antenna_power_m": 4.5e9, "antenna_relay": true,
+		"transmit_ec": 18.0, "break_q_kpa": 11.0, "science_bonus": 1.85, "crash_tol": 8,
+		"accent": Color(1.0, 0.82, 0.26),
+		"desc": "Stack-mounted 8-petal golden umbrella deep-space relay dish reaching all outer worlds. Fits stowed inside fairings; blooms wide with [C]!",
 	})
 
 	# =========================================================================

@@ -114,6 +114,7 @@ var map_btn: Button
 var _burn_panels: Array[Control] = [] # navball, autopilot, staging: on the chart only in flight
 var rcs_btn: Button
 var gear_btn: Button
+var comm_btn: Button
 var chute_btn: Button
 var solar_btn: Button
 var flag_btn: Button
@@ -609,6 +610,9 @@ func _hud_menu() -> void:
 	gear_btn = Hud.chip("GEAR")
 	gear_btn.tooltip_text = "Landing gear [G]"
 	gear_btn.pressed.connect(func(): vessel.toggle_gear())
+	comm_btn = Hud.chip("ANT ▲", Hud.CYAN)
+	comm_btn.tooltip_text = "Fold / Unfold Antennas & CommNet [C] (fold before high-Q atmosphere!)"
+	comm_btn.pressed.connect(func(): vessel.toggle_antennas())
 	chute_btn = Hud.chip("CHUTE")
 	chute_btn.tooltip_text = "Arm / Deploy 2-stage Parachutes [P] (drogue -> full @ 750m)"
 	chute_btn.pressed.connect(func(): vessel.deploy_parachutes())
@@ -628,7 +632,7 @@ func _hud_menu() -> void:
 	)
 	var nav := Hud.chip("MENU")
 	nav.tooltip_text = "Destination and flight menu"
-	for b in [rcs_btn, gear_btn, chute_btn, solar_btn, flag_btn, node_btn, map_btn, nav]:
+	for b in [rcs_btn, gear_btn, comm_btn, chute_btn, solar_btn, flag_btn, node_btn, map_btn, nav]:
 		b.custom_minimum_size = Vector2(60, 32)
 		head.add_child(b)
 
@@ -654,7 +658,7 @@ func _hud_menu() -> void:
 		tb.pressed.connect(_select_target_body.bind(bid))
 		grid.add_child(tb)
 		target_buttons[bid] = tb
-	_text(mv, "Shift/Ctrl throttle · Z full · X cut\nW A S D Q E steer · R RCS · H/B/Arrows translate\n, . time warp · M map · T autopilot · P chutes", 11, Hud.DIM)
+	_text(mv, "Shift/Ctrl throttle · Z full · X cut\nW A S D Q E steer · R RCS · H/B/Arrows translate\nC antennas · G gear · U solar/scan · P chutes · , . warp · M map · T SAS", 11, Hud.DIM)
 	var acts := _hbox(mv, 6)
 	var rev := Hud.chip("Revert launch", Hud.AMBER, 11)
 	rev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -786,6 +790,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				vessel.toggle_rcs()
 			KEY_G:
 				vessel.toggle_gear()
+			KEY_C:
+				vessel.toggle_antennas()
 			KEY_P:
 				vessel.deploy_parachutes()
 			KEY_U:
@@ -921,8 +927,11 @@ func _physics_process(delta: float) -> void:
 
 	# Step rocket physics (with Maneuver SAS vector & Sun position for solar/eclipse flux!)
 	var man_burn_dir: Vector3 = maneuver_planner.burn_dir_world if maneuver_planner != null else Vector3.ZERO
-	var sun_pos_d: PackedFloat64Array = solar.get_body("solis").pos_d
-	vessel.step_physics(dt_sim, warp, dominant_body, tgt_burn_dir, origin_d, fx_world_root, man_burn_dir, sun_pos_d)
+	var sun_body := solar.get_body("solis")
+	var sun_pos_d: PackedFloat64Array = sun_body.pos_d if sun_body != null else OrbitalMath.v64(0.0, 0.0, 0.0)
+	var terra_body := solar.get_body("terra")
+	var terra_pos_d: PackedFloat64Array = terra_body.pos_d if terra_body != null else sun_pos_d
+	vessel.step_physics(dt_sim, warp, dominant_body, tgt_burn_dir, origin_d, fx_world_root, man_burn_dir, sun_pos_d, terra_pos_d)
 
 	# Floating Origin Recenter (keeps 32-bit GPU rendering razor-sharp across millions of meters!)
 	# On the pad the origin follows the rocket every frame. Otherwise the planet's spin slides the whole
@@ -1281,10 +1290,19 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	var wave_tag: String = ("  •  WAVE %+.1fm" % vessel.current_wave_height) if (vessel.is_splashed or vessel.water_submerged_frac > 0.05) else ""
 	var ec_pct: int = int(round(100.0 * vessel.electric_charge / maxf(vessel.max_electric_charge, 1.0)))
 	var ec_tag: String = "  •  EC %d%%%s" % [ec_pct, " (ECL)" if vessel.in_eclipse else ""]
+	var comm_tag: String = ""
+	if vessel.comm_occluded:
+		comm_tag = "  •  COMM BLK"
+	elif vessel.comm_link_status == "STOWED":
+		comm_tag = "  •  ANT STOWED"
+	elif vessel.comm_signal_strength <= 0.005:
+		comm_tag = "  •  NO SIG"
+	elif vessel.has_antennas or vessel.comm_distance_m > 1000.0:
+		comm_tag = "  •  COMM %d%%" % int(round(vessel.comm_signal_strength * 100.0))
 	var mp_tag: String = ("  •  MP %.0f" % vessel.monopropellant) if vessel.has_rcs else ""
 	var abl_tag: String = ("  •  ABL %.0f" % vessel.ablator_remaining) if vessel.max_ablator > 0.0 and vessel.reentry_heat > 0.08 else ""
 	vessel_stats_lbl.text = "Δv %.0f m/s" % vessel.remaining_dv
-	detail_lbl.text = "TWR %.2f  •  %.1f t%s%s%s%s%s%s%s" % [twr_now, vessel.total_mass, aero_tag, wave_tag, ec_tag, mp_tag, abl_tag, gload_tag, hot]
+	detail_lbl.text = "TWR %.2f  •  %.1f t%s%s%s%s%s%s%s%s" % [twr_now, vessel.total_mass, aero_tag, wave_tag, ec_tag, comm_tag, mp_tag, abl_tag, gload_tag, hot]
 	detail_lbl.modulate = Color(1.6, 0.55, 0.45) if (hot != "" or vessel.crew_g_loc) else (Color(1.25, 0.92, 0.48) if vessel.crew_g_warn else Color.WHITE)
 
 	# Update Navball attitude & vector markers (tracks active Surface or Orbit velocity frame!)
@@ -1328,6 +1346,16 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	rcs_btn.modulate = Color(0.55, 1.35, 1.55) if vessel.rcs_enabled else Color(1, 1, 1, 0.72)
 	gear_btn.visible = vessel.has_landing_legs and not map_mode
 	gear_btn.text = "GEAR ▼" if vessel.gear_deployed else "GEAR ▲"
+	comm_btn.visible = vessel.has_antennas and not map_mode
+	if vessel.intact_antenna_count <= 0:
+		comm_btn.text = "ANT BRK"
+		comm_btn.modulate = Color(1.45, 0.45, 0.40)
+	elif vessel.antennas_deployed:
+		comm_btn.text = "ANT ▼"
+		comm_btn.modulate = Color(0.65, 1.40, 1.55)
+	else:
+		comm_btn.text = "ANT ▲"
+		comm_btn.modulate = Color(1, 1, 1, 0.78)
 	chute_btn.visible = vessel.has_parachutes and not map_mode
 	match vessel.chute_state:
 		RocketVessel.ChuteState.ARMED: chute_btn.text = "CHUTE ARM"
@@ -1480,17 +1508,30 @@ func _force_realtime_warp() -> void:
 func _run_solar_and_science() -> void:
 	if vessel.has_solar_panels:
 		vessel.toggle_solar()
+	# Authentic KSP auto-unfold antenna on science transmission when safely outside dense high-Q atmosphere!
+	if vessel.has_antennas and vessel.intact_antenna_count > 0 and not vessel.antennas_deployed and vessel.current_dyn_pressure_kpa < 1.5:
+		vessel.toggle_antennas()
 	var zone := "surface" if vessel.state == RocketVessel.VesselState.LANDED else ("low_space" if vessel.current_altitude_asl < dominant_body.radius else "high_space")
 	var scan_key := "%s_%s" % [dominant_body.id, zone]
 	var base_pts: float = 35.0 if zone == "surface" else 20.0
-	var dish_mult: float = 1.6 if vessel.has_science_dish else 1.0
+	var dish_mult: float = vessel.get_best_science_multiplier()
+	var tx_note: String = ""
+	if vessel.comm_occluded:
+		dish_mult = 1.0
+		tx_note = " (Link OCCLUDED — stored locally!)"
+	elif vessel.has_antennas and vessel.intact_antenna_count > 0 and (vessel.antennas_deployed or vessel.antenna_anim > 0.45):
+		var ec_ok: bool = vessel.consume_transmission_ec(10.0)
+		var sig_k: float = clampf(vessel.comm_signal_strength, 0.25, 1.0) if ec_ok else 0.5
+		dish_mult = 1.0 + (dish_mult - 1.0) * sig_k
+		tx_note = " (CommNet %d%% Bonus!)" % int(round(vessel.comm_signal_strength * 100.0)) if ec_ok else " (Low EC — partial transmit)"
+	elif vessel.has_science_dish:
+		tx_note = " (Science Bay Bonus!)"
 	var reward: float = round(base_pts * dominant_body.science_multiplier * dish_mult)
 	var earned := GameState.record_science_scan(scan_key, reward)
 	SoundManager.play_sfx("science", -5.0)
 	if earned > 0.0:
 		_show_toast("Science Scan Complete (%s %s): +%.0f Science!%s" % [
-			dominant_body.display_name, zone.replace("_", " ").capitalize(), earned,
-			" (Communotron Bonus!)" if vessel.has_science_dish else ""
+			dominant_body.display_name, zone.replace("_", " ").capitalize(), earned, tx_note
 		])
 	else:
 		_show_toast("Telemetry already transmitted from %s %s. Explore another world for new Science!" % [
