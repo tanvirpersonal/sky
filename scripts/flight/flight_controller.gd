@@ -16,6 +16,7 @@ var solar: SolarSystem
 var planet_renderers: Dictionary = {} # body_id -> PlanetRenderer
 var vessel: RocketVessel
 var launchpad_node: Node3D
+var meadow: Meadow
 var launch_tower: LaunchTowerController
 var fx_world_root: Node3D
 var debris_root: Node3D
@@ -261,6 +262,8 @@ func _setup_vessel() -> void:
 		bp = PartCatalog.get_presets()[1].duplicate(true)
 	vessel.build_from_blueprint(bp)
 	vessel.place_on_launchpad(solar.get_body("terra"))
+	meadow = Meadow.new()
+	add_child(meadow)
 
 	if launchpad_node != null:
 		launch_tower = LaunchTowerController.new()
@@ -940,6 +943,12 @@ func _sync_world_transforms(force_patch: bool) -> void:
 		launchpad_node.visible = (not map_mode) and (not hide_worlds_for_transit) and pad_rel.length() < 12000.0
 		if launchpad_node.visible:
 			launchpad_node.position = pad_rel
+			if not meadow._surveyed:
+				meadow.survey(launchpad_node)
+
+	meadow.follow(dominant_body, OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.pos_d, dominant_body.pos_d)),
+			OrbitalMath.to_vec3(OrbitalMath.sub64(dominant_body.pos_d, origin_d)), vessel.current_altitude_agl,
+			not map_mode and not hide_worlds_for_transit)
 
 	# Update planted planetary flags
 	for fl in planted_flags:
