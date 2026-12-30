@@ -16,6 +16,7 @@ var solar: SolarSystem
 var planet_renderers: Dictionary = {} # body_id -> PlanetRenderer
 var vessel: RocketVessel
 var launchpad_node: Node3D
+var launch_tower: LaunchTowerController
 var fx_world_root: Node3D
 var debris_root: Node3D
 var map_view: MapView
@@ -35,11 +36,11 @@ var sky_mat: ShaderMaterial
 var space_panorama_tex: Texture2D
 var world_env: WorldEnvironment
 
-# Flight Camera
+# Flight Camera (Sunlit 3/4 LC-39A heroic framing showcasing BOTH sunlit rocket + full 15-story Red LUT & Hammerhead Crane!)
 var flight_camera: Camera3D
-var cam_yaw: float = 0.65
-var cam_pitch: float = -0.22
-var cam_dist: float = 16.0
+var cam_yaw: float = -2.25
+var cam_pitch: float = 0.12
+var cam_dist: float = 27.5
 var _cam_orbiting: bool = false
 var _vel_mode_orbit: bool = false
 var cinematic_camera_active: bool = false
@@ -260,6 +261,12 @@ func _setup_vessel() -> void:
 		bp = PartCatalog.get_presets()[1].duplicate(true)
 	vessel.build_from_blueprint(bp)
 	vessel.place_on_launchpad(solar.get_body("terra"))
+
+	if launchpad_node != null:
+		launch_tower = LaunchTowerController.new()
+		launch_tower.name = "LaunchTowerController"
+		launchpad_node.add_child(launch_tower)
+		launch_tower.setup(launchpad_node, vessel)
 
 	origin_d = vessel.pos_d.duplicate()
 
@@ -846,6 +853,8 @@ func _physics_process(delta: float) -> void:
 		_was_in_orbit = false
 
 	_sync_world_transforms(false)
+	if launch_tower != null and launchpad_node != null and launchpad_node.visible:
+		launch_tower.update_from_vessel(vessel, delta)
 
 	if map_mode:
 		var m_orb: Dictionary = maneuver_planner.predicted_orb if maneuver_planner != null else {}
@@ -960,7 +969,7 @@ func _sync_world_transforms(force_patch: bool) -> void:
 	# Dynamic high-contrast orbital lighting + colored planetshine bounce (Ref Images 1, 2 & 3!)
 	if not hide_worlds_for_transit:
 		if world_env != null and world_env.environment != null:
-			world_env.environment.ambient_light_energy = lerpf(0.032, 0.24, atmo_blend)
+			world_env.environment.ambient_light_energy = lerpf(0.032, 0.44, atmo_blend)
 		if sun_light != null:
 			sun_light.light_energy = lerpf(2.05, 1.85, atmo_blend)
 		if planetshine_light != null:
