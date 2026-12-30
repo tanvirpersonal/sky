@@ -99,6 +99,7 @@ var electric_charge: float = 200.0
 var max_electric_charge: float = 200.0
 var net_ec_rate: float = 0.0
 var in_eclipse: bool = false
+var last_solar_flux: float = 1.0
 
 # Heat Shield Ablator thermal protection
 var ablator_remaining: float = 0.0
@@ -119,7 +120,11 @@ var comm_range_m: float = AntennaRig.INTERNAL_POD_RANGE_M
 var comm_distance_m: float = 0.0
 var has_rcs: bool = false
 var rcs_part_count: int = 0
+var effective_rcs_power: float = 0.0
 var rcs_puff_intensity: float = 0.0
+var _prev_gear_dep: bool = false
+var _prev_solar_dep: bool = false
+var _prev_ant_dep: bool = false
 
 # Live assembled part instances
 var live_parts: Array[Dictionary] = []
@@ -173,6 +178,11 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 	solar_anim = 0.0
 	antennas_deployed = false
 	antenna_anim = 0.0
+	_prev_gear_dep = false
+	_prev_solar_dep = false
+	_prev_ant_dep = false
+	last_solar_flux = 1.0
+	effective_rcs_power = 0.0
 	intact_antenna_count = 0
 	broken_antenna_count = 0
 	comm_signal_strength = 1.0
@@ -224,11 +234,13 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 			HullDetail.dress(model, str(entry["type"]), def)
 
 		# Render custom Procedural Payload Fairing Shell if built on this Fairing Base!
+		var fairing_node: Node3D = null
 		if ptype == "fairing_base" and bool(entry.get("fairing_built", false)):
 			var fh: float = float(entry.get("fairing_height", 4.2))
 			var fr: float = float(entry.get("fairing_radius", 1.05))
 			var ft: float = float(entry.get("fairing_taper", 0.42))
-			pnode.add_child(PartCatalog.build_fairing_shell(float(def.get("radius", 0.94)), fr, fh, ft, false))
+			fairing_node = PartCatalog.build_fairing_shell(float(def.get("radius", 0.94)), fr, fh, ft, false)
+			pnode.add_child(fairing_node)
 
 		var fx: ExhaustFX = null
 		var role: String = def.get("part_role", "")
@@ -340,8 +352,23 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 			"stage": stg,
 			"fuel": max_f * fpct,
 			"max_fuel": max_f,
+			"fuel_locked": false,
 			"thrust_limit": tlim,
+			"gimbal_locked": false,
+			"gimbal_limit": 1.0,
+			"torque_enabled": true,
+			"torque_limit": 1.0,
+			"rcs_part_enabled": true,
+			"rcs_thrust_limit": 1.0,
+			"part_deployed": false,
+			"part_anim": 0.0,
+			"chute_min_pressure": KSPPhysics.CHUTE_MIN_PRESSURE_ATM,
+			"chute_deploy_alt": KSPPhysics.CHUTE_FULL_DEPLOY_AGL,
+			"cur_thrust_kn": 0.0,
+			"cur_isp": float(def.get("isp_vac", 0.0)),
 			"fairing_built": bool(entry.get("fairing_built", false)),
+			"fairing_jettisoned": false,
+			"fairing_node": fairing_node,
 			"active": false,
 			"decoupled": false,
 			"is_radial_booster": false,
@@ -525,6 +552,7 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 	broken_antenna_count = 0
 	has_rcs = false
 	rcs_part_count = 0
+	effective_rcs_power = 0.0
 
 	for p in live_parts:
 		if p["decoupled"]:
@@ -548,6 +576,8 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 		if p["type"] == "rcs_block":
 			has_rcs = true
 			rcs_part_count += 1
+			if bool(p.get("rcs_part_enabled", true)):
+				effective_rcs_power += clampf(float(p.get("rcs_thrust_limit", 1.0)), 0.0, 1.0)
 		if role == "landing_leg":
 			has_landing_legs = true
 			min_y_leg = minf(min_y_leg, py - 1.36) # Deployed footpad tip reaches 1.36m below mount!
@@ -945,6 +975,10 @@ func toggle_gear() -> void:
 		emit_signal("status_message", "No Landing Legs installed on this rocket!")
 		return
 	gear_deployed = not gear_deployed
+	_prev_gear_dep = gear_deployed
+	for p in live_parts:
+		if not p["decoupled"] and p["def"].get("part_role", "") == "landing_leg":
+			p["part_deployed"] = gear_deployed
 	SoundManager.play_sfx("gear", -6.0, 1.05 if gear_deployed else 0.85)
 	emit_signal("status_message", "Landing Legs: " + ("DEPLOYING" if gear_deployed else "RETRACTING"))
 
@@ -953,6 +987,10 @@ func toggle_solar() -> void:
 	if not has_solar_panels:
 		return
 	solar_deployed = not solar_deployed
+	_prev_solar_dep = solar_deployed
+	for p in live_parts:
+		if not p["decoupled"] and p["def"].get("part_role", "") == "solar_panel":
+			p["part_deployed"] = solar_deployed
 	SoundManager.play_sfx("gear", -8.0, 1.35)
 	emit_signal("status_message", "Solar Arrays: " + ("EXTENDED" if solar_deployed else "RETRACTED"))
 
@@ -963,9 +1001,14 @@ func toggle_antennas() -> void:
 		return
 	if intact_antenna_count <= 0:
 		antennas_deployed = false
+		_prev_ant_dep = false
 		emit_signal("status_message", "All deployable antennas snapped off! Return to VAB to repair.")
 		return
 	antennas_deployed = not antennas_deployed
+	_prev_ant_dep = antennas_deployed
+	for p in live_parts:
+		if not p["decoupled"] and bool(p["def"].get("is_antenna", false)) and not bool(p.get("antenna_broken", false)):
+			p["part_deployed"] = antennas_deployed
 	SoundManager.play_sfx("gear", -7.5, 1.32 if antennas_deployed else 0.88)
 	emit_signal("status_message", "Antennas: " + ("UNFOLDING [C]" if antennas_deployed else "FOLDING [C]"))
 
@@ -980,7 +1023,7 @@ func get_best_science_multiplier() -> float:
 		if bonus <= 1.0:
 			continue
 		if bool(def.get("is_antenna", false)):
-			if not bool(p.get("antenna_broken", false)) and (antennas_deployed or antenna_anim > 0.45):
+			if not bool(p.get("antenna_broken", false)) and (bool(p.get("part_deployed", false)) or float(p.get("part_anim", 0.0)) > 0.45):
 				best = maxf(best, bonus)
 		else:
 			best = maxf(best, bonus)
@@ -1018,21 +1061,33 @@ func _step_parachute_state(atmo_atm: float, air_speed: float) -> void:
 		chute_state = ChuteState.STOWED
 		chutes_deployed = false
 		return
+	# Read live tweaked KSP ModuleParachute pressure & altitude triggers across active chutes!
+	var min_p_req: float = KSPPhysics.CHUTE_MIN_PRESSURE_ATM
+	var full_alt_req: float = KSPPhysics.CHUTE_FULL_DEPLOY_AGL
+	var found_chute_cfg: bool = false
+	for p in live_parts:
+		if not p["decoupled"] and p["def"].get("part_role", "") == "parachute":
+			if not found_chute_cfg or bool(p["active"]):
+				min_p_req = float(p.get("chute_min_pressure", KSPPhysics.CHUTE_MIN_PRESSURE_ATM))
+				full_alt_req = float(p.get("chute_deploy_alt", KSPPhysics.CHUTE_FULL_DEPLOY_AGL))
+				found_chute_cfg = true
+				if bool(p["active"]):
+					break
 	if chute_state == ChuteState.ARMED:
-		# KSP ModuleParachute: open semi-deployed drogue once pressure >= 0.04 atm AND safe speed/temp!
-		if atmo_atm >= KSPPhysics.CHUTE_MIN_PRESSURE_ATM \
+		# KSP ModuleParachute: open semi-deployed drogue once pressure >= min_p_req AND safe speed/temp!
+		if atmo_atm >= min_p_req \
 				and air_speed <= KSPPhysics.CHUTE_MAX_SAFE_SPEED \
 				and current_skin_temp_k <= KSPPhysics.CHUTE_MAX_SAFE_TEMP_K:
-			if current_altitude_agl <= KSPPhysics.CHUTE_FULL_DEPLOY_AGL:
+			if current_altitude_agl <= full_alt_req:
 				chute_state = ChuteState.FULLY_DEPLOYED
 				SoundManager.play_sfx("chute", -4.0)
 				emit_signal("status_message", "Parachutes FULLY DEPLOYED!")
 			else:
 				chute_state = ChuteState.SEMI_DEPLOYED
 				SoundManager.play_sfx("chute", -5.5, 1.18)
-				emit_signal("status_message", "Parachutes SEMI-DEPLOYED (Drogue braking — full canopy @ 750m AGL)!")
+				emit_signal("status_message", "Parachutes SEMI-DEPLOYED (Drogue braking — full canopy @ %.0fm AGL)!" % full_alt_req)
 	elif chute_state == ChuteState.SEMI_DEPLOYED:
-		if current_altitude_agl <= KSPPhysics.CHUTE_FULL_DEPLOY_AGL:
+		if current_altitude_agl <= full_alt_req:
 			chute_state = ChuteState.FULLY_DEPLOYED
 			SoundManager.play_sfx("chute", -3.5, 0.92)
 			emit_signal("status_message", "Parachutes FULLY DEPLOYED!")
@@ -1141,8 +1196,9 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		var role_t: String = def.get("part_role", "")
 		# Reaction wheel torque comes from command pods, probe cores, SAS wheels, and batteries/RTGs (NOT engine gimbal or RCS!)
 		if role_t != "liquid_engine" and role_t != "srb" and p["type"] != "rcs_block" and float(def.get("lift_power", 0.0)) <= 0.01:
-			rw_torque += float(def.get("torque", 0.0))
-		if def.get("fuel_type") == "liquid" and float(p["fuel"]) > 0.0001:
+			if bool(p.get("torque_enabled", true)):
+				rw_torque += float(def.get("torque", 0.0)) * clampf(float(p.get("torque_limit", 1.0)), 0.0, 1.0)
+		if def.get("fuel_type") == "liquid" and float(p["fuel"]) > 0.0001 and not bool(p.get("fuel_locked", false)):
 			liq_tanks.append(p)
 
 	# AUTO_LAND smart descent throttle controller!
@@ -1158,44 +1214,59 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 			continue
 		var def: Dictionary = p["def"]
 		var role: String = def.get("part_role", "")
-		if role == "liquid_engine" and p["active"]:
-			var t_lim: float = float(p.get("thrust_limit", 1.0))
-			var t_vac: float = float(def["thrust_kn"]) * t_lim
-			var isp_vac_e: float = float(def["isp_vac"])
-			var isp_atm_e: float = float(def["isp_atm"])
-			var eng_curve := KSPPhysics.compute_atmosphere_thrust(t_vac, isp_vac_e, isp_atm_e, atmo_atm)
-			var t_max_cur: float = float(eng_curve["thrust_kn"])
-			var isp_cur: float = float(eng_curve["isp"])
-			max_thrust_kn += t_max_cur
-			if liq_tanks.size() > 0 and throttle > 0.005:
-				has_active_liq_eng = true
-				var f_kn: float = t_max_cur * throttle
-				var mdot: float = float(eng_curve["mdot_full"]) * throttle
-				liq_fuel_needed += mdot * dt
-				thrust_kn += f_kn
-				active_isp_num += f_kn
-				active_isp_den += f_kn / maxf(isp_cur, 1.0)
-				# Real Engine Gimbal Lever-Arm Torque: F * sin(5.5 deg) * |y_eng - y_com|!
-				var lever_arm: float = maxf(absf(float(p["local_pos"].y) - _com_y), 0.75)
-				gimbal_torque += f_kn * 0.0958 * lever_arm * 2.2
-				if p["exhaust_fx"] != null:
-					p["exhaust_fx"].update_exhaust(throttle * t_lim, current_atmo_density)
-				p["nozzle_heat"] = minf(1.0, float(p.get("nozzle_heat", 0.0)) + dt * 0.45 * throttle * t_lim)
-				# Visual Engine Gimbal Deflection (±5.5° responding to BOTH manual AND SAS PID commands!)
-				if p.get("model") is Node3D:
-					var gm := p["model"] as Node3D
-					var target_rx: float = clampf(-_last_ctrl_cmd.x * 0.095, -0.095, 0.095)
-					var target_rz: float = clampf(_last_ctrl_cmd.z * 0.095, -0.095, 0.095)
-					gm.rotation.x = lerpf(gm.rotation.x, target_rx, minf(dt * 12.0, 1.0))
-					gm.rotation.z = lerpf(gm.rotation.z, target_rz, minf(dt * 12.0, 1.0))
+		if role == "liquid_engine":
+			p["cur_thrust_kn"] = 0.0
+			var eng_curve_idle := KSPPhysics.compute_atmosphere_thrust(float(def["thrust_kn"]) * float(p.get("thrust_limit", 1.0)), float(def["isp_vac"]), float(def["isp_atm"]), atmo_atm)
+			p["cur_isp"] = float(eng_curve_idle["isp"])
+			if p["active"]:
+				var t_lim: float = float(p.get("thrust_limit", 1.0))
+				var t_vac: float = float(def["thrust_kn"]) * t_lim
+				var isp_vac_e: float = float(def["isp_vac"])
+				var isp_atm_e: float = float(def["isp_atm"])
+				var eng_curve := KSPPhysics.compute_atmosphere_thrust(t_vac, isp_vac_e, isp_atm_e, atmo_atm)
+				var t_max_cur: float = float(eng_curve["thrust_kn"])
+				var isp_cur: float = float(eng_curve["isp"])
+				p["cur_isp"] = isp_cur
+				max_thrust_kn += t_max_cur
+				var g_eff: float = 0.0 if bool(p.get("gimbal_locked", false)) else clampf(float(p.get("gimbal_limit", 1.0)), 0.0, 1.0)
+				if liq_tanks.size() > 0 and throttle > 0.005 and t_lim > 0.001:
+					has_active_liq_eng = true
+					var f_kn: float = t_max_cur * throttle
+					p["cur_thrust_kn"] = f_kn
+					var mdot: float = float(eng_curve["mdot_full"]) * throttle
+					liq_fuel_needed += mdot * dt
+					thrust_kn += f_kn
+					active_isp_num += f_kn
+					active_isp_den += f_kn / maxf(isp_cur, 1.0)
+					# Real Engine Gimbal Lever-Arm Torque: F * sin(5.5 deg) * |y_eng - y_com| * gimbal_limit!
+					var lever_arm: float = maxf(absf(float(p["local_pos"].y) - _com_y), 0.75)
+					gimbal_torque += f_kn * 0.0958 * lever_arm * 2.2 * g_eff
+					if p["exhaust_fx"] != null:
+						p["exhaust_fx"].update_exhaust(throttle * t_lim, current_atmo_density)
+					p["nozzle_heat"] = minf(1.0, float(p.get("nozzle_heat", 0.0)) + dt * 0.45 * throttle * t_lim)
+					# Visual Engine Gimbal Deflection (±5.5° responding to BOTH manual AND SAS PID commands!)
+					if p.get("model") is Node3D:
+						var gm := p["model"] as Node3D
+						var target_rx: float = clampf(-_last_ctrl_cmd.x * 0.095 * g_eff, -0.095, 0.095)
+						var target_rz: float = clampf(_last_ctrl_cmd.z * 0.095 * g_eff, -0.095, 0.095)
+						gm.rotation.x = lerpf(gm.rotation.x, target_rx, minf(dt * 12.0, 1.0))
+						gm.rotation.z = lerpf(gm.rotation.z, target_rz, minf(dt * 12.0, 1.0))
+				else:
+					if p["exhaust_fx"] != null:
+						p["exhaust_fx"].update_exhaust(0.0, current_atmo_density)
+					p["nozzle_heat"] = maxf(0.0, float(p.get("nozzle_heat", 0.0)) - dt * 0.14)
+					if p.get("model") is Node3D:
+						var gm2 := p["model"] as Node3D
+						gm2.rotation.x = lerpf(gm2.rotation.x, 0.0, minf(dt * 8.0, 1.0))
+						gm2.rotation.z = lerpf(gm2.rotation.z, 0.0, minf(dt * 8.0, 1.0))
 			else:
 				if p["exhaust_fx"] != null:
 					p["exhaust_fx"].update_exhaust(0.0, current_atmo_density)
 				p["nozzle_heat"] = maxf(0.0, float(p.get("nozzle_heat", 0.0)) - dt * 0.14)
 				if p.get("model") is Node3D:
-					var gm2 := p["model"] as Node3D
-					gm2.rotation.x = lerpf(gm2.rotation.x, 0.0, minf(dt * 8.0, 1.0))
-					gm2.rotation.z = lerpf(gm2.rotation.z, 0.0, minf(dt * 8.0, 1.0))
+					var gm3 := p["model"] as Node3D
+					gm3.rotation.x = lerpf(gm3.rotation.x, 0.0, minf(dt * 8.0, 1.0))
+					gm3.rotation.z = lerpf(gm3.rotation.z, 0.0, minf(dt * 8.0, 1.0))
 			var ngm = p.get("nozzle_glow_mat")
 			if ngm is StandardMaterial3D:
 				var nh: float = maxf(float(p.get("nozzle_heat", 0.0)), current_blackbody_glow * 0.65)
@@ -1203,13 +1274,16 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 				ngm.albedo_color = Color(1.0, lerpf(0.18, 0.48, glow_k), 0.04, glow_k * 0.42)
 				ngm.emission = Color(1.0, lerpf(0.15, 0.46, glow_k), lerpf(0.02, 0.12, glow_k))
 				ngm.emission_energy_multiplier = glow_k * 5.2
-		elif role == "srb" and p["active"]:
-			if float(p["fuel"]) > 0.0001:
+		elif role == "srb":
+			p["cur_thrust_kn"] = 0.0
+			if p["active"] and float(p["fuel"]) > 0.0001:
 				var s_lim: float = float(p.get("thrust_limit", 1.0))
 				var s_vac: float = float(def["thrust_kn"]) * s_lim
 				var s_curve := KSPPhysics.compute_atmosphere_thrust(s_vac, float(def["isp_vac"]), float(def["isp_atm"]), atmo_atm)
 				var f_kn: float = float(s_curve["thrust_kn"])
 				var isp_s: float = float(s_curve["isp"])
+				p["cur_thrust_kn"] = f_kn
+				p["cur_isp"] = isp_s
 				max_thrust_kn += f_kn
 				var burn: float = float(s_curve["mdot_full"]) * dt
 				p["fuel"] = maxf(0.0, float(p["fuel"]) - burn)
@@ -1217,7 +1291,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 				active_isp_num += f_kn
 				active_isp_den += f_kn / maxf(isp_s, 1.0)
 				if p["exhaust_fx"] != null:
-					p["exhaust_fx"].update_exhaust(1.0, current_atmo_density)
+					p["exhaust_fx"].update_exhaust(clampf(s_lim, 0.2, 1.0), current_atmo_density)
 			else:
 				if p["exhaust_fx"] != null:
 					p["exhaust_fx"].update_exhaust(0.0, current_atmo_density)
@@ -1421,13 +1495,13 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	# Authentic KSP 6-DOF RCS Translation Impulse & Monopropellant consumption!
 	var rcs_trans_accel := Vector3.ZERO
 	var rcs_active_trans: float = 0.0
-	var rcs_available: bool = rcs_enabled and has_rcs and monopropellant > 0.01
+	var rcs_available: bool = rcs_enabled and has_rcs and effective_rcs_power > 0.01 and monopropellant > 0.01
 	if rcs_available and _rcs_trans_input.length_squared() > 0.001:
 		var t_vec: Vector3 = _rcs_trans_input.limit_length(1.0)
 		rcs_active_trans = t_vec.length()
-		var rcs_force_kn: float = float(rcs_part_count) * 4.2
+		var rcs_force_kn: float = effective_rcs_power * 4.2
 		rcs_trans_accel = (ship_basis * t_vec) * (rcs_force_kn / total_mass)
-		monopropellant = maxf(0.0, monopropellant - rcs_active_trans * float(rcs_part_count) * 0.16 * dt)
+		monopropellant = maxf(0.0, monopropellant - rcs_active_trans * effective_rcs_power * 0.16 * dt)
 
 	# Step Electric Charge (Solar 1/r^2 flux + Planet Eclipse + RTG + Engine Alternator + SAS draw)
 	_step_electric_charge(dt, dominant_body, sun_pos_d)
@@ -1696,7 +1770,7 @@ func _step_attitude(dt: float, rw_torque: float, gimbal_torque: float, aero_ctrl
 		air_vel: Vector3, orb_vel: Vector3, target_burn_dir: Vector3, maneuver_burn_dir: Vector3 = Vector3.ZERO) -> float:
 	# 1. Real Torque Sources (Reaction Wheels require EC; Gimbal requires active liquid engine; Aero Fins require Q; RCS requires [R] + Monoprop!)
 	var rw_avail: float = rw_torque if electric_charge > 0.05 else 0.0
-	var rcs_avail: float = (float(rcs_part_count) * 18.0) if (rcs_enabled and has_rcs and monopropellant > 0.01) else 0.0
+	var rcs_avail: float = (effective_rcs_power * 18.0) if (rcs_enabled and has_rcs and effective_rcs_power > 0.01 and monopropellant > 0.01) else 0.0
 	var total_pitch_torque: float = rw_avail + gimbal_torque + aero_ctrl_torque + rcs_avail
 	var total_roll_torque: float = rw_avail * 0.75 + aero_ctrl_torque * 0.65 + rcs_avail * 0.85
 
@@ -1884,28 +1958,26 @@ func _step_electric_charge(dt: float, dominant_body: CelestialBody, sun_pos_d: P
 		var role: String = p["def"].get("part_role", "")
 		if ptype == "rtg_generator":
 			gen += 1.65
-		elif role == "solar_panel" or role == "solar":
+		elif (role == "solar_panel" or role == "solar") and (float(p.get("part_anim", 0.0)) > 0.5 or (solar_deployed and solar_anim > 0.5 and bool(p.get("part_deployed", true)))):
 			solar_power_w += 11.0 if ptype == "solar_gigantor" else 4.5
 
 	# Solar panel inverse-square flux with real planetary eclipse check!
 	in_eclipse = false
-	if solar_deployed and solar_anim > 0.5 and solar_power_w > 0.1:
-		var sun_d := sun_pos_d if sun_pos_d.size() == 3 else OrbitalMath.v64(0.0, 0.0, 0.0)
-		var to_sun := OrbitalMath.to_vec3(OrbitalMath.sub64(sun_d, pos_d))
-		var sun_dist := maxf(to_sun.length(), 1.0e6)
-		var sun_dir := to_sun / sun_dist
-		if dominant_body != null and not dominant_body.is_star:
-			var rel_body := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, dominant_body.pos_d))
-			var proj := rel_body.dot(sun_dir)
-			if proj < 0.0:
-				var perp_sq := maxf(rel_body.length_squared() - proj * proj, 0.0)
-				if perp_sq < dominant_body.radius * dominant_body.radius * 0.98:
-					in_eclipse = true
-		if not in_eclipse:
-			# Inverse-square solar flux normalized to Terra orbit (~2.72e8 m)
-			var ref_au := 22660.0 * 12000.0
-			var flux := clampf(pow(ref_au / sun_dist, 2.0), 0.08, 6.0)
-			gen += solar_power_w * flux
+	var sun_d := sun_pos_d if sun_pos_d.size() == 3 else OrbitalMath.v64(0.0, 0.0, 0.0)
+	var to_sun := OrbitalMath.to_vec3(OrbitalMath.sub64(sun_d, pos_d))
+	var sun_dist := maxf(to_sun.length(), 1.0e6)
+	var sun_dir := to_sun / sun_dist
+	if dominant_body != null and not dominant_body.is_star:
+		var rel_body := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, dominant_body.pos_d))
+		var proj := rel_body.dot(sun_dir)
+		if proj < 0.0:
+			var perp_sq := maxf(rel_body.length_squared() - proj * proj, 0.0)
+			if perp_sq < dominant_body.radius * dominant_body.radius * 0.98:
+				in_eclipse = true
+	var ref_au := 22660.0 * 12000.0
+	last_solar_flux = 0.0 if in_eclipse else clampf(pow(ref_au / sun_dist, 2.0), 0.08, 6.0)
+	if solar_power_w > 0.1 and not in_eclipse:
+		gen += solar_power_w * last_solar_flux
 
 	net_ec_rate = gen - drain
 	electric_charge = clampf(electric_charge + net_ec_rate * minf(dt, 1.5), 0.0, max_electric_charge)
@@ -1922,9 +1994,10 @@ func _update_rcs_puffs(intensity: float) -> void:
 			continue
 		var rig = p.get("rcs_puff_root")
 		if rig is Node3D:
-			rig.visible = intensity > 0.04
+			var part_on: bool = bool(p.get("rcs_part_enabled", true)) and float(p.get("rcs_thrust_limit", 1.0)) > 0.02
+			rig.visible = part_on and intensity > 0.04
 			if rig.visible:
-				var sc: float = clampf(intensity * jitter, 0.25, 1.25)
+				var sc: float = clampf(intensity * float(p.get("rcs_thrust_limit", 1.0)) * jitter, 0.25, 1.25)
 				rig.scale = Vector3(sc, sc, sc)
 				var mat = p.get("rcs_puff_mat")
 				if mat is StandardMaterial3D:
@@ -1932,7 +2005,7 @@ func _update_rcs_puffs(intensity: float) -> void:
 
 
 func _step_antenna_aero_breakage() -> void:
-	if not has_antennas or not antennas_deployed or antenna_anim <= 0.35:
+	if not has_antennas:
 		return
 	var snapped_any: bool = false
 	for p in live_parts:
@@ -1941,9 +2014,13 @@ func _step_antenna_aero_breakage() -> void:
 		var def: Dictionary = p["def"]
 		if not bool(def.get("is_antenna", false)):
 			continue
+		if not bool(p.get("part_deployed", false)) or float(p.get("part_anim", 0.0)) <= 0.35:
+			continue
 		var break_q: float = float(def.get("break_q_kpa", 15.0))
 		if current_dyn_pressure_kpa > break_q:
 			p["antenna_broken"] = true
+			p["part_deployed"] = false
+			p["part_anim"] = 0.0
 			snapped_any = true
 			var rig: Dictionary = p.get("antenna_rig", {})
 			if not rig.is_empty():
@@ -1953,32 +2030,52 @@ func _step_antenna_aero_breakage() -> void:
 				str(def.get("short_name", "Antenna")), current_dyn_pressure_kpa
 			])
 	if snapped_any:
-		intact_antenna_count = 0
-		broken_antenna_count = 0
-		for p in live_parts:
-			if p["decoupled"]:
-				continue
-			if bool(p["def"].get("is_antenna", false)):
-				if bool(p.get("antenna_broken", false)):
-					broken_antenna_count += 1
-				else:
-					intact_antenna_count += 1
-		if intact_antenna_count <= 0:
-			antennas_deployed = false
+		_sync_aggregate_deploy_flags()
+
+
+func _sync_aggregate_deploy_flags() -> void:
+	intact_antenna_count = 0
+	broken_antenna_count = 0
+	var any_ant_open: bool = false
+	var any_sol_open: bool = false
+	var any_leg_open: bool = false
+	for p in live_parts:
+		if p["decoupled"]:
+			continue
+		var def: Dictionary = p["def"]
+		var role: String = str(def.get("part_role", ""))
+		if bool(def.get("is_antenna", false)):
+			if bool(p.get("antenna_broken", false)):
+				broken_antenna_count += 1
+			else:
+				intact_antenna_count += 1
+				if bool(p.get("part_deployed", false)):
+					any_ant_open = true
+		elif role == "solar_panel":
+			if bool(p.get("part_deployed", false)):
+				any_sol_open = true
+		elif role == "landing_leg":
+			if bool(p.get("part_deployed", false)):
+				any_leg_open = true
+	antennas_deployed = any_ant_open
+	_prev_ant_dep = antennas_deployed
+	solar_deployed = any_sol_open
+	_prev_solar_dep = solar_deployed
+	gear_deployed = any_leg_open
+	_prev_gear_dep = gear_deployed
 
 
 func _step_commnet(dominant_body: CelestialBody, terra_pos_d: PackedFloat64Array) -> void:
 	var active_powers: Array[float] = []
 	var has_active_relay: bool = false
 	var has_stowed: bool = false
-	var is_open: bool = antennas_deployed and antenna_anim > 0.60
 	for p in live_parts:
 		if p["decoupled"] or bool(p.get("antenna_broken", false)):
 			continue
 		var def: Dictionary = p["def"]
 		if not bool(def.get("is_antenna", false)):
 			continue
-		if is_open:
+		if bool(p.get("part_deployed", false)) and float(p.get("part_anim", 0.0)) > 0.60:
 			active_powers.append(float(def.get("antenna_power_m", 1.0e6)))
 			if bool(def.get("antenna_relay", false)):
 				has_active_relay = true
@@ -1998,12 +2095,26 @@ func _step_commnet(dominant_body: CelestialBody, terra_pos_d: PackedFloat64Array
 
 
 func _animate_instruments(dt: float) -> void:
-	var target_gear: float = 1.0 if gear_deployed else 0.0
-	gear_anim = move_toward(gear_anim, target_gear, dt * 1.4)
-	var target_solar: float = 1.0 if solar_deployed else 0.0
-	solar_anim = move_toward(solar_anim, target_solar, dt * 1.1)
-	var target_ant: float = 1.0 if (antennas_deployed and intact_antenna_count > 0) else 0.0
-	antenna_anim = move_toward(antenna_anim, target_ant, dt * 0.54)
+	# Propagate any external script writes to vessel-wide gear_deployed/solar_deployed/antennas_deployed
+	if gear_deployed != _prev_gear_dep:
+		_prev_gear_dep = gear_deployed
+		for p in live_parts:
+			if not p["decoupled"] and p["def"].get("part_role", "") == "landing_leg":
+				p["part_deployed"] = gear_deployed
+				if gear_anim >= 0.99 and gear_deployed: p["part_anim"] = 1.0
+	if solar_deployed != _prev_solar_dep:
+		_prev_solar_dep = solar_deployed
+		for p in live_parts:
+			if not p["decoupled"] and p["def"].get("part_role", "") == "solar_panel":
+				p["part_deployed"] = solar_deployed
+				if solar_anim >= 0.99 and solar_deployed: p["part_anim"] = 1.0
+	if antennas_deployed != _prev_ant_dep:
+		_prev_ant_dep = antennas_deployed
+		for p in live_parts:
+			if not p["decoupled"] and bool(p["def"].get("is_antenna", false)) and not bool(p.get("antenna_broken", false)):
+				p["part_deployed"] = antennas_deployed
+				if antenna_anim >= 0.99 and antennas_deployed: p["part_anim"] = 1.0
+
 	var target_chute: float = 0.0
 	if chute_state == ChuteState.SEMI_DEPLOYED:
 		target_chute = 0.38
@@ -2011,26 +2122,46 @@ func _animate_instruments(dt: float) -> void:
 		target_chute = 1.0
 	chute_inflate = move_toward(chute_inflate, target_chute, dt * (0.62 if chute_state == ChuteState.FULLY_DEPLOYED else 0.78))
 
+	var max_leg_a: float = 0.0
+	var max_sol_a: float = 0.0
+	var max_ant_a: float = 0.0
 	for p in live_parts:
 		if p["decoupled"]:
 			continue
-		if p["leg_strut"] != null:
-			var ls: Node3D = p["leg_strut"]
-			var s_t: float = gear_anim * gear_anim * (3.0 - 2.0 * gear_anim)
-			ls.rotation_degrees.z = lerpf(152.0, 0.0, s_t)
-		if p["solar_wing"] != null:
-			var sw: Node3D = p["solar_wing"]
-			var s_s: float = solar_anim * solar_anim * (3.0 - 2.0 * solar_anim)
-			sw.scale.x = lerpf(0.06, 1.0, s_s)
-		var arig = p.get("antenna_rig")
-		if arig is Dictionary and not arig.is_empty():
-			AntennaRig.apply_pose(arig, antenna_anim, bool(p.get("antenna_broken", false)))
+		var def: Dictionary = p["def"]
+		var role: String = str(def.get("part_role", ""))
+		if p["leg_strut"] != null or role == "landing_leg":
+			var lt: float = move_toward(float(p.get("part_anim", 0.0)), 1.0 if bool(p.get("part_deployed", false)) else 0.0, dt * 1.4)
+			p["part_anim"] = lt
+			max_leg_a = maxf(max_leg_a, lt)
+			if p["leg_strut"] != null:
+				var ls: Node3D = p["leg_strut"]
+				var s_t: float = lt * lt * (3.0 - 2.0 * lt)
+				ls.rotation_degrees.z = lerpf(152.0, 0.0, s_t)
+		if p["solar_wing"] != null or role == "solar_panel":
+			var st: float = move_toward(float(p.get("part_anim", 0.0)), 1.0 if bool(p.get("part_deployed", false)) else 0.0, dt * 1.1)
+			p["part_anim"] = st
+			max_sol_a = maxf(max_sol_a, st)
+			if p["solar_wing"] != null:
+				var sw: Node3D = p["solar_wing"]
+				var s_s: float = st * st * (3.0 - 2.0 * st)
+				sw.scale.x = lerpf(0.06, 1.0, s_s)
+		if bool(def.get("is_antenna", false)):
+			var broken: bool = bool(p.get("antenna_broken", false))
+			var at_tgt: float = 1.0 if (bool(p.get("part_deployed", false)) and not broken) else 0.0
+			var at: float = 0.0 if broken else move_toward(float(p.get("part_anim", 0.0)), at_tgt, dt * 0.54)
+			p["part_anim"] = at
+			if not broken:
+				max_ant_a = maxf(max_ant_a, at)
+			var arig = p.get("antenna_rig")
+			if arig is Dictionary and not arig.is_empty():
+				AntennaRig.apply_pose(arig, at, broken)
 		if p["chute_canopy"] != null:
 			var cc: Node3D = p["chute_canopy"]
-			cc.visible = chute_inflate > 0.02
+			cc.visible = chute_inflate > 0.02 and bool(p.get("active", false))
 			if cc.visible:
 				if chute_state == ChuteState.SEMI_DEPLOYED:
-					# Narrow elongated KSP drogue streamer silhouette before full inflation @ 750m!
+					# Narrow elongated KSP drogue streamer silhouette before full inflation!
 					var semi_t: float = clampf(chute_inflate / 0.38, 0.0, 1.0)
 					var w_sc: float = lerpf(0.06, 0.32, semi_t)
 					var h_sc: float = lerpf(0.16, 1.08, semi_t)
@@ -2041,6 +2172,338 @@ func _animate_instruments(dt: float) -> void:
 					var w_sc2: float = lerpf(0.32, 1.0, full_t)
 					var h_sc2: float = lerpf(1.08, 1.0, full_t)
 					cc.scale = Vector3(w_sc2, h_sc2, w_sc2)
+	gear_anim = max_leg_a
+	solar_anim = max_sol_a
+	antenna_anim = max_ant_a
+
+
+# ---------------------------------------------------------------------------
+# KSP In-Flight Right-Click Part Action Window (PAW) API & Analytical 3D Picker
+# ---------------------------------------------------------------------------
+
+func get_part_by_uid(uid: int) -> Dictionary:
+	for p in live_parts:
+		if not p["decoupled"] and int(p["uid"]) == uid:
+			return p
+	return {}
+
+
+func pick_part_from_ray(ray_origin: Vector3, ray_dir: Vector3) -> Dictionary:
+	## Fast analytical Ray-vs-OBB picker across all attached 3D parts (zero physics-body overhead!).
+	var best_part: Dictionary = {}
+	var best_dist: float = INF
+	var rdir_n := ray_dir.normalized()
+	for p in live_parts:
+		if p["decoupled"]:
+			continue
+		var pnode: Node3D = p.get("node")
+		if pnode == null or not is_instance_valid(pnode) or not pnode.visible:
+			continue
+		var def: Dictionary = p["def"]
+		var h: float = maxf(float(def.get("height", 0.6)), 0.28)
+		var r: float = maxf(float(def.get("radius", 0.35)), 0.16)
+		var bmin: Vector3
+		var bmax: Vector3
+		if str(def.get("attach_mode", "stack")) == "radial":
+			var out_x: float = maxf(float(def.get("outboard_x", 0.28)), r)
+			var anim_p: float = float(p.get("part_anim", 0.0))
+			if str(def.get("part_role", "")) == "solar_panel":
+				out_x += (3.8 if p["type"] == "solar_gigantor" else 1.55) * anim_p
+			elif bool(def.get("is_antenna", false)) and not bool(p.get("antenna_broken", false)):
+				out_x += (1.25 if str(def.get("antenna_anim_kind", "")) == "whip" else 0.52) * anim_p
+			bmin = Vector3(-0.08, -h * 0.5 - 0.10, -r - 0.10)
+			bmax = Vector3(out_x + 0.16, h * 0.5 + 0.10, r + 0.10)
+		else:
+			var pad_r: float = r + 0.07
+			var top_y: float = h * 0.5 + 0.06
+			if bool(def.get("is_antenna", false)) and not bool(p.get("antenna_broken", false)):
+				top_y += 0.58
+				pad_r = maxf(pad_r, lerpf(0.36, 0.76, float(p.get("part_anim", 0.0))))
+			bmin = Vector3(-pad_r, -h * 0.5 - 0.06, -pad_r)
+			bmax = Vector3(pad_r, top_y, pad_r)
+
+		var inv_xf: Transform3D = pnode.global_transform.affine_inverse()
+		var lo: Vector3 = inv_xf * ray_origin
+		var ld: Vector3 = inv_xf.basis * rdir_n
+		var t_hit: float = _ray_aabb_intersect(lo, ld, bmin, bmax)
+		if t_hit >= 0.0:
+			var hit_w: Vector3 = pnode.global_transform * (lo + ld * t_hit)
+			var w_dist: float = ray_origin.distance_to(hit_w)
+			# Small click preference for radial surface attachments so small antennas/solar on big tanks are easy to click!
+			var score: float = w_dist - (0.35 if str(def.get("attach_mode", "")) == "radial" else 0.0)
+			if score < best_dist:
+				best_dist = score
+				best_part = p
+	return best_part
+
+
+static func _ray_aabb_intersect(ro: Vector3, rd: Vector3, bmin: Vector3, bmax: Vector3) -> float:
+	var tmin: float = -INF
+	var tmax: float = INF
+	for axis in range(3):
+		var d: float = rd[axis]
+		var o: float = ro[axis]
+		if absf(d) < 1e-7:
+			if o < bmin[axis] or o > bmax[axis]:
+				return -1.0
+		else:
+			var t1: float = (bmin[axis] - o) / d
+			var t2: float = (bmax[axis] - o) / d
+			if t1 > t2:
+				var tmp := t1; t1 = t2; t2 = tmp
+			tmin = maxf(tmin, t1)
+			tmax = minf(tmax, t2)
+			if tmin > tmax:
+				return -1.0
+	if tmax < 0.0:
+		return -1.0
+	return tmin if tmin >= 0.0 else tmax
+
+
+func paw_toggle_engine(uid: int) -> String:
+	var p := get_part_by_uid(uid)
+	if p.is_empty():
+		return ""
+	var role: String = str(p["def"].get("part_role", ""))
+	if role == "liquid_engine":
+		p["active"] = not bool(p["active"])
+		if not bool(p["active"]) and p["exhaust_fx"] != null:
+			p["exhaust_fx"].update_exhaust(0.0, 0.0)
+		SoundManager.play_sfx("click", -8.0, 1.15 if bool(p["active"]) else 0.85)
+		var msg := "%s: %s" % [p["def"]["short_name"], "ACTIVATED" if bool(p["active"]) else "SHUTDOWN"]
+		emit_signal("status_message", msg)
+		return msg
+	elif role == "srb":
+		if bool(p["active"]):
+			return "SRBs cannot be shut down once ignited!"
+		if float(p["fuel"]) <= 0.0001:
+			return "SRB depleted!"
+		p["active"] = true
+		SoundManager.play_sfx("stage", -5.0, 1.15)
+		var msg := "%s IGNITED!" % p["def"]["short_name"]
+		emit_signal("status_message", msg)
+		return msg
+	return ""
+
+
+func paw_set_thrust_limit(uid: int, lim: float) -> void:
+	var p := get_part_by_uid(uid)
+	if p.is_empty():
+		return
+	p["thrust_limit"] = clampf(lim, 0.0, 1.0)
+
+
+func paw_toggle_gimbal_lock(uid: int) -> bool:
+	var p := get_part_by_uid(uid)
+	if p.is_empty():
+		return false
+	p["gimbal_locked"] = not bool(p.get("gimbal_locked", false))
+	SoundManager.play_sfx("click", -9.0)
+	emit_signal("status_message", "%s Gimbal: %s" % [p["def"]["short_name"], "LOCKED" if bool(p["gimbal_locked"]) else "FREE"])
+	return bool(p["gimbal_locked"])
+
+
+func paw_set_gimbal_limit(uid: int, lim: float) -> void:
+	var p := get_part_by_uid(uid)
+	if not p.is_empty():
+		p["gimbal_limit"] = clampf(lim, 0.0, 1.0)
+
+
+func paw_toggle_fuel_lock(uid: int) -> bool:
+	var p := get_part_by_uid(uid)
+	if p.is_empty():
+		return false
+	p["fuel_locked"] = not bool(p.get("fuel_locked", false))
+	SoundManager.play_sfx("click", -9.0)
+	emit_signal("status_message", "%s Propellant Flow: %s" % [p["def"]["short_name"], "LOCKED" if bool(p["fuel_locked"]) else "ENABLED"])
+	return bool(p["fuel_locked"])
+
+
+func paw_toggle_torque(uid: int) -> bool:
+	var p := get_part_by_uid(uid)
+	if p.is_empty():
+		return false
+	p["torque_enabled"] = not bool(p.get("torque_enabled", true))
+	SoundManager.play_sfx("click", -9.0)
+	emit_signal("status_message", "%s Reaction Wheel: %s" % [p["def"]["short_name"], "ACTIVE" if bool(p["torque_enabled"]) else "DISABLED"])
+	return bool(p["torque_enabled"])
+
+
+func paw_set_torque_limit(uid: int, lim: float) -> void:
+	var p := get_part_by_uid(uid)
+	if not p.is_empty():
+		p["torque_limit"] = clampf(lim, 0.0, 1.0)
+
+
+func paw_toggle_rcs_part(uid: int) -> bool:
+	var p := get_part_by_uid(uid)
+	if p.is_empty():
+		return false
+	p["rcs_part_enabled"] = not bool(p.get("rcs_part_enabled", true))
+	_recompute_mass_and_bounds(false)
+	SoundManager.play_sfx("click", -9.0)
+	emit_signal("status_message", "%s Thruster Pod: %s" % [p["def"]["short_name"], "ENABLED" if bool(p["rcs_part_enabled"]) else "DISABLED"])
+	return bool(p["rcs_part_enabled"])
+
+
+func paw_set_rcs_limit(uid: int, lim: float) -> void:
+	var p := get_part_by_uid(uid)
+	if not p.is_empty():
+		p["rcs_thrust_limit"] = clampf(lim, 0.0, 1.0)
+		_recompute_mass_and_bounds(false)
+
+
+func paw_toggle_antenna(uid: int) -> String:
+	var p := get_part_by_uid(uid)
+	if p.is_empty() or not bool(p["def"].get("is_antenna", false)):
+		return ""
+	if bool(p.get("antenna_broken", false)):
+		var bmsg := "%s is broken (snapped by aerodynamic Q)!" % p["def"]["short_name"]
+		emit_signal("status_message", bmsg)
+		return bmsg
+	p["part_deployed"] = not bool(p.get("part_deployed", false))
+	_sync_aggregate_deploy_flags()
+	SoundManager.play_sfx("gear", -7.5, 1.32 if bool(p["part_deployed"]) else 0.88)
+	var msg := "%s: %s" % [p["def"]["short_name"], "UNFOLDING" if bool(p["part_deployed"]) else "FOLDING"]
+	emit_signal("status_message", msg)
+	return msg
+
+
+func paw_toggle_solar(uid: int) -> String:
+	var p := get_part_by_uid(uid)
+	if p.is_empty() or str(p["def"].get("part_role", "")) != "solar_panel":
+		return ""
+	p["part_deployed"] = not bool(p.get("part_deployed", false))
+	_sync_aggregate_deploy_flags()
+	SoundManager.play_sfx("gear", -8.0, 1.32 if bool(p["part_deployed"]) else 0.90)
+	var msg := "%s: %s" % [p["def"]["short_name"], "EXTENDING" if bool(p["part_deployed"]) else "RETRACTING"]
+	emit_signal("status_message", msg)
+	return msg
+
+
+func paw_toggle_leg(uid: int) -> String:
+	var p := get_part_by_uid(uid)
+	if p.is_empty() or str(p["def"].get("part_role", "")) != "landing_leg":
+		return ""
+	p["part_deployed"] = not bool(p.get("part_deployed", false))
+	_sync_aggregate_deploy_flags()
+	SoundManager.play_sfx("gear", -6.0, 1.05 if bool(p["part_deployed"]) else 0.85)
+	var msg := "%s: %s" % [p["def"]["short_name"], "DEPLOYING" if bool(p["part_deployed"]) else "RETRACTING"]
+	emit_signal("status_message", msg)
+	return msg
+
+
+func paw_set_chute_params(uid: int, min_atm: float, full_alt: float) -> void:
+	var p := get_part_by_uid(uid)
+	if p.is_empty():
+		return
+	p["chute_min_pressure"] = clampf(min_atm, 0.01, 0.50)
+	p["chute_deploy_alt"] = clampf(full_alt, 200.0, 2500.0)
+
+
+func paw_deploy_parachute(uid: int) -> String:
+	var p := get_part_by_uid(uid)
+	if p.is_empty() or str(p["def"].get("part_role", "")) != "parachute":
+		return ""
+	p["active"] = true
+	if chute_state == ChuteState.STOWED or chute_state == ChuteState.CUT:
+		chute_state = ChuteState.ARMED
+	_step_parachute_state(current_atmo_density / 1.225, surface_speed)
+	var msg := "%s ARMED / DEPLOYED!" % p["def"]["short_name"]
+	emit_signal("status_message", msg)
+	return msg
+
+
+func paw_cut_parachute(uid: int) -> String:
+	var p := get_part_by_uid(uid)
+	if p.is_empty() or str(p["def"].get("part_role", "")) != "parachute":
+		return ""
+	p["active"] = false
+	var any_active: bool = false
+	for q in live_parts:
+		if not q["decoupled"] and str(q["def"].get("part_role", "")) == "parachute" and bool(q["active"]):
+			any_active = true
+			break
+	if not any_active:
+		chute_state = ChuteState.CUT
+		chutes_deployed = false
+		chute_inflate = 0.0
+	SoundManager.play_sfx("decouple", -6.0, 1.35)
+	var msg := "%s CUT!" % p["def"]["short_name"]
+	emit_signal("status_message", msg)
+	return msg
+
+
+func paw_decouple_part(uid: int, debris_parent: Node3D, origin_d: PackedFloat64Array) -> String:
+	var p := get_part_by_uid(uid)
+	if p.is_empty():
+		return ""
+	var role: String = str(p["def"].get("part_role", ""))
+	if role == "decoupler":
+		p["active"] = true
+		_detach_lower_stage(float(p["local_pos"].y) + 0.05, debris_parent, origin_d)
+		_prune_detached_links()
+		SoundManager.play_sfx("stage", -3.0, 0.92)
+		var msg := "%s DECOUPLED!" % p["def"]["short_name"]
+		emit_signal("status_message", msg)
+		return msg
+	elif role == "radial_decoupler":
+		p["active"] = true
+		_detach_radial_boosters([uid], debris_parent, origin_d)
+		_prune_detached_links()
+		SoundManager.play_sfx("stage", -3.0, 1.05)
+		var msg := "%s DETACHED!" % p["def"]["short_name"]
+		emit_signal("status_message", msg)
+		return msg
+	elif str(p["type"]) == "launch_clamp":
+		p["decoupled"] = true
+		p["active"] = true
+		var pn: Node3D = p["node"]
+		if pn != null and pn.get_parent() == vessel_root:
+			vessel_root.remove_child(pn)
+			pn.queue_free()
+		_recompute_mass_and_bounds(false)
+		SoundManager.play_sfx("stage", -4.0, 1.1)
+		var msg := "Launch Clamp RELEASED!"
+		emit_signal("status_message", msg)
+		return msg
+	return ""
+
+
+func paw_deploy_fairing(uid: int, debris_parent: Node3D, origin_d: PackedFloat64Array) -> String:
+	var p := get_part_by_uid(uid)
+	if p.is_empty() or str(p["type"]) != "fairing_base":
+		return ""
+	if not bool(p.get("fairing_built", false)) or bool(p.get("fairing_jettisoned", false)):
+		return "Fairing already deployed."
+	p["fairing_jettisoned"] = true
+	var fnode = p.get("fairing_node")
+	if fnode is Node3D and is_instance_valid(fnode):
+		var fn := fnode as Node3D
+		if fn.get_parent() != null:
+			fn.get_parent().remove_child(fn)
+		var droot := Node3D.new()
+		droot.name = "DetachedFairing_%d" % uid
+		droot.position = OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, origin_d))
+		droot.basis = ship_basis
+		debris_parent.add_child(droot)
+		var dscale := Node3D.new()
+		dscale.scale = Vector3.ONE * VESSEL_SCALE
+		droot.add_child(dscale)
+		fn.position = p["local_pos"]
+		dscale.add_child(fn)
+		var sep_v := ship_basis.x * 4.0 + ship_basis.y * 1.5
+		detached_debris.append({
+			"node": droot,
+			"pos_d": pos_d.duplicate(),
+			"vel_d": OrbitalMath.add64(vel_d, OrbitalMath.v64(sep_v.x, sep_v.y, sep_v.z)),
+			"ang_vel": Vector3(0.4, 0.25, -0.5),
+			"age": 0.0,
+		})
+	SoundManager.play_sfx("stage", -4.0, 1.25)
+	var msg := "Payload Fairing JETTISONED!"
+	emit_signal("status_message", msg)
+	return msg
 
 
 func _update_all_exhaust(level: float) -> void:

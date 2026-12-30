@@ -11,6 +11,7 @@ extends Node3D
 const Hud := preload("res://scripts/ui/hud_widgets.gd")
 const KSPPhysics := preload("res://scripts/flight/ksp_physics.gd")
 const WaterFXScript := preload("res://scripts/fx/water_fx.gd")
+const FlightPAWScript := preload("res://scripts/ui/flight_paw.gd")
 const LAUNCHPAD_GLB: String = "res://assets/models/env/env_launchpad.glb"
 const WARP_LEVELS: Array[float] = [1.0, 2.0, 5.0, 15.0, 50.0, 200.0, 1000.0, 2500.0, 10000.0, 50000.0, 200000.0]
 
@@ -60,6 +61,8 @@ var _sky_cache_hor: Color = Color.BLACK
 var _sky_cache_params: Vector4 = Vector4(-1.0, -1.0, -1.0, -1.0) # atmo, clouds, sunset_glow, sky_brightness
 var _sky_cache_dim: float = -1.0
 var _cam_orbiting: bool = false
+var _rmb_down_pos: Vector2 = Vector2.ZERO
+var _rmb_dragged: bool = false
 var _vel_mode_orbit: bool = false
 var _vel_mode_manual: bool = false
 var _stage_cooldown: float = 0.0
@@ -118,6 +121,7 @@ var comm_btn: Button
 var chute_btn: Button
 var solar_btn: Button
 var flag_btn: Button
+var flight_paw: PanelContainer
 var toast_lbl: Label
 var modal_overlay: PanelContainer
 var modal_title: Label
@@ -152,7 +156,7 @@ func _ready() -> void:
 	_setup_local_belt_field()
 
 	_sync_world_transforms(true)
-	_show_toast("On Terra Launchpad! [Z]/[Shift] Throttle, [SPACE] Launch, [L] Dynamic Lighting Modes, Hold [K] Live Sun Arc.")
+	_show_toast("On Terra Launchpad! [SPACE] Launch · Right-Click any rocket part to tweak/toggle · [C] Antennas · [L] Lighting.")
 
 
 # the first picture in assets/textures/sky, whatever its file name
@@ -348,6 +352,11 @@ func _setup_hud() -> void:
 	_hud_menu()
 	_hud_map_bar()
 	_hud_messages()
+
+	flight_paw = FlightPAWScript.new()
+	ui_root.add_child(flight_paw)
+	flight_paw.setup(vessel, debris_root, func(): return origin_d)
+	flight_paw.science_scan_requested.connect(_run_solar_and_science)
 
 	_refresh_sas_buttons()
 	_refresh_target_buttons()
@@ -658,7 +667,7 @@ func _hud_menu() -> void:
 		tb.pressed.connect(_select_target_body.bind(bid))
 		grid.add_child(tb)
 		target_buttons[bid] = tb
-	_text(mv, "Shift/Ctrl throttle · Z full · X cut\nW A S D Q E steer · R RCS · H/B/Arrows translate\nC antennas · G gear · U solar/scan · P chutes · , . warp · M map · T SAS", 11, Hud.DIM)
+	_text(mv, "Shift/Ctrl throttle · Z full · X cut · Right-Click part to tweak\nW A S D Q E steer · R RCS · H/B/Arrows translate\nC antennas · G gear · U solar/scan · P chutes · , . warp · M map · T SAS", 11, Hud.DIM)
 	var acts := _hbox(mv, 6)
 	var rev := Hud.chip("Revert launch", Hud.AMBER, 11)
 	rev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -818,12 +827,32 @@ func _unhandled_input(event: InputEvent) -> void:
 				_change_warp(1)
 			KEY_COMMA:
 				_change_warp(-1)
+			KEY_ESCAPE:
+				if flight_paw != null and flight_paw.visible:
+					flight_paw.close_paw()
 
 	elif event is InputEventMouseButton:
-		if event.button_index == MOUSE_BUTTON_RIGHT or event.button_index == MOUSE_BUTTON_LEFT:
-			# either button turns the map; in flight the left one stays free for the controls
-			if event.button_index == MOUSE_BUTTON_RIGHT or map_mode:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			if event.pressed:
+				_cam_orbiting = true
+				_rmb_down_pos = event.position
+				_rmb_dragged = false
+			else:
+				_cam_orbiting = false
+				if not map_mode and not _rmb_dragged and flight_camera != null and flight_paw != null:
+					var r_org := flight_camera.project_ray_origin(event.position)
+					var r_dir := flight_camera.project_ray_normal(event.position)
+					var hit := vessel.pick_part_from_ray(r_org, r_dir)
+					if not hit.is_empty():
+						flight_paw.open_for_part(int(hit["uid"]), event.position)
+						SoundManager.play_sfx("click", -10.0, 1.15)
+					else:
+						flight_paw.close_if_unpinned()
+		elif event.button_index == MOUSE_BUTTON_LEFT:
+			if map_mode:
 				_cam_orbiting = event.pressed
+			elif event.pressed and flight_paw != null:
+				flight_paw.close_if_unpinned()
 		elif event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed:
 			if map_mode:
 				map_view.cam_dist = clampf(map_view.cam_dist * 0.85, 8.0, 4.0e6)
@@ -836,6 +865,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				cam_dist = clampf(cam_dist * 1.14, 12.0, 280.0)
 
 	elif event is InputEventMouseMotion and _cam_orbiting:
+		if event.position.distance_to(_rmb_down_pos) > 6.0:
+			_rmb_dragged = true
 		if map_mode:
 			map_view.cam_yaw -= event.relative.x * 0.007
 			map_view.cam_pitch = clampf(map_view.cam_pitch - event.relative.y * 0.007, -1.48, 1.48)
@@ -1365,6 +1396,8 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 		_: chute_btn.text = "CHUTE"
 	flag_btn.visible = vessel.state == RocketVessel.VesselState.LANDED and (not vessel.is_splashed) and not map_mode
 	flag_btn.disabled = not flag_btn.visible
+	if map_mode and flight_paw != null and flight_paw.visible:
+		flight_paw.close_paw()
 
 	_rebuild_stage_stack_hud()
 
