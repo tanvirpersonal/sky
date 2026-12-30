@@ -151,7 +151,7 @@ func _build_ui() -> void:
 	_burn_panel.anchor_right = 0.0
 	_burn_panel.anchor_top = 1.0
 	_burn_panel.anchor_bottom = 1.0
-	_burn_panel.offset_left = 378
+	_burn_panel.offset_left = 404
 	_burn_panel.offset_top = -124
 	_burn_panel.offset_bottom = -10
 	_burn_panel.custom_minimum_size = Vector2(218, 0)

@@ -121,6 +121,12 @@ class Glyph extends Button:
 			"sas":
 				var font := get_theme_default_font()
 				draw_string(font, Vector2(0.0, c.y + 3.5), "SAS", HORIZONTAL_ALIGNMENT_CENTER, size.x, 9, ink)
+			"rcs":
+				var font_r := get_theme_default_font()
+				draw_string(font_r, Vector2(0.0, c.y + 3.5), "RCS", HORIZONTAL_ALIGNMENT_CENTER, size.x, 9, ink)
+			"gear":
+				var font_g := get_theme_default_font()
+				draw_string(font_g, Vector2(0.0, c.y + 3.2), "GEAR", HORIZONTAL_ALIGNMENT_CENTER, size.x, 8, ink)
 			_:
 				draw_arc(c, 7.0 * sc, -PI * 0.33, PI * 1.33, 24, ink, 1.6, true)
 				draw_line(c + Vector2(0, -10) * sc, c + Vector2(0, -1) * sc, ink, 1.6, true)

@@ -85,6 +85,7 @@ var top_status_box: VBoxContainer
 var top_left_warp_panel: PanelContainer
 var navball_cluster: Control
 var toroid_arch: Hud.ToroidArch
+var side_toroid_arch: Hud.ToroidArch
 var navball_hide_btn: Hud.ArrowTab
 var navball_show_btn: Hud.ArrowTab
 var speed_ruler: Hud.Ruler
@@ -459,10 +460,10 @@ func _hud_top() -> void:
 
 
 func _hud_cluster() -> void:
-	# Bottom-left Navball cluster with curved Toroid SAS Arch directly above + 3 o'clock independent hide arrow!
+	# Bottom-left Navball cluster with curved Toroid SAS Arch above + matching curved RCS/GEAR pod along right rim!
 	navball_cluster = Control.new()
-	navball_cluster.custom_minimum_size = Vector2(366, 336)
-	navball_cluster.size = Vector2(366, 336)
+	navball_cluster.custom_minimum_size = Vector2(392, 336)
+	navball_cluster.size = Vector2(392, 336)
 	navball_cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_place(navball_cluster, 0.0, 1.0, Vector2(8, -6))
 
@@ -476,8 +477,19 @@ func _hud_cluster() -> void:
 	toroid_arch.from_deg = -148.0
 	toroid_arch.to_deg = -32.0
 	toroid_arch.position = Vector2.ZERO
-	toroid_arch.size = Vector2(366, 336)
+	toroid_arch.size = Vector2(392, 336)
 	navball_cluster.add_child(toroid_arch)
+
+	# Matching concentric curved Toroid Side Pod along the right circumference for round RCS & GEAR buttons!
+	side_toroid_arch = Hud.ToroidArch.new()
+	side_toroid_arch.center_pt = c
+	side_toroid_arch.radius = 175.0
+	side_toroid_arch.thickness = 42.0
+	side_toroid_arch.from_deg = -11.0
+	side_toroid_arch.to_deg = 19.0
+	side_toroid_arch.position = Vector2.ZERO
+	side_toroid_arch.size = Vector2(392, 336)
+	navball_cluster.add_child(side_toroid_arch)
 
 	navball = NavballControl.new()
 	navball_cluster.add_child(navball)
@@ -506,7 +518,7 @@ func _hud_cluster() -> void:
 		if v > 0.0:
 			_force_realtime_warp())
 
-	for tag in [["THR", c + Vector2(-168.0, -64.0), Hud.DIM], ["V/S", c + Vector2(142.0, -76.0), Hud.DIM], ["ATM", c + Vector2(142.0, 62.0), Hud.DIM]]:
+	for tag in [["THR", c + Vector2(-168.0, -64.0), Hud.DIM], ["V/S", c + Vector2(118.0, -86.0), Hud.DIM], ["ATM", c + Vector2(116.0, 82.0), Hud.DIM]]:
 		var tag_l := _text(navball_cluster, tag[0], 10, tag[2], true)
 		tag_l.position = tag[1]
 		tag_l.add_theme_constant_override("outline_size", 5)
@@ -556,28 +568,32 @@ func _hud_cluster() -> void:
 	# Crisp chevron arrow right in the 3 o'clock notch between V/S and ATM arcs to collapse Navball independently!
 	navball_hide_btn = Hud.ArrowTab.new()
 	navball_hide_btn.point_right = false
-	navball_hide_btn.size = Vector2(22, 26)
-	navball_hide_btn.position = c + Vector2(130.0, -13.0)
+	navball_hide_btn.size = Vector2(20, 24)
+	navball_hide_btn.position = c + Vector2(128.0, -12.0)
 	navball_hide_btn.tooltip_text = "Hide Navball & SAS"
 	navball_hide_btn.pressed.connect(func(): _set_navball_collapsed(true))
 	navball_cluster.add_child(navball_hide_btn)
 
-	# KSP-style RCS & Landing Gear indicator pills tucked cleanly beside the lower-right rim of the Navball!
-	rcs_btn = Hud.chip("RCS", Hud.CYAN, 10)
-	rcs_btn.custom_minimum_size = Vector2(46, 22)
-	rcs_btn.size = Vector2(46, 22)
-	rcs_btn.position = c + Vector2(114.0, 84.0)
-	rcs_btn.tooltip_text = "RCS Thrusters [R] (WASDQE attitude + H/B/Arrows translate)"
-	rcs_btn.pressed.connect(func(): vessel.toggle_rcs())
-	navball_cluster.add_child(rcs_btn)
+	# Round RCS & Landing Gear buttons matching the curved Toroid theme along the Navball's right circumference!
+	var rcs_g := Hud.Glyph.new()
+	rcs_g.kind = "rcs"
+	rcs_g.tint = Hud.CYAN
+	rcs_g.size = Vector2(32, 32)
+	rcs_g.position = c + Vector2.from_angle(deg_to_rad(-3.5)) * side_toroid_arch.radius - Vector2(16.0, 16.0)
+	rcs_g.tooltip_text = "RCS Thrusters [R] (WASDQE attitude + H/B/Arrows translate)"
+	rcs_g.pressed.connect(func(): vessel.toggle_rcs())
+	navball_cluster.add_child(rcs_g)
+	rcs_btn = rcs_g
 
-	gear_btn = Hud.chip("GEAR", Hud.DIM, 10)
-	gear_btn.custom_minimum_size = Vector2(46, 22)
-	gear_btn.size = Vector2(46, 22)
-	gear_btn.position = c + Vector2(114.0, 108.0)
-	gear_btn.tooltip_text = "Landing Gear [G]"
-	gear_btn.pressed.connect(func(): vessel.toggle_gear())
-	navball_cluster.add_child(gear_btn)
+	var gear_g := Hud.Glyph.new()
+	gear_g.kind = "gear"
+	gear_g.tint = Hud.GREEN
+	gear_g.size = Vector2(32, 32)
+	gear_g.position = c + Vector2.from_angle(deg_to_rad(11.5)) * side_toroid_arch.radius - Vector2(16.0, 16.0)
+	gear_g.tooltip_text = "Landing Gear [G]"
+	gear_g.pressed.connect(func(): vessel.toggle_gear())
+	navball_cluster.add_child(gear_g)
+	gear_btn = gear_g
 
 	# Small unobtrusive restore arrow tucked at bottom-left edge when Navball is collapsed
 	navball_show_btn = Hud.ArrowTab.new()
@@ -1631,20 +1647,10 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 		guidance_lbl.text = "TARGET: %s  [%.1f km]   •   %s" % [target_body.display_name.to_upper(), float(_guidance_info["dist"]) / 1000.0, _guidance_info["status"]]
 	orbit_box.visible = guided
 
-	if rcs_btn != null:
-		var rcs_on: bool = vessel.rcs_enabled
-		rcs_btn.text = "RCS"
-		rcs_btn.add_theme_color_override("font_color", Hud.CYAN if rcs_on else Hud.DIM)
-		var rcs_sb := Hud.box(4, 2, 6, Color(Hud.CYAN, 0.24) if rcs_on else Hud.INK)
-		rcs_sb.border_color = Hud.CYAN if rcs_on else Hud.LINE
-		rcs_btn.add_theme_stylebox_override("normal", rcs_sb)
-	if gear_btn != null:
-		var gear_on: bool = vessel.gear_deployed
-		gear_btn.text = "GEAR"
-		gear_btn.add_theme_color_override("font_color", Hud.GREEN if gear_on else Hud.DIM)
-		var gear_sb := Hud.box(4, 2, 6, Color(Hud.GREEN, 0.22) if gear_on else Hud.INK)
-		gear_sb.border_color = Hud.GREEN if gear_on else Hud.LINE
-		gear_btn.add_theme_stylebox_override("normal", gear_sb)
+	if rcs_btn is Hud.Glyph:
+		(rcs_btn as Hud.Glyph).set_on(vessel.rcs_enabled)
+	if gear_btn is Hud.Glyph:
+		(gear_btn as Hud.Glyph).set_on(vessel.gear_deployed)
 	if map_mode and flight_paw != null and flight_paw.visible:
 		flight_paw.close_paw()
 	if _menu_open:
@@ -1870,6 +1876,8 @@ func _apply_hud_visibility() -> void:
 		rcs_btn.visible = vessel.has_rcs
 	if gear_btn != null:
 		gear_btn.visible = vessel.has_landing_legs
+	if side_toroid_arch != null:
+		side_toroid_arch.visible = vessel.has_rcs or vessel.has_landing_legs
 	if g_panel != null and not show_flight_actions:
 		g_panel.visible = false
 
