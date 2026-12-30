@@ -25,6 +25,8 @@ uniform sampler2D grass_picture : source_color, filter_linear_mipmap_anisotropic
 uniform sampler2D terrain_detail_tex : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
 
 uniform sampler2D ground_picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
+uniform sampler2D meadow_picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
+uniform bool has_meadow = false; // a photo of grass seen from above, for the grassland layer
 uniform bool has_ground = false; // this world's own soil, seen close up
 
 varying vec3 planet_pos;
@@ -240,6 +242,16 @@ void fragment() {
 		vec3 snow_shadow = vec3(0.62, 0.72, 0.85);
 		vec3 snow_bright = vec3(0.93, 0.96, 0.99);
 		vec3 col_snow = mix(snow_shadow, snow_bright, clamp(0.54 + (det.a - 0.5) * 0.38 + big * 0.14, 0.0, 1.0));
+
+		if (has_meadow && w_grass > 0.001 && dist < 700.0) {
+			vec3 turf_a = triplanar_rgb(meadow_picture, warp_p, tri_w, 1.0 / 5.0, false);
+			vec3 turf_b = triplanar_rgb(meadow_picture, warp_p, tri_w, 1.0 / 29.0, true);
+			vec3 turf_mean = max(textureLod(meadow_picture, vec2(0.5), 10.0).rgb, vec3(0.01));
+			vec3 turf = turf_a * mix(vec3(1.0), turf_b / turf_mean, 0.6) * (1.0 + big * 0.3 + mid * 0.2);
+			// each world keeps its own grass colour; the photo gives it the detail
+			turf *= mix(vec3(1.0), clamp(col_grass / turf_mean, vec3(0.5), vec3(2.0)), 0.45);
+			col_grass = mix(col_grass, turf, 1.0 - smoothstep(150.0, 700.0, dist));
+		}
 
 		vec3 layered = col_grass * w_grass + col_dirt * w_dirt + col_rock * w_rock + col_sand * w_sand + col_snow * w_snow;
 
