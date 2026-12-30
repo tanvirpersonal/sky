@@ -19,14 +19,14 @@ const FACES := [
 
 # Per-quality preset settings: step_m sized so full 360-degree annulus ALWAYS fits inside cap (zero asymmetric cutoff)
 const PRESETS := [
-	# 0 = Low: far ring only, no grass shadows, tight range
-	{"near_r": 0.0,  "near_step": 0.0,  "near_cap": 0,    "far_r": 76.0,  "far_step": 4.10, "far_cap": 1300, "fade_start": 40.0},
-	# 1 = Medium: far ring only, no grass shadows, medium range
-	{"near_r": 0.0,  "near_step": 0.0,  "near_cap": 0,    "far_r": 108.0, "far_step": 3.85, "far_cap": 2800, "fade_start": 62.0},
-	# 2 = High: near shadow ring + wide shadowless far ring
-	{"near_r": 46.0, "near_step": 2.45, "near_cap": 1300, "far_r": 140.0, "far_step": 3.95, "far_cap": 4200, "fade_start": 84.0},
-	# 3 = Ultra: dense near shadow ring + wide shadowless far ring
-	{"near_r": 54.0, "near_step": 2.30, "near_cap": 1950, "far_r": 165.0, "far_step": 3.90, "far_cap": 5600, "fade_start": 100.0},
+	# 0 = Low: thin far ring only
+	{"near_r": 0.0,  "near_step": 0.0,  "near_cap": 0,    "far_r": 58.0,  "far_step": 2.30, "far_cap": 2300,  "fade_start": 34.0},
+	# 1 = Medium: far ring only, denser
+	{"near_r": 0.0,  "near_step": 0.0,  "near_cap": 0,    "far_r": 84.0,  "far_step": 1.90, "far_cap": 6800,  "fade_start": 48.0},
+	# 2 = High: dense near meadow + far ring
+	{"near_r": 34.0, "near_step": 1.15, "near_cap": 3400, "far_r": 125.0, "far_step": 2.60, "far_cap": 7400,  "fade_start": 76.0},
+	# 3 = Ultra: wider, and the near meadow casts shadows
+	{"near_r": 42.0, "near_step": 1.08, "near_cap": 5600, "far_r": 155.0, "far_step": 2.65, "far_cap": 10800, "fade_start": 96.0},
 ]
 
 const REBUILD_MOVE_M := 16.0
@@ -45,6 +45,8 @@ var _active: bool = false
 var _last_anchor_dir: Vector3 = Vector3.ZERO
 var _last_visible_near: int = 0
 var _last_visible_far: int = 0
+var _cells: Dictionary = {} # Vector3i(gx, gy, face/ring) -> [transform point, basis, colour, custom] or []
+var last_rebuild_ms: float = 0.0
 
 
 func setup(celestial_body: CelestialBody) -> void:
@@ -117,6 +119,8 @@ func _apply_quality_preset(qidx: int) -> void:
 	_far_mat.set_shader_parameter("inner_cutoff", near_r if near_r > 1.0 else 0.0)
 	_far_mat.set_shader_parameter("inner_blend", 8.0)
 
+	_near_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if qidx >= 3 else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_cells.clear()
 	# Force fresh scatter on next near-ground frame
 	_last_anchor_dir = Vector3.ZERO
 
@@ -193,6 +197,9 @@ func _set_inactive() -> void:
 
 
 func _rebuild_around(cam_u: Vector3, cfg: Dictionary) -> void:
+	var t0 := Time.get_ticks_usec()
+	if _cells.size() > 60000:
+		_cells.clear()
 	_last_anchor_dir = cam_u
 	# Anchor PlanetGrass at the camera's surface point so all blade positions stay within +-170m
 	var anchor_pos := cam_u * body.get_surface_radius(cam_u)
@@ -230,6 +237,7 @@ func _rebuild_around(cam_u: Vector3, cfg: Dictionary) -> void:
 	_active = true
 	_near_mmi.visible = _last_visible_near > 0
 	_far_mmi.visible = _last_visible_far > 0
+	last_rebuild_ms = float(Time.get_ticks_usec() - t0) * 0.001
 
 
 func _populate_ring(
@@ -285,69 +293,82 @@ func _populate_ring(
 			if approx_d2 > max_r2 or approx_d2 < min_r2:
 				continue
 
-			# Exact shared terrain height function (visual == collision == grass!)
-			var h := body.get_terrain_height(u)
-			# Quick biome/space-center/ocean reject BEFORE slope finite differences
-			var pre := body.get_grass_sample(u, h, 0.0)
-			if pre.w <= 0.02:
+			var key := Vector3i(gx, gy, face * 2 + (0 if salt == 131 else 1))
+			var cell = _cells.get(key)
+			if cell == null:
+				cell = _grow_cell(u, h0, gx, gy, seed_mix, fx, fy, eps_f, f_n, f_x, f_y)
+				_cells[key] = cell
+			if cell.is_empty():
 				continue
-
-			# Cheap 2-tap slope check along cube-face axes
-			var u1 := (f_n + f_x * (fx + eps_f) + f_y * fy).normalized()
-			var u2 := (f_n + f_x * fx + f_y * (fy + eps_f)).normalized()
-			var p0 := u * (body.radius + h)
-			var p1 := u1 * (body.radius + body.get_terrain_height(u1))
-			var p2 := u2 * (body.radius + body.get_terrain_height(u2))
-			var nrm := (p1 - p0).cross(p2 - p0).normalized()
-			if nrm.dot(u) < 0.0:
-				nrm = -nrm
-			var slope := 1.0 - clampf(nrm.dot(u), 0.0, 1.0)
-
-			var sample := body.get_grass_sample(u, h, slope)
-			if sample.w <= 0.02:
-				continue
-
-			# Stochastic density filter: sparse edges thin out organically
-			var h1 := _cell_hash(gx * 3 + 17, gy * 5 - 11, seed_mix + 4099)
-			var dens_roll := float(h1 & 0xFFFF) / 65535.0
-			if dens_roll > sample.w:
-				continue
-
-			# Natural meadow patchiness: modulate height & subtle dry/lush hue via low-freq noise
-			var patch_n := body._noise.get_noise_3d(u.x * 68.0, u.y * 68.0, u.z * 68.0) if body._noise != null else 0.0
-			var meadow_vigour := clampf(0.68 + patch_n * 0.72, 0.38, 1.32)
-			# Grounded position relative to PlanetGrass anchor (rooted 4 cm below surface)
-			var rel_pos := p0 - anchor_pos - u * 0.04
-			var yaw := float((h0 >> 16) & 0xFF) * (TAU / 256.0)
-			var scale_w := (0.85 + float((h1 >> 16) & 0x3F) * (0.55 / 63.0)) * lerpf(0.85, 1.15, clampf(meadow_vigour, 0.0, 1.0))
-			var scale_h := (0.76 + float((h1 >> 22) & 0x3F) * (0.58 / 63.0)) * meadow_vigour
-
-			# Tilt tuft gently toward terrain normal while staying mostly upright
-			var up_dir := u.lerp(nrm, 0.45).normalized()
-			var right := up_dir.cross(f_x if absf(up_dir.dot(f_x)) < 0.9 else f_y).normalized()
-			var fwd := right.cross(up_dir).normalized()
-			var basis := Basis(right, up_dir, fwd).rotated(up_dir, yaw).scaled(Vector3(scale_w, 1.0, scale_w))
-
-			mm.set_instance_transform(count, Transform3D(basis, rel_pos))
-
-			# Slight natural warm/olive micro-variation across meadow patches
-			var shade := 0.86 + float((h0 >> 24) & 0x3F) * (0.28 / 63.0)
-			var warm_t := clampf(-patch_n * 0.55, 0.0, 0.32)
-			var cr := lerpf(sample.x, sample.x * 1.24, warm_t) * shade
-			var cg := lerpf(sample.y, sample.y * 1.08, warm_t) * shade
-			var cb := lerpf(sample.z, sample.z * 0.82, warm_t) * shade
-			mm.set_instance_color(count, Color(clampf(cr, 0.0, 1.0), clampf(cg, 0.0, 1.0), clampf(cb, 0.0, 1.0), 1.0))
-			# Custom data: r = density fade threshold, g = wind phase, b = blade height mult
-			var fade_key := float((h1 >> 8) & 0xFF) / 255.0
-			var wind_phase := float(h0 & 0xFF) / 255.0
-			mm.set_instance_custom_data(count, Color(fade_key, wind_phase, scale_h, 0.0))
-
+			mm.set_instance_transform(count, Transform3D(cell[1], cell[0] - anchor_pos))
+			mm.set_instance_color(count, cell[2])
+			mm.set_instance_custom_data(count, cell[3])
 			count += 1
 			if count >= cap:
 				break
 
 	mm.visible_instance_count = count
 	return count
+
+
+## One lattice cell: empty if nothing grows there, else [point, basis, colour, custom data].
+func _grow_cell(u: Vector3, h0: int, gx: int, gy: int, seed_mix: int, fx: float, fy: float, eps_f: float,
+		f_n: Vector3, f_x: Vector3, f_y: Vector3) -> Array:
+	# Exact shared terrain height function (visual == collision == grass!)
+	var h := body.get_terrain_height(u)
+	# Quick biome/space-center/ocean reject BEFORE slope finite differences
+	var pre := body.get_grass_sample(u, h, 0.0)
+	if pre.w <= 0.02:
+		return []
+
+	# Cheap 2-tap slope check along cube-face axes
+	var u1 := (f_n + f_x * (fx + eps_f) + f_y * fy).normalized()
+	var u2 := (f_n + f_x * fx + f_y * (fy + eps_f)).normalized()
+	var p0 := u * (body.radius + h)
+	var p1 := u1 * (body.radius + body.get_terrain_height(u1))
+	var p2 := u2 * (body.radius + body.get_terrain_height(u2))
+	var nrm := (p1 - p0).cross(p2 - p0).normalized()
+	if nrm.dot(u) < 0.0:
+		nrm = -nrm
+	var slope := 1.0 - clampf(nrm.dot(u), 0.0, 1.0)
+
+	var sample := body.get_grass_sample(u, h, slope)
+	if sample.w <= 0.02:
+		return []
+
+	# Stochastic density filter: sparse edges thin out organically
+	var h1 := _cell_hash(gx * 3 + 17, gy * 5 - 11, seed_mix + 4099)
+	var dens_roll := float(h1 & 0xFFFF) / 65535.0
+	if dens_roll > sample.w:
+		return []
+
+	# Natural meadow patchiness: modulate height & subtle dry/lush hue via low-freq noise
+	var patch_n := body._noise.get_noise_3d(u.x * 68.0, u.y * 68.0, u.z * 68.0) if body._noise != null else 0.0
+	var meadow_vigour := clampf(0.82 + patch_n * 0.9, 0.5, 1.45)
+	var bright := smoothstep(0.08, 0.34, body._noise.get_noise_3d(u.x * 190.0 + 3.0, u.y * 190.0, u.z * 190.0)) if body._noise != null else 0.0
+	# Grounded position relative to PlanetGrass anchor (rooted 4 cm below surface)
+	var rel_pos := p0 - u * 0.04
+	var yaw := float((h0 >> 16) & 0xFF) * (TAU / 256.0)
+	var scale_w := (0.85 + float((h1 >> 16) & 0x3F) * (0.55 / 63.0)) * lerpf(0.85, 1.15, clampf(meadow_vigour, 0.0, 1.0))
+	var scale_h := (0.76 + float((h1 >> 22) & 0x3F) * (0.58 / 63.0)) * meadow_vigour
+
+	# Tilt tuft gently toward terrain normal while staying mostly upright
+	var up_dir := u.lerp(nrm, 0.45).normalized()
+	var right := up_dir.cross(f_x if absf(up_dir.dot(f_x)) < 0.9 else f_y).normalized()
+	var fwd := right.cross(up_dir).normalized()
+	var basis := Basis(right, up_dir, fwd).rotated(up_dir, yaw).scaled(Vector3(scale_w, 1.0, scale_w))
+
+	# Slight natural warm/olive micro-variation across meadow patches
+	var shade := 0.86 + float((h0 >> 24) & 0x3F) * (0.28 / 63.0)
+	var warm_t := clampf(-patch_n * 0.55, 0.0, 0.32)
+	var cr := lerpf(sample.x, sample.x * 1.24, warm_t) * shade
+	var cg := lerpf(sample.y, sample.y * 1.08, warm_t) * shade
+	var cb := lerpf(sample.z, sample.z * 0.82, warm_t) * shade
+	var tint := Color(clampf(cr, 0.0, 1.0), clampf(cg, 0.0, 1.0), clampf(cb, 0.0, 1.0), 1.0)
+	# Custom data: r = density fade threshold, g = wind phase, b = blade height mult
+	var fade_key := float((h1 >> 8) & 0xFF) / 255.0
+	var wind_phase := float(h0 & 0xFF) / 255.0
+	return [rel_pos, basis, tint, Color(fade_key, wind_phase, scale_h, bright)]
 
 
 static func _dominant_face(u: Vector3) -> int:
@@ -367,27 +388,27 @@ static func _cell_hash(x: int, y: int, s: int) -> int:
 	return h ^ (h >> 16)
 
 
-## Near-ring rich 7-blade multi-height meadow clump (21 tris/clump, zero alpha overdraw).
+## Near-ring clump: many thin blades of mixed height, so neighbouring clumps close into one meadow.
 static func _build_near_tuft_mesh() -> ArrayMesh:
-	return _build_blades_mesh([
-		# [offset_x, offset_z, yaw_deg, height_m, half_width_m, curve_m]
-		[ 0.00,  0.00,  16.0, 0.72, 0.092, 0.26], # tall hero arching blade
-		[ 0.46,  0.26,  72.0, 0.60, 0.086, 0.24],
-		[-0.44,  0.34, 134.0, 0.66, 0.090, 0.22],
-		[-0.32, -0.46, 196.0, 0.52, 0.082, 0.22],
-		[ 0.42, -0.38, 258.0, 0.62, 0.088, 0.25],
-		[-0.58, -0.06, 314.0, 0.44, 0.080, 0.18], # low ground-cover tuft
-		[ 0.18,  0.52, 352.0, 0.40, 0.078, 0.16], # low ground-cover tuft
-	])
+	return _build_blades_mesh(_clump(24, 0.85, 0.65, 1.55, 0.036, 0.60))
 
 
-## Far-ring lightweight 3-blade LOD clump (9 tris/clump — half the triangles, shadowless).
+## Far-ring clump: fewer, wider blades that read the same from a distance.
 static func _build_far_tuft_mesh() -> ArrayMesh:
-	return _build_blades_mesh([
-		[ 0.00,  0.00,  22.0, 0.68, 0.125, 0.24],
-		[ 0.48,  0.32, 142.0, 0.62, 0.120, 0.24],
-		[-0.46, -0.30, 262.0, 0.58, 0.118, 0.22],
-	])
+	return _build_blades_mesh(_clump(10, 1.35, 0.70, 1.35, 0.100, 0.50))
+
+
+static func _clump(count: int, radius: float, low: float, high: float, half_w: float, curve: float) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7 + count
+	var out := []
+	for i in count:
+		var a := float(i) * 2.39996 # golden angle: even spread without rows
+		var r := radius * sqrt((float(i) + 0.5) / count)
+		# [offset_x, offset_z, yaw_deg, height_m, half_width_m, curve_m]
+		out.append([cos(a) * r, sin(a) * r, rng.randf() * 360.0, rng.randf_range(low, high),
+				half_w * rng.randf_range(0.75, 1.25), curve * rng.randf_range(0.4, 1.3)])
+	return out
 
 
 static func _build_blades_mesh(blades: Array) -> ArrayMesh:

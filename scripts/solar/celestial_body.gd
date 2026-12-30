@@ -228,8 +228,8 @@ func get_surface_color(n: Vector3, h: float) -> Color:
 			# Smooth shallow coastal transition instead of hard vertex color jump at h=0.6
 			base_col = sea_c.lerp(Color(0.70, 0.63, 0.44), smoothstep(0.05, 0.6, h))
 		else:
-			var forest := Color(0.07, 0.20, 0.07)
-			var grass := Color(0.23, 0.36, 0.11)
+			var forest := Color(0.05, 0.14, 0.04) # dark under the blades, so no bright soil shows between them
+			var grass := Color(0.13, 0.23, 0.06)
 			var desert := Color(0.66, 0.50, 0.28)
 			var land := grass.lerp(forest, clampf(patch * 4.0, 0.0, 1.0))
 			var dry: float = clampf((_noise.get_noise_3d(u.x * 2.3 + 5.0, u.y * 2.3, u.z * 2.3) - 0.05) * 5.0, 0.0, 1.0)
@@ -556,8 +556,8 @@ func get_grass_sample(u: Vector3, h: float, slope: float) -> Vector4:
 		var dens := beach_fade * polar_fade * alt_fade * arid_fade * slope_fade
 		if dens <= 0.02:
 			return Vector4.ZERO
-		var forest := Color(0.09, 0.24, 0.08)
-		var meadow := Color(0.24, 0.39, 0.12)
+		var forest := Color(0.08, 0.21, 0.06)
+		var meadow := Color(0.20, 0.34, 0.09)
 		var col := meadow.lerp(forest, clampf(patch * 3.2 + 0.2, 0.0, 1.0))
 		col = col.lerp(Color(0.42, 0.41, 0.18), desert_mask * 0.65)
 		return Vector4(col.r, col.g, col.b, dens)
