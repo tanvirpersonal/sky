@@ -107,7 +107,7 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		if ResourceLoader.exists("res://assets/textures/planet/T_TerrainDetail_RGBA.png"):
 			surface_mat.set_shader_parameter("terrain_detail_tex", load("res://assets/textures/planet/T_TerrainDetail_RGBA.png"))
 		surface_mat.set_shader_parameter("planet_radius", body.radius)
-		var meadow := PlanetGrass.picture("res://assets/textures/grass/grass_ground.jpg")
+		var meadow := PlanetGrass.picture(PlanetGrass.GROUND)
 		if meadow != null:
 			surface_mat.set_shader_parameter("meadow_picture", meadow)
 			surface_mat.set_shader_parameter("has_meadow", true)

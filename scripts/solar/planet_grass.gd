@@ -38,6 +38,12 @@ const CARD_PRESETS := [
 	{"near_r": 28.0, "near_step": 1.08, "near_cap": 2700, "far_r": 128.0, "far_step": 1.95, "far_cap": 13800, "fade_start": 90.0},
 ]
 const ATLAS := "res://assets/textures/grass/grass_atlas.png"
+const FOLDER := "res://assets/textures/grass/"
+## The clump photos as uploaded, on a magenta background; they are cut out when the game runs.
+const CLUMPS := ["1798671136891.jpg", "1798671245276.jpg", "1798671302068.jpg"]
+const GROUND := FOLDER + "1798671117105.jpg"
+
+static var _atlas_cache: Texture2D
 
 var presets: Array = PRESETS
 
@@ -75,7 +81,7 @@ func setup(celestial_body: CelestialBody) -> void:
 	_far_mat = ShaderMaterial.new()
 	_far_mat.shader = _shader
 
-	var atlas := picture(ATLAS)
+	var atlas := clump_atlas()
 	if atlas != null:
 		presets = CARD_PRESETS
 		_far_tuft_mesh = _build_card_mesh()
@@ -416,9 +422,73 @@ static func picture(path: String) -> Texture2D:
 		return null
 	if img.is_compressed():
 		img.decompress()
+	if img.get_width() > 2048 or (img.get_width() > 1024 and img.get_width() == img.get_height()):
+		img.clear_mipmaps()
+		img.resize(1024, 1024, Image.INTERPOLATE_LANCZOS) # sharp enough underfoot, a quarter of the memory
 	if not img.has_mipmaps():
 		img.generate_mipmaps()
 	return ImageTexture.create_from_image(img)
+
+
+## The three clumps side by side on a clear background: the ready-made atlas if there is one,
+## otherwise cut from the magenta photos once per run.
+static func clump_atlas() -> Texture2D:
+	if _atlas_cache != null:
+		return _atlas_cache
+	if ResourceLoader.exists(ATLAS):
+		_atlas_cache = picture(ATLAS)
+		return _atlas_cache
+	var atlas := Image.create(2048, 768, false, Image.FORMAT_RGBA8)
+	atlas.fill(Color8(70, 95, 30, 0))
+	for k in CLUMPS.size():
+		if not ResourceLoader.exists(FOLDER + CLUMPS[k]):
+			return null
+		var cut := _cut_from_magenta((load(FOLDER + CLUMPS[k]) as Texture2D).get_image())
+		atlas.blit_rect(cut, Rect2i(0, 0, 676, 760), Vector2i(k * 682 + 3, 8))
+	atlas.generate_mipmaps()
+	_atlas_cache = ImageTexture.create_from_image(atlas)
+	return _atlas_cache
+
+
+static func _cut_from_magenta(img: Image) -> Image:
+	const N := 768
+	if img.is_compressed():
+		img.decompress()
+	img.convert(Image.FORMAT_RGBA8)
+	img.resize(N, N, Image.INTERPOLATE_LANCZOS)
+	var data := img.get_data()
+	var x0 := N
+	var x1 := 0
+	var y0 := N
+	var y1 := 0
+	for i in N * N:
+		var at := i * 4
+		var r := data[at]
+		var gr := data[at + 1]
+		var b := data[at + 2]
+		var pink := maxi(mini(r, b) - gr, 0) # how much magenta is in the pixel
+		var alpha := clampi((190 - pink) * 255 / 180, 0, 255)
+		if alpha > 127:
+			# take the pink out of the blade edges
+			data[at] = mini(r - pink, gr * 106 / 100)
+			data[at + 1] = gr
+			data[at + 2] = mini(b - pink, gr * 3 / 4)
+			var x := i % N
+			var y := i / N
+			x0 = mini(x0, x)
+			x1 = maxi(x1, x)
+			y0 = mini(y0, y)
+			y1 = maxi(y1, y)
+		else:
+			# grass colour under the clear parts, so distant blades get no pink fringe
+			data[at] = 70
+			data[at + 1] = 95
+			data[at + 2] = 30
+		data[at + 3] = alpha
+	var out := Image.create_from_data(N, N, false, Image.FORMAT_RGBA8, data)
+	out = out.get_region(Rect2i(x0, y0, maxi(x1 - x0 + 1, 1), maxi(y1 - y0 - 1, 1)))
+	out.resize(676, 760, Image.INTERPOLATE_LANCZOS)
+	return out
 
 
 ## Three crossed upright cards, 3 m wide and 1.35 m tall.
