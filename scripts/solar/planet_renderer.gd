@@ -216,6 +216,8 @@ func update_sun_direction(sun_dir_world: Vector3) -> void:
 
 ## Angle of a world on its way round the sun (the sun sits at the origin). A moon gets its planet's.
 static func pole_turn(b: CelestialBody) -> float:
+	if b.id == "luna":
+		return 0.0 # no ice to keep side-on, and its ground is shaped to match the picture
 	return atan2(-b.pos_d[2], b.pos_d[0])
 
 

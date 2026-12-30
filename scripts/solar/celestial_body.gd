@@ -110,7 +110,13 @@ func get_terrain_height(n: Vector3) -> float:
 		if h > 12.0:
 			var hills: float = 1.0 - absf(_noise.get_noise_3d(u.x * 5.0 + 3.0, u.y * 5.0, u.z * 5.0))
 			h += pow(hills, 3.0) * 60.0 * clampf((h - 12.0) / 40.0, 0.0, 1.0)
-	elif id == "luna" or id == "laiba":
+	elif id == "luna":
+		# the picture's own craters and dark seas, with rolling highlands between them
+		var sea := LunaRelief.mare(u)
+		h = h_raw * terrain_amp * 0.45 * (1.0 - sea * 0.85) - sea * 30.0
+		h += LunaRelief.craters(u, radius)
+		h += _noise.get_noise_3d(u.x * 24.0, u.y * 24.0, u.z * 24.0) * 3.5 * (1.0 - sea * 0.6)
+	elif id == "laiba":
 		# Cratered lunar highlands & maria
 		var c: float = _crater_noise.get_noise_3d(u.x, u.y, u.z) # -1..0ish
 		var crater_bowl: float = clampf(c + 0.72, -0.4, 0.35)
@@ -164,6 +170,12 @@ func get_surface_color(n: Vector3, h: float) -> Color:
 	if biome_kind >= 0:
 		var at := n.normalized()
 		return Biomes.surface(self, at, h, absf(at.z))
+	if id == "luna":
+		# grey dust, darker in the seas the picture draws, paler on the high rims
+		var u_l := n.normalized()
+		var grey := lerpf(0.36, 0.19, LunaRelief.mare(u_l)) + clampf(h / 400.0, -0.05, 0.07)
+		grey += _noise.get_noise_3d(u_l.x * 40.0, u_l.y * 40.0, u_l.z * 40.0) * 0.06
+		return Color(grey, grey * 0.99, grey * 0.96)
 	if id == "terra":
 		var dot_pad: float = n.normalized().dot(LAUNCHPAD_NORMAL)
 		if dot_pad > 0.99975:

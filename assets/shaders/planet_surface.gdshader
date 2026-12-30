@@ -113,7 +113,8 @@ void fragment() {
 	vec3 sea = base * (1.0 + big * 0.35 + mid * 0.2);
 	ALBEDO = mix(land, sea, water);
 	if (has_map) {
-		float far_off = smoothstep(3.0, 14.0, px);
+		// the moon's ground is shaped to match its picture, so the picture may come in much nearer
+		float far_off = map_grey ? smoothstep(0.5, 4.0, px) : smoothstep(3.0, 14.0, px);
 		if (far_off > 0.0) {
 			vec3 d = normalize(planet_pos);
 			vec3 m = turned(d);
@@ -148,7 +149,7 @@ void fragment() {
 				vec3 n4 = turned(normalize(d + perp_s * eps_tap));
 				vec2 at4 = vec2(atan(n4.x, n4.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(n4.z, -1.0, 1.0)) / 3.1415927);
 				float side_rise = dot(textureLod(planet_map, at4, tap_lod).rgb - painted, vec3(0.33));
-				float crater_bump = clamp(1.0 - rise * 5.2 + side_rise * 1.4, 0.42, 1.62);
+				float crater_bump = clamp(1.0 - rise * 3.0 + side_rise * 0.9, 0.42, 1.62);
 				float micro_grain = 1.0 + (mid * 0.35 + small * 0.45 + fine * 0.55);
 				float grey = dot(painted, vec3(0.24, 0.68, 0.08)) * 0.96 * crater_bump * micro_grain;
 				float moon_lit = mix(0.025, 1.0, smoothstep(-0.04, 0.28, dot(up, s0)));
