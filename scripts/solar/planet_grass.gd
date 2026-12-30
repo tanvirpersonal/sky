@@ -33,7 +33,8 @@ const REBUILD_MOVE_M := 16.0
 
 var body: CelestialBody
 var _shader: Shader
-var _tuft_mesh: ArrayMesh
+var _near_tuft_mesh: ArrayMesh
+var _far_tuft_mesh: ArrayMesh
 var _near_mmi: MultiMeshInstance3D
 var _far_mmi: MultiMeshInstance3D
 var _near_mat: ShaderMaterial
@@ -50,29 +51,32 @@ func setup(celestial_body: CelestialBody) -> void:
 	body = celestial_body
 	name = "PlanetGrass"
 	_shader = load("res://assets/shaders/planet_grass.gdshader") as Shader
-	_tuft_mesh = _build_tuft_mesh()
+	# Dual-LOD tuft meshes (KSP LandClassScatter style): rich 7-blade clumps near camera,
+	# lightweight 3-blade clumps (half the triangles, zero shadows) in the outer ring
+	_near_tuft_mesh = _build_near_tuft_mesh()
+	_far_tuft_mesh = _build_far_tuft_mesh()
 
 	_near_mat = ShaderMaterial.new()
 	_near_mat.shader = _shader
 	_far_mat = ShaderMaterial.new()
 	_far_mat.shader = _shader
 
-	_near_mmi = _make_ring("GrassNearShadow", _near_mat, true)
-	_far_mmi = _make_ring("GrassFarNoShadow", _far_mat, false)
+	_near_mmi = _make_ring("GrassNearShadow", _near_tuft_mesh, _near_mat, true)
+	_far_mmi = _make_ring("GrassFarNoShadow", _far_tuft_mesh, _far_mat, false)
 	add_child(_near_mmi)
 	add_child(_far_mmi)
 
 	_apply_quality_preset(_get_quality_index())
 
 
-func _make_ring(node_name: String, mat: ShaderMaterial, cast_shadows: bool) -> MultiMeshInstance3D:
+func _make_ring(node_name: String, mesh: ArrayMesh, mat: ShaderMaterial, cast_shadows: bool) -> MultiMeshInstance3D:
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = node_name
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.use_custom_data = true
-	mm.mesh = _tuft_mesh
+	mm.mesh = mesh
 	mm.instance_count = 0
 	mm.visible_instance_count = 0
 	mmi.multimesh = mm
@@ -84,9 +88,10 @@ func _make_ring(node_name: String, mat: ShaderMaterial, cast_shadows: bool) -> M
 
 
 func _get_quality_index() -> int:
-	if Engine.is_editor_hint() or not is_inside_tree():
+	if Engine.is_editor_hint():
 		return 2
-	var gs := get_node_or_null("/root/GameState")
+	var tree := Engine.get_main_loop() as SceneTree
+	var gs := tree.root.get_node_or_null("GameState") if tree != null else null
 	if gs != null:
 		return clampi(int(gs.quality_preset_index), 0, 3)
 	return 2
@@ -308,11 +313,14 @@ func _populate_ring(
 			if dens_roll > sample.w:
 				continue
 
+			# Natural meadow patchiness: modulate height & subtle dry/lush hue via low-freq noise
+			var patch_n := body._noise.get_noise_3d(u.x * 68.0, u.y * 68.0, u.z * 68.0) if body._noise != null else 0.0
+			var meadow_vigour := clampf(0.68 + patch_n * 0.72, 0.38, 1.32)
 			# Grounded position relative to PlanetGrass anchor (rooted 4 cm below surface)
 			var rel_pos := p0 - anchor_pos - u * 0.04
 			var yaw := float((h0 >> 16) & 0xFF) * (TAU / 256.0)
-			var scale_w := 0.85 + float((h1 >> 16) & 0x3F) * (0.55 / 63.0)
-			var scale_h := 0.78 + float((h1 >> 22) & 0x3F) * (0.58 / 63.0)
+			var scale_w := (0.85 + float((h1 >> 16) & 0x3F) * (0.55 / 63.0)) * lerpf(0.85, 1.15, clampf(meadow_vigour, 0.0, 1.0))
+			var scale_h := (0.76 + float((h1 >> 22) & 0x3F) * (0.58 / 63.0)) * meadow_vigour
 
 			# Tilt tuft gently toward terrain normal while staying mostly upright
 			var up_dir := u.lerp(nrm, 0.45).normalized()
@@ -322,14 +330,13 @@ func _populate_ring(
 
 			mm.set_instance_transform(count, Transform3D(basis, rel_pos))
 
-			# Slight natural color micro-variation per tuft
-			var shade := 0.84 + float((h0 >> 24) & 0x3F) * (0.32 / 63.0)
-			mm.set_instance_color(count, Color(
-				clampf(sample.x * shade, 0.0, 1.0),
-				clampf(sample.y * shade, 0.0, 1.0),
-				clampf(sample.z * shade, 0.0, 1.0),
-				1.0
-			))
+			# Slight natural warm/olive micro-variation across meadow patches
+			var shade := 0.86 + float((h0 >> 24) & 0x3F) * (0.28 / 63.0)
+			var warm_t := clampf(-patch_n * 0.55, 0.0, 0.32)
+			var cr := lerpf(sample.x, sample.x * 1.24, warm_t) * shade
+			var cg := lerpf(sample.y, sample.y * 1.08, warm_t) * shade
+			var cb := lerpf(sample.z, sample.z * 0.82, warm_t) * shade
+			mm.set_instance_color(count, Color(clampf(cr, 0.0, 1.0), clampf(cg, 0.0, 1.0), clampf(cb, 0.0, 1.0), 1.0))
 			# Custom data: r = density fade threshold, g = wind phase, b = blade height mult
 			var fade_key := float((h1 >> 8) & 0xFF) / 255.0
 			var wind_phase := float(h0 & 0xFF) / 255.0
@@ -360,23 +367,34 @@ static func _cell_hash(x: int, y: int, s: int) -> int:
 	return h ^ (h >> 16)
 
 
-## Builds a crisp 6-blade curved opaque 3D grass tuft mesh (18 tris per clump, zero alpha overdraw).
-static func _build_tuft_mesh() -> ArrayMesh:
+## Near-ring rich 7-blade multi-height meadow clump (21 tris/clump, zero alpha overdraw).
+static func _build_near_tuft_mesh() -> ArrayMesh:
+	return _build_blades_mesh([
+		# [offset_x, offset_z, yaw_deg, height_m, half_width_m, curve_m]
+		[ 0.00,  0.00,  16.0, 0.72, 0.092, 0.26], # tall hero arching blade
+		[ 0.46,  0.26,  72.0, 0.60, 0.086, 0.24],
+		[-0.44,  0.34, 134.0, 0.66, 0.090, 0.22],
+		[-0.32, -0.46, 196.0, 0.52, 0.082, 0.22],
+		[ 0.42, -0.38, 258.0, 0.62, 0.088, 0.25],
+		[-0.58, -0.06, 314.0, 0.44, 0.080, 0.18], # low ground-cover tuft
+		[ 0.18,  0.52, 352.0, 0.40, 0.078, 0.16], # low ground-cover tuft
+	])
+
+
+## Far-ring lightweight 3-blade LOD clump (9 tris/clump — half the triangles, shadowless).
+static func _build_far_tuft_mesh() -> ArrayMesh:
+	return _build_blades_mesh([
+		[ 0.00,  0.00,  22.0, 0.68, 0.125, 0.24],
+		[ 0.48,  0.32, 142.0, 0.62, 0.120, 0.24],
+		[-0.46, -0.30, 262.0, 0.58, 0.118, 0.22],
+	])
+
+
+static func _build_blades_mesh(blades: Array) -> ArrayMesh:
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var uvs := PackedVector2Array()
 	var indices := PackedInt32Array()
-
-	# 6 asymmetric curved tapered blades arranged as a fuller sunlit grass clump (~1.65m natural spread)
-	var blades := [
-		# [offset_x, offset_z, yaw_deg, height_m, half_width_m, curve_m]
-		[ 0.00,  0.00,  18.0, 0.68, 0.095, 0.24],
-		[ 0.52,  0.28,  78.0, 0.58, 0.088, 0.26],
-		[-0.48,  0.38, 138.0, 0.64, 0.092, 0.22],
-		[-0.36, -0.52, 202.0, 0.54, 0.084, 0.24],
-		[ 0.46, -0.44, 268.0, 0.62, 0.090, 0.25],
-		[-0.64, -0.06, 330.0, 0.56, 0.086, 0.23],
-	]
 
 	for b_idx in blades.size():
 		var b: Array = blades[b_idx]
@@ -394,7 +412,7 @@ static func _build_tuft_mesh() -> ArrayMesh:
 		var bx_id := float(b_idx) / float(blades.size())
 
 		var base_v := verts.size()
-		# 2 curved segments + pointed tip (3 tris/blade -> 18 tris/clump)
+		# 2 curved segments + pointed tip (3 tris/blade)
 		var rings := [
 			[0.00, 1.00, 0.00],
 			[0.52, 0.64, 0.36],

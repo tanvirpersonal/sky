@@ -1,12 +1,9 @@
 class_name PlanetLOD
 extends Node3D
-# KSP-style terrain: a cube-sphere quadtree. Chunks split as the camera comes close and merge
-# again as it leaves. Only a couple are built per frame, so a slow PC never stalls.
+# KSP PQS-style terrain: a 6-face cube-sphere quadtree with cached index buffers (PQSCache),
+# horizon-occlusion split culling, and quality-preset subdivision budgets.
+# Chunks split as the camera comes close and merge as it leaves; only a small budget builds per frame.
 
-const CELLS := 24             # quads along one chunk edge
-const ROOT_CELLS := 48        # the six whole faces seen from space: as fine as the first split
-const SPLIT := 2.2            # split while the camera is closer than chunk size x this
-const MIN_CHUNK := 170.0      # metres: the finest chunk (about 10 m per quad)
 const BUILDS_PER_FRAME := 1
 const FACES := [
 	[Vector3.UP, Vector3.RIGHT, Vector3.BACK], [Vector3.DOWN, Vector3.RIGHT, Vector3.FORWARD],
@@ -14,12 +11,25 @@ const FACES := [
 	[Vector3.FORWARD, Vector3.LEFT, Vector3.UP], [Vector3.BACK, Vector3.RIGHT, Vector3.UP],
 ]
 
+# KSP settings.cfg-style quality-preset terrain budgets (0=Low, 1=Medium, 2=High, 3=Ultra)
+const QUALITY_PRESETS := [
+	{"cells": 16, "root_cells": 28, "split": 1.55, "min_chunk": 320.0}, # Low
+	{"cells": 20, "root_cells": 32, "split": 1.70, "min_chunk": 240.0}, # Medium
+	{"cells": 20, "root_cells": 36, "split": 1.82, "min_chunk": 195.0}, # High
+	{"cells": 24, "root_cells": 40, "split": 1.92, "min_chunk": 170.0}, # Ultra
+]
+
+# Static PQSCache: identical grid + skirt index buffer reused across every chunk of the same resolution
+static var _index_cache: Dictionary = {} # key: "%d_%d" % [cells, 1 if flip else 0] -> PackedInt32Array
+static var _face_flip: Array[bool] = []
+
 class Chunk:
 	var face: int
 	var from: Vector2      # corner on the cube face, -1..1
 	var span: float
 	var dir: Vector3       # unit direction of the middle
 	var size: float        # edge length in metres
+	var ang_rad: float     # angular half-extent (radians) for horizon-occlusion culling
 	var node: MeshInstance3D
 	var children: Array = []
 
@@ -27,7 +37,11 @@ var body: CelestialBody
 var material: Material
 var _roots: Array = []
 var _budget := 0
-var _pending_builds := 0
+var _applied_quality: int = -1
+var _cells: int = 24
+var _root_cells: int = 40
+var _split: float = 1.92
+var _min_chunk: float = 170.0
 
 # Lightweight build-time telemetry for performance baselines & profiling
 var build_count: int = 0
@@ -83,9 +97,88 @@ func _collect_stats(c: Chunk, counts: Array) -> void:
 		_collect_stats(child, counts)
 
 
+func _get_quality_index() -> int:
+	if Engine.is_editor_hint():
+		return 2
+	var tree := Engine.get_main_loop() as SceneTree
+	var gs := tree.root.get_node_or_null("GameState") if tree != null else null
+	if gs != null:
+		return clampi(int(gs.quality_preset_index), 0, 3)
+	return 2
+
+
+func _apply_quality(qidx: int) -> void:
+	_applied_quality = qidx
+	var cfg: Dictionary = QUALITY_PRESETS[qidx]
+	_cells = int(cfg["cells"])
+	_root_cells = int(cfg["root_cells"])
+	_split = float(cfg["split"])
+	_min_chunk = float(cfg["min_chunk"])
+
+
+static func _ensure_face_winding() -> void:
+	if not _face_flip.is_empty():
+		return
+	for f_idx in 6:
+		var f: Array = FACES[f_idx]
+		var fn: Vector3 = f[0]
+		var fx: Vector3 = f[1]
+		var fy: Vector3 = f[2]
+		# Match original _triangle winding: flip when (b-a)x(c-a) points outward (> 0)
+		# Along +x (b-a ~ fx) and +y (c-a ~ fy): fx.cross(fy).dot(fn) > 0 => flip = true
+		_face_flip.append(fx.cross(fy).dot(fn) > 0.0)
+
+
+static func _get_cached_indices(cells: int, flip: bool) -> PackedInt32Array:
+	var key := "%d_%d" % [cells, 1 if flip else 0]
+	if _index_cache.has(key):
+		return _index_cache[key]
+
+	var side := cells + 1
+	var grid_tris := cells * cells * 2
+	var skirt_tris := 4 * cells * 4 # 4 edges, double-sided skirts (cleaned up in Step 4)
+	var index := PackedInt32Array()
+	index.resize((grid_tris + skirt_tris) * 3)
+	var w := 0
+
+	for j in cells:
+		for i in cells:
+			var a := j * side + i
+			var b := a + 1
+			var c := a + side
+			var d := a + side + 1
+			if flip:
+				index[w] = a; index[w + 1] = c; index[w + 2] = b; w += 3
+				index[w] = b; index[w + 1] = c; index[w + 2] = d; w += 3
+			else:
+				index[w] = a; index[w + 1] = b; index[w + 2] = c; w += 3
+				index[w] = b; index[w + 1] = d; index[w + 2] = c; w += 3
+
+	var edge_defs := [[0, 1], [side * cells, 1], [0, side], [cells, side]]
+	var base := side * side
+	for edge in edge_defs:
+		var e0: int = edge[0]
+		var e1: int = edge[1]
+		for k in cells:
+			var a: int = e0 + e1 * k
+			var b: int = e0 + e1 * (k + 1)
+			var bk := base + k
+			var bk1 := base + k + 1
+			index[w] = a; index[w + 1] = b; index[w + 2] = bk; w += 3
+			index[w] = b; index[w + 1] = bk1; index[w + 2] = bk; w += 3
+			index[w] = a; index[w + 1] = bk; index[w + 2] = b; w += 3
+			index[w] = b; index[w + 1] = bk; index[w + 2] = bk1; w += 3
+		base += side
+
+	_index_cache[key] = index
+	return index
+
+
 func setup(celestial_body: CelestialBody, mat: Material) -> void:
+	_ensure_face_winding()
 	body = celestial_body
 	material = mat
+	_apply_quality(_get_quality_index())
 	for f in 6:
 		var chunk := _chunk(f, Vector2(-1, -1), 2.0)
 		_build(chunk)
@@ -98,22 +191,44 @@ func _process(_delta: float) -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
-	_budget = BUILDS_PER_FRAME
+	var qidx := _get_quality_index()
+	if qidx != _applied_quality:
+		_apply_quality(qidx)
+
 	var eye := to_local(cam.global_position)
+	var eye_len := eye.length()
+	# KSP ScaledSpace-style fast exit: faraway non-dominant planets keep their 6 root faces intact
+	if eye_len > body.radius * 6.5:
+		var any_children := false
+		for r in _roots:
+			if not r.children.is_empty():
+				any_children = true
+				break
+		if not any_children:
+			return
+
+	_budget = BUILDS_PER_FRAME
+	var eye_u := eye / maxf(eye_len, 1.0)
+	# Geometric horizon angle: cos(theta_h) = R / eye_len; chunks past horizon never need subdividing
+	var horizon_ang := acos(clampf((body.radius - body.terrain_amp) / maxf(eye_len, body.radius + 1.0), 0.0, 1.0))
 	for chunk in _roots:
-		_update(chunk, eye)
+		_update(chunk, eye, eye_u, horizon_ang)
 
 
-func _update(c: Chunk, eye: Vector3) -> void:
+func _update(c: Chunk, eye: Vector3, eye_u: Vector3, horizon_ang: float) -> void:
 	var near := eye.distance_to(c.dir * body.radius) - c.size * 0.5
-	var wants := c.size > MIN_CHUNK and near < c.size * (SPLIT - 0.5)
+	# Horizon-occlusion split guard: never wastefully split chunks hidden behind planet curvature
+	var chunk_ang := acos(clampf(c.dir.dot(eye_u), -1.0, 1.0))
+	var beyond_horizon := c.span < 2.0 and (chunk_ang - c.ang_rad * 1.18) > (horizon_ang + 0.08)
+	var wants := (not beyond_horizon) and c.size > _min_chunk and near < c.size * (_split - 0.45)
+
 	if wants and c.children.is_empty():
 		var half := c.span * 0.5
 		for k in 4:
 			c.children.append(_chunk(c.face, c.from + Vector2(k % 2, k / 2) * half, half))
 	if c.children.is_empty():
 		return
-	if not wants and near > c.size * SPLIT:
+	if not wants and (beyond_horizon or near > c.size * _split):
 		_free_children(c)
 		c.node.visible = true
 		return
@@ -133,7 +248,7 @@ func _update(c: Chunk, eye: Vector3) -> void:
 		for child in c.children:
 			child.node.visible = true
 	for child in c.children:
-		_update(child, eye)
+		_update(child, eye, eye_u, horizon_ang)
 
 
 func _free_children(c: Chunk) -> void:
@@ -144,82 +259,109 @@ func _free_children(c: Chunk) -> void:
 	c.children.clear()
 
 
-func _direction(face: int, x: float, y: float) -> Vector3:
-	var f: Array = FACES[face]
-	return (f[0] + f[1] * x + f[2] * y).normalized()
-
-
 func _chunk(face: int, from: Vector2, span: float) -> Chunk:
+	var f: Array = FACES[face]
+	var fn: Vector3 = f[0]
+	var fx: Vector3 = f[1]
+	var fy: Vector3 = f[2]
+	var cx := from.x + span * 0.5
+	var cy := from.y + span * 0.5
 	var c := Chunk.new()
 	c.face = face
 	c.from = from
 	c.span = span
-	c.dir = _direction(face, from.x + span * 0.5, from.y + span * 0.5)
+	c.dir = (fn + fx * cx + fy * cy).normalized()
 	c.size = body.radius * span * 0.8
+	# Exact conservative angular radius from chunk center to its farthest corner
+	var corner_u := (fn + fx * from.x + fy * from.y).normalized()
+	c.ang_rad = maxf(acos(clampf(c.dir.dot(corner_u), -1.0, 1.0)), 0.01)
 	return c
 
 
 func _build(c: Chunk) -> void:
 	var t0 := Time.get_ticks_usec()
-	# one extra ring of samples, so the light matches across chunk borders
-	var cells := ROOT_CELLS if c.span >= 2.0 else CELLS
+	# One extra ring of samples around the chunk so vertex normals match seamlessly across borders
+	var cells := _root_cells if c.span >= 2.0 else _cells
 	var n := cells + 3
-	var step := c.span / cells
+	var side := cells + 1
+	var step := c.span / float(cells)
 	var centre := c.dir * body.radius
+	var radius := body.radius
+	var is_terra := body.id == "terra"
+	var has_ocean := body.has_ocean
+	var pad_n := CelestialBody.LAUNCHPAD_NORMAL
+
+	var f: Array = FACES[c.face]
+	var fn: Vector3 = f[0]
+	var fx: Vector3 = f[1]
+	var fy: Vector3 = f[2]
+	var from_x := c.from.x
+	var from_y := c.from.y
+
 	var pos := PackedVector3Array()
 	var col := PackedColorArray()
 	pos.resize(n * n)
 	col.resize(n * n)
-	for j in n:
-		for i in n:
-			var u := _direction(c.face, c.from.x + (i - 1) * step, c.from.y + (j - 1) * step)
-			var h := body.get_terrain_height(u)
-			pos[j * n + i] = u * (body.radius + h) - centre # kept small for precision
-			col[j * n + i] = body.get_surface_color(u, h)
-			# the flat ground of the launch site is land, although it sits at sea level
-			var site := body.id == "terra" and u.dot(CelestialBody.LAUNCHPAD_NORMAL) > 0.99975
-			col[j * n + i].a = 0.0 if body.has_ocean and h <= 0.6 and not site else 1.0
 
+	for j in n:
+		var y_base := fn + fy * (from_y + float(j - 1) * step)
+		var row_off := j * n
+		for i in n:
+			var u := (y_base + fx * (from_x + float(i - 1) * step)).normalized()
+			var h := body.get_terrain_height(u)
+			var idx := row_off + i
+			pos[idx] = u * (radius + h) - centre # kept small for float32 precision
+			var sc := body.get_surface_color(u, h)
+			# the flat ground of the launch site is land, although it sits at sea level
+			var site := is_terra and u.dot(pad_n) > 0.99975
+			sc.a = 0.0 if has_ocean and h <= 0.6 and not site else 1.0
+			col[idx] = sc
+
+	# Pre-allocate vertex/normal/color arrays (grid + 4 edge skirts; zero append reallocations!)
+	var grid_verts := side * side
+	var total_verts := grid_verts + side * 4
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
-	var index := PackedInt32Array()
-	var side := cells + 1
+	verts.resize(total_verts)
+	norms.resize(total_verts)
+	cols.resize(total_verts)
+
+	var v_idx := 0
 	for j in side:
+		var row_at := (j + 1) * n + 1
 		for i in side:
-			var at := (j + 1) * n + i + 1
+			var at := row_at + i
+			var p_at := pos[at]
 			var normal := (pos[at + 1] - pos[at - 1]).cross(pos[at + n] - pos[at - n]).normalized()
-			if normal.dot(pos[at] + centre) < 0.0:
+			if normal.dot(p_at + centre) < 0.0:
 				normal = -normal
-			verts.append(pos[at])
-			norms.append(normal)
-			cols.append(col[at])
-	for j in cells:
-		for i in cells:
-			var a := j * side + i
-			_triangle(index, verts, centre, a, a + 1, a + side)
-			_triangle(index, verts, centre, a + 1, a + side + 1, a + side)
-	# skirts hang from the four edges and hide the cracks between different detail levels
+			verts[v_idx] = p_at
+			norms[v_idx] = normal
+			cols[v_idx] = col[at]
+			v_idx += 1
+
+	# Edge skirts hang from the four borders to hide cracks between neighboring LOD levels
 	var drop := c.size * 0.03
-	for edge in [[0, 1], [side * cells, 1], [0, side], [cells, side]]:
-		var base := verts.size()
+	var edge_defs := [[0, 1], [side * cells, 1], [0, side], [cells, side]]
+	for edge in edge_defs:
+		var e0: int = edge[0]
+		var e1: int = edge[1]
 		for k in side:
-			var top: int = edge[0] + edge[1] * k
-			verts.append(verts[top] - (verts[top] + centre).normalized() * drop) # straight down
-			norms.append(norms[top])
-			cols.append(cols[top])
-		for k in cells:
-			var a: int = edge[0] + edge[1] * k
-			var b: int = edge[0] + edge[1] * (k + 1)
-			index.append_array([a, b, base + k, b, base + k + 1, base + k])
-			index.append_array([a, base + k, b, b, base + k, base + k + 1])
+			var top: int = e0 + e1 * k
+			var p_top := verts[top]
+			verts[v_idx] = p_top - (p_top + centre).normalized() * drop
+			norms[v_idx] = norms[top]
+			cols[v_idx] = cols[top]
+			v_idx += 1
 
 	var arrays := []
 	arrays.resize(Mesh.ARRAY_MAX)
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	arrays[Mesh.ARRAY_COLOR] = cols
-	arrays[Mesh.ARRAY_INDEX] = index
+	arrays[Mesh.ARRAY_INDEX] = _get_cached_indices(cells, _face_flip[c.face])
+
 	var mesh := ArrayMesh.new()
 	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
 	c.node = MeshInstance3D.new()
@@ -228,6 +370,7 @@ func _build(c: Chunk) -> void:
 	c.node.position = centre
 	c.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(c.node)
+
 	var dt_ms := float(Time.get_ticks_usec() - t0) * 0.001
 	build_count += 1
 	build_total_ms += dt_ms
@@ -240,11 +383,3 @@ func _build(c: Chunk) -> void:
 		split_build_count += 1
 		split_build_total_ms += dt_ms
 		split_build_max_ms = maxf(split_build_max_ms, dt_ms)
-
-
-# Godot draws clockwise triangles as the front, so turn each one to face away from the planet
-func _triangle(index: PackedInt32Array, verts: PackedVector3Array, centre: Vector3, a: int, b: int, c: int) -> void:
-	if (verts[b] - verts[a]).cross(verts[c] - verts[a]).dot(verts[a] + centre) > 0.0:
-		index.append_array([a, c, b])
-	else:
-		index.append_array([a, b, c])

@@ -20,6 +20,7 @@ uniform float inner_blend = 8.0;
 varying vec3 v_base_col;
 varying float v_tip;
 varying float v_fade;
+varying float v_gust;
 varying vec3 v_world_up;
 
 void vertex() {
@@ -58,6 +59,7 @@ void vertex() {
 
 	// Coherent multi-frequency rolling wind waves in world tangent plane, anchored at root (tip^2)
 	float bend = tip * tip * vis;
+	float gust_vis = 0.0;
 	if (bend > 0.001) {
 		vec3 up_w = normalize(MODEL_MATRIX[1].xyz);
 		vec3 w_tang = normalize(wind_axis - up_w * dot(wind_axis, up_w) + vec3(0.0001, 0.0, 0.0001));
@@ -67,9 +69,10 @@ void vertex() {
 		float t = TIME * wind_speed;
 		// Rolling wind gusts + cross ripple + fine tip flutter
 		float gust = sin(gust_coord * 0.11 - t * 1.15) * 0.55 + sin(gust_coord * 0.27 - t * 1.95 + 1.3) * 0.45;
+		gust_vis = gust * 0.5 + 0.5;
 		float wave = sin(cross_coord * 0.35 - t * 1.45 + phase) * 0.35;
 		float flutter = sin(t * 3.4 + phase + UV.x * 5.0) * 0.16;
-		float sway = (0.35 + 0.65 * (gust * 0.5 + 0.5)) * wind_strength;
+		float sway = (0.35 + 0.65 * gust_vis) * wind_strength;
 		vec3 disp_w = (w_tang * (sway + flutter * wind_strength) + w_perp * (wave * wind_strength * 0.65)) * bend;
 		vec3 mx = normalize(MODEL_MATRIX[0].xyz);
 		vec3 mz = normalize(MODEL_MATRIX[2].xyz);
@@ -83,6 +86,7 @@ void vertex() {
 	v_base_col = COLOR.rgb;
 	v_tip = tip;
 	v_fade = vis;
+	v_gust = gust_vis;
 	v_world_up = normalize(planet_pos + vec3(0.0, 0.0001, 0.0));
 }
 
@@ -92,9 +96,9 @@ void fragment() {
 	}
 	// Linearize biome grass tint to match planet_surface.gdshader turf seamlessly
 	vec3 base_lin = pow(max(v_base_col, vec3(0.0)), vec3(1.55));
-	// Gentle root AO blending into warm sunlit yellow-green tips (no harsh dark silhouettes)
+	// Gentle root AO blending into warm sunlit yellow-green tips + rolling wind gust sheen
 	vec3 root_col = base_lin * 0.70;
-	vec3 tip_col = base_lin * vec3(1.42, 1.48, 0.98);
+	vec3 tip_col = base_lin * vec3(1.42, 1.48, 0.98) * (0.94 + 0.16 * v_gust);
 	vec3 col = mix(root_col, tip_col, pow(v_tip, 0.75));
 
 	ALBEDO = col;
