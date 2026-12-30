@@ -29,6 +29,18 @@ const PRESETS := [
 	{"near_r": 42.0, "near_step": 1.08, "near_cap": 5600, "far_r": 155.0, "far_step": 2.65, "far_cap": 10800, "fade_start": 96.0},
 ]
 
+# With the photo clumps (assets/textures/grass/grass_atlas.png) the blades only cover the nearest
+# ground, and cheap picture cards take over from there.
+const CARD_PRESETS := [
+	{"near_r": 0.0,  "near_step": 0.0,  "near_cap": 0,    "far_r": 52.0,  "far_step": 2.05, "far_cap": 2200,  "fade_start": 32.0},
+	{"near_r": 0.0,  "near_step": 0.0,  "near_cap": 0,    "far_r": 76.0,  "far_step": 1.95, "far_cap": 5000,  "fade_start": 48.0},
+	{"near_r": 20.0, "near_step": 1.15, "near_cap": 1300, "far_r": 100.0, "far_step": 1.95, "far_cap": 8600,  "fade_start": 70.0},
+	{"near_r": 28.0, "near_step": 1.08, "near_cap": 2700, "far_r": 128.0, "far_step": 1.95, "far_cap": 13800, "fade_start": 90.0},
+]
+const ATLAS := "res://assets/textures/grass/grass_atlas.png"
+
+var presets: Array = PRESETS
+
 const REBUILD_MOVE_M := 16.0
 
 var body: CelestialBody
@@ -62,6 +74,13 @@ func setup(celestial_body: CelestialBody) -> void:
 	_near_mat.shader = _shader
 	_far_mat = ShaderMaterial.new()
 	_far_mat.shader = _shader
+
+	var atlas := picture(ATLAS)
+	if atlas != null:
+		presets = CARD_PRESETS
+		_far_tuft_mesh = _build_card_mesh()
+		_far_mat.shader = load("res://assets/shaders/grass_card.gdshader")
+		_far_mat.set_shader_parameter("atlas", atlas)
 
 	_near_mmi = _make_ring("GrassNearShadow", _near_tuft_mesh, _near_mat, true)
 	_far_mmi = _make_ring("GrassFarNoShadow", _far_tuft_mesh, _far_mat, false)
@@ -101,7 +120,7 @@ func _get_quality_index() -> int:
 
 func _apply_quality_preset(qidx: int) -> void:
 	_applied_quality = qidx
-	var cfg: Dictionary = PRESETS[qidx]
+	var cfg: Dictionary = presets[qidx]
 	var near_r: float = cfg["near_r"]
 	var far_r: float = cfg["far_r"]
 	var fade_start: float = cfg["fade_start"]
@@ -156,7 +175,7 @@ func _process(_delta: float) -> void:
 	if qidx != _applied_quality:
 		_apply_quality_preset(qidx)
 
-	var cfg: Dictionary = PRESETS[_applied_quality]
+	var cfg: Dictionary = presets[_applied_quality]
 	var max_r: float = float(cfg["far_r"])
 
 	# Camera position in parent PlanetRenderer space (centered on planet center)
@@ -386,6 +405,45 @@ static func _cell_hash(x: int, y: int, s: int) -> int:
 	var h: int = (x * 374761393 + y * 668265263 + s * 1442695041) & 0x7FFFFFFF
 	h = ((h ^ (h >> 13)) * 1274126177) & 0x7FFFFFFF
 	return h ^ (h >> 16)
+
+
+## A texture from a picture file with mipmaps made here, so a freshly added file needs no import settings.
+static func picture(path: String) -> Texture2D:
+	if not ResourceLoader.exists(path):
+		return null
+	var img: Image = (load(path) as Texture2D).get_image()
+	if img == null:
+		return null
+	if img.is_compressed():
+		img.decompress()
+	if not img.has_mipmaps():
+		img.generate_mipmaps()
+	return ImageTexture.create_from_image(img)
+
+
+## Three crossed upright cards, 3 m wide and 1.35 m tall.
+static func _build_card_mesh() -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var norms := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var index := PackedInt32Array()
+	for k in 3:
+		var side := Vector3(cos(k * PI / 3.0), 0.0, sin(k * PI / 3.0)) * 1.5
+		var base := verts.size()
+		for c in [[-1.0, 0.0], [1.0, 0.0], [-1.0, 1.0], [1.0, 1.0]]:
+			verts.append(side * c[0] + Vector3.UP * (1.35 * c[1]))
+			norms.append(Vector3.UP)
+			uvs.append(Vector2(c[0] * 0.5 + 0.5, 1.0 - c[1]))
+		index.append_array([base, base + 2, base + 1, base + 1, base + 2, base + 3])
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = norms
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = index
+	var mesh := ArrayMesh.new()
+	mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return mesh
 
 
 ## Near-ring clump: many thin blades of mixed height, so neighbouring clumps close into one meadow.
