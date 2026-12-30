@@ -86,8 +86,7 @@ var live_parts: Array[Dictionary] = []
 var detached_debris: Array[Dictionary] = [] # { node, pos_d, vel_d, ang_vel, age }
 
 var vessel_root: Node3D
-var reentry_glow_mesh: MeshInstance3D
-var reentry_mat: ShaderMaterial
+var aero_fx: AeroFX
 var _model_cache: Dictionary = {}
 var _bottom_y_no_legs: float = -1.0
 var _bottom_y_with_legs: float = -1.0
@@ -260,21 +259,11 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 		var p1 := Vector3(float(ea[0]), float(ea[1]), float(ea[2]))
 		vessel_root.add_child(PartCatalog.build_compound_link_mesh(p0, p1, lk.get("kind", "strut") == "fuel"))
 
-	# Reentry bow-shock plasma & Mach vapor shader shell (dynamically aligns to airflow!)
-	reentry_glow_mesh = MeshInstance3D.new()
-	var rm := CylinderMesh.new()
-	rm.top_radius = 0.28
-	rm.bottom_radius = 2.05
-	rm.height = 4.4
-	rm.radial_segments = 28
-	rm.rings = 8
-	reentry_glow_mesh.mesh = rm
-	reentry_mat = ShaderMaterial.new()
-	reentry_mat.shader = load("res://assets/shaders/reentry_plasma.gdshader")
-	reentry_glow_mesh.material_override = reentry_mat
-	reentry_glow_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	reentry_glow_mesh.visible = false
-	vessel_root.add_child(reentry_glow_mesh)
+	# Complete Air-Resistance & Wind-Friction Heating FX (Mach Vapor Cone + Dual-Layer Plasma Fire + Wind Streaks + Sparks!)
+	aero_fx = AeroFX.new()
+	aero_fx.setup()
+	aero_fx.visible = false
+	vessel_root.add_child(aero_fx)
 
 	_recompute_mass_and_bounds(true)
 	_init_resource_pools()
@@ -301,6 +290,8 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 	var min_y_no_leg: float = INF
 	var min_y_leg: float = INF
 	var max_y: float = -INF
+	var core_r: float = 0.625
+	var max_r: float = 0.625
 
 	has_landing_legs = false
 	has_parachutes = false
@@ -334,6 +325,12 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 			min_y_no_leg = minf(min_y_no_leg, py - half_h)
 			min_y_leg = minf(min_y_leg, py - half_h)
 			max_y = maxf(max_y, py + half_h)
+			var pr: float = float(def.get("radius", 0.625))
+			var lp: Vector3 = p["local_pos"]
+			var rad_xz: float = sqrt(lp.x * lp.x + lp.z * lp.z)
+			if rad_xz < 0.25:
+				core_r = maxf(core_r, pr)
+			max_r = maxf(max_r, rad_xz + pr)
 
 		if role == "parachute":
 			has_parachutes = true
@@ -363,8 +360,8 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 
 	_bottom_y_no_legs = min_y_no_leg if min_y_no_leg < INF else -1.0
 	_bottom_y_with_legs = min_y_leg if min_y_leg < INF else _bottom_y_no_legs
-	if reentry_glow_mesh != null and max_y > -INF:
-		reentry_glow_mesh.position = Vector3(0.0, max_y - 0.6, 0.0)
+	if aero_fx != null and max_y > -INF:
+		aero_fx.fit_to_vessel(core_r, max_r, max_y, _bottom_y_no_legs)
 
 
 func get_lowest_local_y() -> float:
@@ -833,18 +830,19 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 			ang_vel = Vector3.ZERO
 			current_g_force = g_accel_mag / 9.81
 			reentry_heat = 0.0
-			if reentry_glow_mesh != null:
-				reentry_glow_mesh.visible = false
+			if aero_fx != null:
+				aero_fx.update_aero(Vector3.UP, 0.0, 0.0, 0.0, 0.0, 0.0)
 			return
 
 	# --- FLYING 6-DOF FORCES ---
 	var thrust_accel: Vector3 = ship_basis.y * (thrust_kn / total_mass)
 
-	# Atmospheric drag + parachute braking + KSP Physics.cfg-inspired Mach Condensation & Reentry Plasma!
+	# Atmospheric drag + parachute braking + Scaled Mach Condensation Cone & Wind-Friction Heating Fire!
 	var speed: float = rel_vel.length()
 	var drag_accel: Vector3 = Vector3.ZERO
 	reentry_heat = 0.0
-	current_mach = (speed / 340.0) if current_atmo_density > 0.0002 else 0.0
+	# Calibrated sonic speed (115 m/s) for Terra's 12km scaled orbital regime (v_orbit ~343 m/s -> Mach 3.0!)
+	current_mach = (speed / 115.0) if current_atmo_density > 0.0002 else 0.0
 	current_dyn_pressure_kpa = 0.5 * current_atmo_density * speed * speed * 0.001
 
 	# Skin temperature integration with real Heat Shield Ablator & Retrograde alignment check!
@@ -856,7 +854,8 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	max_skin_temp_k = 3200.0 if has_hs else 2100.0
 	var ambient_k: float = lerpf(4.0, 288.0, clampf(current_atmo_density / 1.225, 0.0, 1.0))
 	var shock_k: float = ambient_k
-	var aero_fx_strength: float = 0.0
+	var vapor_str: float = 0.0
+	var fire_str: float = 0.0
 	var thermal_blend: float = 0.0
 	heat_shield_aligned = false
 
@@ -872,8 +871,8 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		var max_drag_accel: float = speed / maxf(dt, 0.005) * 0.85
 		drag_accel = -rel_vel.normalized() * minf(drag_force_kn / total_mass, max_drag_accel)
 
-		# Convective shock temperature & dual-regime Aero FX (white Mach cone -> orange bow-shock plasma)
-		var raw_shock_k: float = ambient_k + 22.0 * pow(speed, 0.78) * pow(clampf(current_atmo_density, 0.0, 2.0), 0.44)
+		# Convective wind-friction shock temperature (ram-air compression heating proportional to rho^0.5 * v^1.6)
+		var raw_shock_k: float = ambient_k + 12.5 * pow(speed, 0.88) * pow(clampf(current_atmo_density, 0.0, 2.0), 0.48)
 		var vel_dot_nose: float = ship_basis.y.dot(rel_vel / speed)
 		heat_shield_aligned = has_hs and ablator_remaining > 0.05 and vel_dot_nose < -0.45
 		if heat_shield_aligned and raw_shock_k > 650.0:
@@ -883,26 +882,27 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		else:
 			shock_k = raw_shock_k
 
-		thermal_blend = clampf((current_mach - 2.4) / 1.35, 0.0, 1.0)
-		var mach_cond: float = clampf((current_mach - 0.85) * 1.4, 0.0, 1.0) * smoothstep(0.08, 0.28, current_atmo_density)
-		var plasma_str: float = clampf((current_mach - 2.1) * 0.55, 0.0, 1.0) * smoothstep(0.0015, 0.10, current_atmo_density)
-		aero_fx_strength = clampf(maxf(mach_cond * 0.60, plasma_str), 0.0, 1.0)
-		reentry_heat = clampf(plasma_str, 0.0, 1.0)
+		# 1. Prandtl-Glauert Transonic Air-Resistance Vapor Cone ("batas er badha": Mach 0.72..2.05, peaks ~Mach 1.15!)
+		var mach_rise := smoothstep(0.70, 1.05, current_mach)
+		var mach_fall := 1.0 - smoothstep(1.55, 2.15, current_mach)
+		var moist_k := smoothstep(0.06, 0.34, current_atmo_density)
+		vapor_str = clampf(mach_rise * mach_fall * moist_k, 0.0, 1.0)
+
+		# 2. Hypersonic Wind-Friction Aerodynamic Heating Fire (kicks in Mach > 1.48 in dense air -> roaring fire Mach 2.3+!)
+		var heat_flux_k := clampf((current_mach - 1.45) / 1.15, 0.0, 1.0) * smoothstep(0.004, 0.085, current_atmo_density)
+		# Dynamic pressure boost makes dense low-altitude high-speed flight & reentry blaze even hotter!
+		var q_heat_boost := smoothstep(4.5, 18.0, current_dyn_pressure_kpa) * smoothstep(1.30, 1.85, current_mach)
+		fire_str = clampf(maxf(heat_flux_k, q_heat_boost * 0.85), 0.0, 1.0)
+		thermal_blend = clampf((current_mach - 1.38) / 0.85, 0.0, 1.0)
+		reentry_heat = clampf(fire_str * thermal_blend, 0.0, 1.0)
 
 	var conv_rate: float = clampf(0.18 + current_atmo_density * 1.6, 0.08, 2.2)
 	current_skin_temp_k = lerpf(current_skin_temp_k, shock_k, minf(dt * conv_rate, 1.0))
 
-	if reentry_glow_mesh != null:
-		reentry_glow_mesh.visible = aero_fx_strength > 0.04
-		if reentry_glow_mesh.visible:
-			reentry_mat.set_shader_parameter("intensity", aero_fx_strength)
-			reentry_mat.set_shader_parameter("thermal_blend", thermal_blend)
-			reentry_mat.set_shader_parameter("time_s", Time.get_ticks_msec() * 0.001)
-			if speed > 5.0:
-				var local_air: Vector3 = (ship_basis.inverse() * (rel_vel / speed)).normalized()
-				reentry_glow_mesh.basis = _align_basis_up(Basis.IDENTITY, local_air)
-				var lead_y: float = (_bottom_y_no_legs + 0.6) if local_air.y < -0.2 else (absf(_bottom_y_no_legs) * 0.8)
-				reentry_glow_mesh.position = local_air * clampf(absf(lead_y) * 0.5, 0.4, 2.8)
+	if aero_fx != null:
+		var local_air := (ship_basis.inverse() * (rel_vel / maxf(speed, 0.1))).normalized() if speed > 2.0 else Vector3.UP
+		var eng_frac := clampf(active_thrust_kn / maxf(max_available_thrust_kn, 1.0), 0.0, 1.0)
+		aero_fx.update_aero(local_air, vapor_str, fire_str, thermal_blend, current_dyn_pressure_kpa, eng_frac)
 
 	# Step Electric Charge (Solar 1/r^2 flux + Planet Eclipse shadow + Engine Alternator + SAS draw)
 	_step_electric_charge(dt, dominant_body, sun_pos_d)
