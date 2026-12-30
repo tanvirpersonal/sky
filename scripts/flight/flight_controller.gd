@@ -794,6 +794,7 @@ func _physics_process(delta: float) -> void:
 	if warp > 1.0:
 		if vessel.state != RocketVessel.VesselState.FLYING \
 				or vessel.throttle > 0.01 \
+				or vessel.submerged > 0.0 \
 				or vessel.current_atmo_density > 0.004 \
 				or vessel.current_altitude_agl < 950.0:
 			warp_index = 0
@@ -1024,6 +1025,7 @@ func _sync_world_transforms(force_patch: bool) -> void:
 			shake_off = (cam_east * sin(tt * 1.7) + cam_up * cos(tt * 2.3)) * shake_amp
 		flight_camera.position = desired_cam + shake_off
 		flight_camera.look_at(look_target, cam_up)
+	Water.follow(fx_world_root, dominant_body.pos_d, origin_d)
 
 
 func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
@@ -1080,6 +1082,8 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 		ap = "ESCAPE" if not is_finite(_orbit_info["ap_alt"]) else _fmt_dist(_orbit_info["ap_alt"])
 		pe = _fmt_dist(_orbit_info["pe_alt"])
 		status = "ORBIT" if _orbit_info["is_orbit"] else ("ESCAPE" if _orbit_info["is_hyperbolic"] else "SUBORBITAL")
+	if vessel.submerged > 0.0 and vessel.state == RocketVessel.VesselState.FLYING:
+		status = "FLOATING"
 		inc_txt = "   [color=#94b0cc]INC[/color] %.1f°   [color=#94b0cc]ECC[/color] %.2f" % [float(_orbit_info.get("inc_deg", 0.0)), float(_orbit_info.get("ecc", 0.0))]
 	var path := "%s  •  %s" % [dominant_body.display_name.to_upper(), status]
 	if soi_lbl.text != path:
@@ -1316,9 +1320,10 @@ func _on_stage_fired(_stg: int, summary: String) -> void:
 func _on_landed_safely(body: CelestialBody, impact_speed: float) -> void:
 	var reward: float = round(80.0 * body.science_multiplier)
 	var first_time: bool = GameState.award_milestone("land_" + body.id, "Landed on %s" % body.display_name, reward)
-	modal_title.text = "SAFE LANDING ON %s!" % body.display_name.to_upper()
+	var afloat: bool = vessel.submerged > 0.0
+	modal_title.text = ("SPLASHDOWN ON %s!" if afloat else "SAFE LANDING ON %s!") % body.display_name.to_upper()
 	modal_title.add_theme_color_override("font_color", Color(0.42, 1.0, 0.62))
-	modal_flag_btn.visible = true
+	modal_flag_btn.visible = not afloat
 	modal_continue_btn.visible = true
 	modal_body.text = (
 		"Touchdown Speed: [b]%.2f m/s[/b]\n" % impact_speed

@@ -31,6 +31,9 @@ var landed_local_dir: Vector3 = Vector3.UP # Unit normal on landed body
 var throttle: float = 0.0
 var sas_enabled: bool = true
 var sas_mode: SASMode = SASMode.STAB
+var submerged := 0.0 # share of the craft under water
+var _calm := 0.0 # seconds spent floating quietly
+var _splash_reported := false
 var current_stage: int = 0
 var max_stage: int = 0
 
@@ -880,7 +883,48 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	# Step Electric Charge (Solar 1/r^2 flux + Planet Eclipse shadow + Engine Alternator + SAS draw)
 	_step_electric_charge(dt, dominant_body, sun_pos_d)
 
-	var total_accel: Vector3 = gravity_vec + thrust_accel + drag_accel
+	# --- THE SEA: buoyancy, water drag and the splash ---
+	var was_wet := submerged > 0.0
+	var water_accel := Vector3.ZERO
+	var sea := {"sub": 0.0}
+	# the planet has already moved on this step and the craft has not: line them up again,
+	# or the waterline is off by as much as the planet travels in one frame
+	var level := OrbitalMath.to_vec3(OrbitalMath.add64(rel_pos_d, OrbitalMath.scale64(dominant_body.vel_d, dt)))
+	var sea_up := level.normalized()
+	var above: float = level.length() - dominant_body.radius
+	if above < 60.0 and Water.is_sea(dominant_body, sea_up):
+		sea = Water.push(live_parts, ship_basis, above, sea_up,
+				g_accel_mag, Time.get_ticks_msec() * 0.001)
+	submerged = sea["sub"]
+	if submerged > 0.0:
+		var hit: float = rel_vel.length()
+		if not was_wet and hit > 2.0:
+			var at := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, origin_d)) - sea_up * above
+			Water.splash(fx_parent, at, sea_up * dominant_body.radius, sea_up, hit, g_accel_mag)
+			var limit: float = lerpf(Water.SAFE_FLAT, Water.SAFE_ENTRY, absf(ship_basis.y.dot(radial_up)))
+			if hit > limit:
+				_wreck(dominant_body, origin_d, fx_parent, hit)
+				return
+			SoundManager.play_sfx("landed", -6.0)
+			chutes_deployed = false
+			chute_inflate = 0.0
+			emit_signal("status_message", "SPLASHDOWN at %.1f m/s" % hit)
+		# water is far thicker than air: it soaks up speed and spin
+		var damp: float = minf(sqrt(submerged) * (0.7 + 0.07 * rel_vel.length()), 0.8 / maxf(dt, 0.001))
+		water_accel = radial_up * (float(sea["force"]) / total_mass) - rel_vel * damp
+		var length: float = maxf(absf(_bottom_y_no_legs) * 2.0, 2.0)
+		var turn: Vector3 = (sea["torque"] as Vector3) / (total_mass * (length * length / 12.0 + 1.0))
+		ang_vel += (ship_basis.inverse() * turn) * dt
+		ang_vel *= exp(-1.6 * sqrt(submerged) * dt)
+		_calm = _calm + dt if rel_vel.length() < 1.0 else 0.0
+		if _calm > 3.0 and _ever_launched and not _splash_reported:
+			_splash_reported = true
+			emit_signal("landed_safely", dominant_body, rel_vel.length())
+	elif current_altitude_agl > 50.0:
+		_splash_reported = false
+		_calm = 0.0
+
+	var total_accel: Vector3 = gravity_vec + thrust_accel + drag_accel + water_accel
 	current_g_force = (thrust_accel + drag_accel).length() / 9.81
 
 	# Symplectic Euler integration in 64-bit coordinates
@@ -896,6 +940,15 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	var new_up := new_rel / maxf(new_dist, 1.0)
 	var pad_h: float = 0.04 if (dominant_body.id == "terra" and new_up.dot(CelestialBody.LAUNCHPAD_NORMAL) > 0.9997) else 0.0
 	var ground_r: float = dominant_body.get_surface_radius(new_up) + pad_h
+	# no ground under the sea until the bed; a floating craft may also bump a beach gently
+	if Water.is_sea(dominant_body, new_up):
+		var deep: float = dominant_body.radius - 40.0 - (new_dist + get_lowest_local_y())
+		if deep > 0.0: # something heavier than water comes to rest on the sea bed
+			pos_d = OrbitalMath.add64(pos_d, OrbitalMath.v64(new_up.x * deep, new_up.y * deep, new_up.z * deep))
+			vel_d = dominant_body.vel_d.duplicate()
+		return
+	elif submerged > 0.02 and OrbitalMath.len64(OrbitalMath.sub64(vel_d, dominant_body.vel_d)) < 7.0:
+		return
 	var lowest_r: float = new_dist + get_lowest_local_y()
 
 	if lowest_r <= ground_r:
@@ -910,16 +963,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 
 		# a gas giant has no ground: whatever sinks that deep is crushed
 		if dominant_body.is_gas or ((not recently_launched) and (v_total > safe_speed or upright_dot < 0.45)):
-			# CRASH!
-			state = VesselState.CRASHED
-			throttle = 0.0
-			_update_all_exhaust(0.0)
-			SoundManager.stop_engine()
-			SoundManager.play_sfx("explosion", -2.0)
-			var crash_world := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, origin_d))
-			ExhaustFX.spawn_explosion(fx_parent, crash_world)
-			vessel_root.visible = false
-			emit_signal("vessel_crashed", dominant_body, v_total)
+			_wreck(dominant_body, origin_d, fx_parent, v_total)
 			return
 		elif v_down >= -0.5:
 			# SAFE TOUCHDOWN!
@@ -941,6 +985,18 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 			if _ever_launched and not recently_launched:
 				SoundManager.play_sfx("landed", -4.0)
 				emit_signal("landed_safely", dominant_body, v_total)
+
+
+func _wreck(body: CelestialBody, origin_d: PackedFloat64Array, fx_parent: Node3D, speed: float) -> void:
+	state = VesselState.CRASHED
+	throttle = 0.0
+	_update_all_exhaust(0.0)
+	SoundManager.stop_engine()
+	SoundManager.play_sfx("explosion", -2.0)
+	var crash_world := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, origin_d))
+	ExhaustFX.spawn_explosion(fx_parent, crash_world)
+	vessel_root.visible = false
+	emit_signal("vessel_crashed", body, speed)
 
 
 func _compute_autoland_throttle(body: CelestialBody, radial_up: Vector3, rel_vel: Vector3) -> void:
@@ -1002,7 +1058,8 @@ func _step_attitude(dt: float, ctrl_torque: float, aero_stab: float,
 		var desired_dir := Vector3.ZERO
 		match sas_mode:
 			SASMode.STAB:
-				ang_vel = ang_vel.lerp(Vector3.ZERO, minf(dt * 6.0, 1.0))
+				if submerged < 0.05: # reaction wheels cannot hold a rocket against the sea
+					ang_vel = ang_vel.lerp(Vector3.ZERO, minf(dt * 6.0, 1.0))
 			SASMode.PROGRADE:
 				if speed > 1.0:
 					desired_dir = rel_vel / speed
