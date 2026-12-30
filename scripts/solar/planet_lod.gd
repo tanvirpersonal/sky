@@ -27,6 +27,60 @@ var body: CelestialBody
 var material: Material
 var _roots: Array = []
 var _budget := 0
+var _pending_builds := 0
+
+# Lightweight build-time telemetry for performance baselines & profiling
+var build_count: int = 0
+var build_total_ms: float = 0.0
+var build_last_ms: float = 0.0
+var build_max_ms: float = 0.0
+var root_build_count: int = 0
+var root_build_total_ms: float = 0.0
+var split_build_count: int = 0
+var split_build_total_ms: float = 0.0
+var split_build_max_ms: float = 0.0
+
+
+func reset_stats() -> void:
+	build_count = 0
+	build_total_ms = 0.0
+	build_last_ms = 0.0
+	build_max_ms = 0.0
+	root_build_count = 0
+	root_build_total_ms = 0.0
+	split_build_count = 0
+	split_build_total_ms = 0.0
+	split_build_max_ms = 0.0
+
+
+func get_stats() -> Dictionary:
+	var counts := [0, 0, 0] # [visible_chunks, total_chunks, pending_nodes]
+	for chunk in _roots:
+		_collect_stats(chunk, counts)
+	return {
+		"build_count": build_count,
+		"avg_build_ms": build_total_ms / float(maxi(build_count, 1)),
+		"max_build_ms": build_max_ms,
+		"last_build_ms": build_last_ms,
+		"root_builds": root_build_count,
+		"root_avg_ms": root_build_total_ms / float(maxi(root_build_count, 1)),
+		"split_builds": split_build_count,
+		"split_avg_ms": split_build_total_ms / float(maxi(split_build_count, 1)),
+		"split_max_ms": split_build_max_ms,
+		"visible_chunks": counts[0],
+		"total_chunks": counts[1],
+		"pending_chunks": counts[2],
+	}
+
+
+func _collect_stats(c: Chunk, counts: Array) -> void:
+	counts[1] += 1
+	if c.node == null:
+		counts[2] += 1
+	elif c.node.visible:
+		counts[0] += 1
+	for child in c.children:
+		_collect_stats(child, counts)
 
 
 func setup(celestial_body: CelestialBody, mat: Material) -> void:
@@ -106,6 +160,7 @@ func _chunk(face: int, from: Vector2, span: float) -> Chunk:
 
 
 func _build(c: Chunk) -> void:
+	var t0 := Time.get_ticks_usec()
 	# one extra ring of samples, so the light matches across chunk borders
 	var cells := ROOT_CELLS if c.span >= 2.0 else CELLS
 	var n := cells + 3
@@ -173,6 +228,18 @@ func _build(c: Chunk) -> void:
 	c.node.position = centre
 	c.node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(c.node)
+	var dt_ms := float(Time.get_ticks_usec() - t0) * 0.001
+	build_count += 1
+	build_total_ms += dt_ms
+	build_last_ms = dt_ms
+	build_max_ms = maxf(build_max_ms, dt_ms)
+	if c.span >= 2.0:
+		root_build_count += 1
+		root_build_total_ms += dt_ms
+	else:
+		split_build_count += 1
+		split_build_total_ms += dt_ms
+		split_build_max_ms = maxf(split_build_max_ms, dt_ms)
 
 
 # Godot draws clockwise triangles as the front, so turn each one to face away from the planet
