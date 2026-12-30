@@ -31,15 +31,15 @@ var _link_nodes: Array[Dictionary] = [] # { index, node, p0, p1, sym_group }
 var model_cache: Dictionary = {}  # path -> PackedScene
 var icon_cache: Dictionary = {}   # path -> Texture2D
 
-# Heroic Low-Angle Aerospace Camera (46 deg architectural lens looking slightly UP so rockets loom like Saturn V!)
-var cam_yaw: float = 0.24
-var cam_pitch: float = 0.14
-var cam_dist: float = 16.5
-var cam_target := Vector3(0.0, 6.8, 0.0)
-var _cam_yaw_goal: float = 0.24
-var _cam_pitch_goal: float = 0.14
-var _cam_dist_goal: float = 16.5
-var _cam_target_goal := Vector3(0.0, 6.8, 0.0)
+# Heroic Monumental Upward-Gaze Aerospace Camera (52 deg wide architectural lens looking UP like Saturn V!)
+var cam_yaw: float = 0.28
+var cam_pitch: float = 0.18
+var cam_dist: float = 18.0
+var cam_target := Vector3(0.0, 7.0, 0.0)
+var _cam_yaw_goal: float = 0.28
+var _cam_pitch_goal: float = 0.18
+var _cam_dist_goal: float = 18.0
+var _cam_target_goal := Vector3(0.0, 7.0, 0.0)
 var _rmb_down: bool = false
 var _mmb_down: bool = false
 var _mmb_dragged: bool = false
@@ -309,7 +309,7 @@ func _setup_hangar_world() -> void:
 
 	camera = Camera3D.new()
 	camera.name = "VABCamera"
-	camera.fov = 46.0
+	camera.fov = 52.0
 	camera.near = 0.12
 	camera.far = 560.0
 	camera.current = true
@@ -2532,8 +2532,8 @@ func _normalize_rocket_floor_clearance(force_snap: bool = false) -> void:
 		shift_y = 0.14 - b.x
 	elif b.x < 0.14:
 		shift_y = 0.14 - b.x
-	elif b.y > 40.0:
-		shift_y = 40.0 - b.y
+	elif b.y > 26.5:
+		shift_y = 26.5 - b.y
 	if absf(shift_y) > 0.01:
 		for e in blueprint.get("parts", []):
 			e["pos"][1] = float(e["pos"][1]) + shift_y
@@ -3001,7 +3001,7 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN) or Input.is_key_pressed(KEY_PAGEDOWN):
 			vpan -= 1.0
 		if absf(vpan) > 0.01:
-			_cam_target_goal.y = clampf(_cam_target_goal.y + vpan * 9.5 * delta, 0.5, 52.0)
+			_cam_target_goal.y = clampf(_cam_target_goal.y + vpan * 9.5 * delta, 0.45, 28.5)
 
 		var horbit: float = 0.0
 		if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
@@ -3017,7 +3017,7 @@ func _process(delta: float) -> void:
 		if Input.is_key_pressed(KEY_MINUS) or Input.is_key_pressed(KEY_KP_SUBTRACT):
 			kzoom += 1.0
 		if absf(kzoom) > 0.01:
-			_cam_dist_goal = clampf(_cam_dist_goal * (1.0 + kzoom * 1.45 * delta), 1.45, 44.0)
+			_cam_dist_goal = clampf(_cam_dist_goal * (1.0 + kzoom * 1.45 * delta), 1.45, 26.0)
 
 	# Smooth critically-damped camera interpolation
 	var t_lerp: float = minf(delta * 14.0, 1.0)
@@ -3132,10 +3132,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_show_toast("Symmetry Mode: %s" % ("Mirror (Bilateral)" if mirror_symmetry else "Radial (VAB)"))
 			KEY_HOME:
 				var by_top := _get_rocket_y_bounds()
-				_cam_target_goal.y = clampf(by_top.y, 1.5, 52.0)
+				_cam_target_goal.y = clampf(by_top.y, 1.2, 28.5)
 			KEY_END:
 				var by_bot := _get_rocket_y_bounds()
-				_cam_target_goal.y = clampf(by_bot.x + 1.5, 1.0, 42.0)
+				_cam_target_goal.y = clampf(by_bot.x + 1.2, 0.8, 24.0)
 			KEY_SPACE:
 				if placing_part_id != "":
 					held_rot_offset = Vector3.ZERO
@@ -3164,14 +3164,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		_last_mouse_pos = event.position
 		if event.button_index == MOUSE_BUTTON_WHEEL_UP and event.pressed and not _is_over_dock(event.position):
 			if event.shift_pressed:
-				_cam_target_goal.y = clampf(_cam_target_goal.y + 1.6, 0.8, 52.0)
+				_cam_target_goal.y = clampf(_cam_target_goal.y + 1.4, 0.6, 28.5)
 			else:
-				_cam_dist_goal = clampf(_cam_dist_goal * 0.89, 1.45, 44.0)
+				_cam_dist_goal = clampf(_cam_dist_goal * 0.89, 1.45, 26.0)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed and not _is_over_dock(event.position):
 			if event.shift_pressed:
-				_cam_target_goal.y = clampf(_cam_target_goal.y - 1.6, 0.8, 52.0)
+				_cam_target_goal.y = clampf(_cam_target_goal.y - 1.4, 0.6, 28.5)
 			else:
-				_cam_dist_goal = clampf(_cam_dist_goal * 1.12, 1.45, 44.0)
+				_cam_dist_goal = clampf(_cam_dist_goal * 1.12, 1.45, 26.0)
 
 		elif event.button_index == MOUSE_BUTTON_RIGHT:
 			if event.pressed:
@@ -3293,7 +3293,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			if event.position.distance_to(_rmb_down_pos) > 4.0:
 				_rmb_dragged = true
 			if event.shift_pressed:
-				_cam_target_goal.y = clampf(_cam_target_goal.y + event.relative.y * 0.024, 0.5, 52.0)
+				_cam_target_goal.y = clampf(_cam_target_goal.y + event.relative.y * 0.024, 0.45, 28.5)
 			else:
 				_cam_yaw_goal -= event.relative.x * 0.0075
 				_cam_pitch_goal = clampf(_cam_pitch_goal - event.relative.y * 0.0075, -1.20, 0.72)
@@ -3302,10 +3302,10 @@ func _unhandled_input(event: InputEvent) -> void:
 				_mmb_dragged = true
 			var right_v := camera.global_transform.basis.x
 			var pan_scale: float = clampf(cam_dist * 0.0018, 0.006, 0.045)
-			_cam_target_goal.y = clampf(_cam_target_goal.y + event.relative.y * pan_scale, 0.5, 52.0)
+			_cam_target_goal.y = clampf(_cam_target_goal.y + event.relative.y * pan_scale, 0.45, 28.5)
 			var xz_shift := Vector3(-right_v.x * event.relative.x * pan_scale, 0.0, -right_v.z * event.relative.x * pan_scale)
-			_cam_target_goal.x = clampf(_cam_target_goal.x + xz_shift.x, -10.0, 10.0)
-			_cam_target_goal.z = clampf(_cam_target_goal.z + xz_shift.z, -10.0, 10.0)
+			_cam_target_goal.x = clampf(_cam_target_goal.x + xz_shift.x, -7.5, 7.5)
+			_cam_target_goal.z = clampf(_cam_target_goal.z + xz_shift.z, -7.5, 7.5)
 		elif _dragging_vessel:
 			_apply_vessel_drag(event.position)
 		elif _dragging_gizmo_axis >= 0 and selected_uid >= 0:
@@ -4229,8 +4229,8 @@ func _on_cycle_quality() -> void:
 func _frame_rocket(immediate: bool = false) -> void:
 	var b := _get_rocket_y_bounds()
 	var h: float = maxf(b.y - b.x, 3.2)
-	_cam_target_goal = Vector3(0.0, (b.x + b.y) * 0.5 + 0.35, 0.0)
-	_cam_dist_goal = clampf(h * 1.02 + 1.8, 4.5, 44.0)
+	_cam_target_goal = Vector3(0.0, (b.x + b.y) * 0.5 + 0.15, 0.0)
+	_cam_dist_goal = clampf(h * 1.18 + 1.8, 4.0, 26.0)
 	if immediate:
 		cam_target = _cam_target_goal
 		cam_dist = _cam_dist_goal
@@ -4245,10 +4245,10 @@ func _apply_camera_immediate() -> void:
 	var horiz: float = cos(cam_pitch) * cam_dist
 	var offset := Vector3(sin(cam_yaw) * horiz, -sin(cam_pitch) * cam_dist, cos(cam_yaw) * horiz)
 	var desired := cam_target + offset
-	# Keep camera cleanly inside the Hero-Proportioned 78m x 88m x 72m Mega-VAB — zero wall clipping even at max zoom!
-	desired.x = clampf(desired.x, -33.0, 33.0)
-	desired.y = clampf(desired.y, 0.85, 62.0)
-	desired.z = clampf(desired.z, -38.0, 38.0)
+	# Keep camera cleanly inside the 3x Saturn-V 48m x 54m x 34m High-Bay — zero wall clipping even at max zoom!
+	desired.x = clampf(desired.x, -21.0, 21.0)
+	desired.y = clampf(desired.y, 0.45, 30.5)
+	desired.z = clampf(desired.z, -23.5, 23.5)
 	camera.position = desired
 	camera.look_at(cam_target, Vector3.UP)
 
