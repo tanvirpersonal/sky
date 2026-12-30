@@ -116,6 +116,8 @@ var sas_buttons: Dictionary = {}
 var target_buttons: Dictionary = {}
 var map_focus_bar: PanelContainer
 var map_btn: Button
+var map_filters_btn: Button
+var map_info_btn: Button
 var _burn_panels: Array[Control] = [] # navball, autopilot, staging: on the chart only in flight
 var rcs_btn: Button
 var gear_btn: Button
@@ -645,9 +647,25 @@ func _hud_menu() -> void:
 		if maneuver_planner != null:
 			maneuver_planner.toggle_planner()
 	)
+	map_filters_btn = Hud.chip("FILTERS", Hud.CYAN)
+	map_filters_btn.tooltip_text = "Map Layer Filters & Focus Controls"
+	map_filters_btn.visible = false
+	map_filters_btn.pressed.connect(func():
+		if map_overlay != null:
+			map_overlay.set_filters_open(not map_overlay.filters_open)
+			SoundManager.play_sfx("click", -10.0)
+	)
+	map_info_btn = Hud.chip("INFO  i", Hud.AMBER)
+	map_info_btn.tooltip_text = "Celestial Body & Orbital Info Drawer [I]"
+	map_info_btn.visible = false
+	map_info_btn.pressed.connect(func():
+		if map_overlay != null:
+			map_overlay.set_info_open(not map_overlay.info_open)
+			SoundManager.play_sfx("click", -10.0)
+	)
 	var nav := Hud.chip("MENU")
 	nav.tooltip_text = "Destination and flight menu"
-	for b in [rcs_btn, gear_btn, comm_btn, chute_btn, solar_btn, flag_btn, node_btn, map_btn, nav]:
+	for b in [rcs_btn, gear_btn, comm_btn, chute_btn, solar_btn, flag_btn, map_filters_btn, map_info_btn, node_btn, map_btn, nav]:
 		b.custom_minimum_size = Vector2(60, 32)
 		head.add_child(b)
 
@@ -850,6 +868,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_ESCAPE:
 				if map_mode and map_overlay != null:
 					map_overlay.close_popup()
+					if map_overlay.filters_open:
+						map_overlay.set_filters_open(false)
 					if map_overlay.info_open:
 						map_overlay.set_info_open(false)
 				elif flight_paw != null and flight_paw.visible:
@@ -1424,6 +1444,10 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	speed_box.visible = not map_mode
 	alt_box_r.visible = not map_mode
 	solar_btn.visible = not map_mode
+	if map_filters_btn != null:
+		map_filters_btn.visible = map_mode
+	if map_info_btn != null:
+		map_info_btn.visible = map_mode
 	rcs_btn.visible = vessel.has_rcs and not map_mode
 	rcs_btn.text = "RCS ON" if vessel.rcs_enabled else "RCS"
 	rcs_btn.modulate = Color(0.55, 1.35, 1.55) if vessel.rcs_enabled else Color(1, 1, 1, 0.72)

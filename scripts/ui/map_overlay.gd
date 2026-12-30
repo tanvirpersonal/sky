@@ -10,10 +10,11 @@ var flight: Node3D
 var map_view: MapView
 var planner: CanvasLayer
 
-# Top KSP Map Focus + Filter Bar (compact & unobtrusive — click planets directly in 3D space!)
-var _top_bar: PanelContainer
+# Collapsible Top-Right Map Filter Drawer (hidden by default — ZERO bar across the top sky!)
+var _filter_drawer: PanelContainer
 var _focus_lbl: Label
 var _filter_btns: Dictionary = {}
+var filters_open: bool = false
 
 # Right-Edge KSP Knowledge Base Panel (Planet Info + Orbit & Craft Readout)
 var _info_panel: PanelContainer
@@ -73,61 +74,71 @@ func _build_ui() -> void:
 	_canvas.mouse_filter = Control.MOUSE_FILTER_PASS
 	add_child(_canvas)
 
-	# 2. Top-Center KSP Map Focus & Layer Filter Bar (tucked cleanly under top SOI/Target header!)
-	_top_bar = PanelContainer.new()
-	_top_bar.anchor_left = 0.5
-	_top_bar.anchor_right = 0.5
-	_top_bar.anchor_top = 0.0
-	_top_bar.anchor_bottom = 0.0
-	_top_bar.offset_top = 80
-	_top_bar.grow_horizontal = Control.GROW_DIRECTION_BOTH
-	_top_bar.add_theme_stylebox_override("panel", Hud.box(10, 5, 10, Color(0.04, 0.06, 0.11, 0.90)))
-	add_child(_top_bar)
+	# 2. Collapsible Right-Side KSP Map Filter & Focus Drawer (hidden by default -> ZERO top-center clutter!)
+	_filter_drawer = PanelContainer.new()
+	_filter_drawer.anchor_left = 1.0
+	_filter_drawer.anchor_right = 1.0
+	_filter_drawer.anchor_top = 0.0
+	_filter_drawer.anchor_bottom = 0.0
+	_filter_drawer.offset_left = -268
+	_filter_drawer.offset_right = -12
+	_filter_drawer.offset_top = 50
+	_filter_drawer.custom_minimum_size = Vector2(256, 0)
+	_filter_drawer.add_theme_stylebox_override("panel", Hud.box(10, 8, 10, Color(0.04, 0.06, 0.11, 0.93)))
+	_filter_drawer.visible = false
+	add_child(_filter_drawer)
 
-	var top_hb := HBoxContainer.new()
-	top_hb.add_theme_constant_override("separation", 6)
-	_top_bar.add_child(top_hb)
+	var fvb := VBoxContainer.new()
+	fvb.add_theme_constant_override("separation", 6)
+	_filter_drawer.add_child(fvb)
 
-	var btn_prev := _bar_btn("<", "Previous Focus [Shift+Tab]", Color(0.10, 0.16, 0.25), 24)
+	var f_row := HBoxContainer.new()
+	f_row.add_theme_constant_override("separation", 4)
+	fvb.add_child(f_row)
+
+	var btn_prev := _bar_btn("<", "Previous Focus [Shift+Tab]", Color(0.10, 0.16, 0.25), 26)
 	btn_prev.pressed.connect(func(): _cycle_focus(-1))
-	top_hb.add_child(btn_prev)
+	f_row.add_child(btn_prev)
 
 	_focus_lbl = UITheme.make_label("FOCUS: TERRA", 11, Hud.CYAN)
 	_focus_lbl.add_theme_font_override("font", Hud.bold())
-	_focus_lbl.custom_minimum_size = Vector2(98, 0)
+	_focus_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_focus_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	top_hb.add_child(_focus_lbl)
+	f_row.add_child(_focus_lbl)
 
-	var btn_next := _bar_btn(">", "Next Focus [Tab]", Color(0.10, 0.16, 0.25), 24)
+	var btn_next := _bar_btn(">", "Next Focus [Tab]", Color(0.10, 0.16, 0.25), 26)
 	btn_next.pressed.connect(func(): _cycle_focus(1))
-	top_hb.add_child(btn_next)
+	f_row.add_child(btn_next)
 
-	var btn_ship := _bar_btn("SHIP", "Reset Focus to Craft [Backspace]", Color(0.08, 0.24, 0.30), 42)
+	var btn_ship := _bar_btn("SHIP", "Reset Focus to Craft [Backspace]", Color(0.08, 0.24, 0.30), 44)
 	btn_ship.pressed.connect(func():
 		map_view.reset_focus_to_ship()
 		_refresh_focus_label()
 		SoundManager.play_sfx("click", -10.0)
 	)
-	top_hb.add_child(btn_ship)
+	f_row.add_child(btn_ship)
 
-	var sep1 := VSeparator.new()
-	top_hb.add_child(sep1)
+	var fgrid := GridContainer.new()
+	fgrid.columns = 3
+	fgrid.add_theme_constant_override("h_separation", 4)
+	fgrid.add_theme_constant_override("v_separation", 4)
+	fvb.add_child(fgrid)
 
-	# KSP Map Layer Filter Toggles (compact — no planet list cluttering the sky!)
+	# KSP Map Layer Filter Toggles (inside collapsible drawer!)
 	var filter_defs := [
-		["orbits", "ORB", "Toggle Planetary Orbit Rings"],
+		["orbits", "ORBITS", "Toggle Planetary Orbit Rings"],
 		["soi", "SOI", "Toggle 3D Sphere of Influence Wireframes"],
-		["comm", "NET", "Toggle 3D CommNet Radio Link Beam"],
-		["nodes", "NOD", "Toggle Orbital Markers (Ap/Pe/AN/DN/CA/Enc)"],
-		["flags", "FLG", "Toggle Planted Planetary Flags"],
-		["nav", "NAV", "Toggle Navball & Burn Controls in Map View"],
-		["info", "i", "Planet & Orbital Telemetry Info Panel [I]"],
+		["comm", "COMMNET", "Toggle 3D CommNet Radio Link Beam"],
+		["nodes", "NODES", "Toggle Orbital Markers (Ap/Pe/AN/DN/CA/Enc)"],
+		["flags", "FLAGS", "Toggle Planted Planetary Flags"],
+		["nav", "NAVBALL", "Toggle Navball & Burn Controls in Map View"],
 	]
 	for fd in filter_defs:
 		var fid: String = fd[0]
-		var fb := _bar_btn(fd[1], fd[2], Color(0.10, 0.16, 0.24), 32 if fid != "info" else 26)
+		var fb := _bar_btn(fd[1], fd[2], Color(0.10, 0.16, 0.24), 74)
+		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		fb.pressed.connect(_toggle_filter.bind(fid))
-		top_hb.add_child(fb)
+		fgrid.add_child(fb)
 		_filter_btns[fid] = fb
 
 	# 3. Right-Edge KSP Celestial Body & Craft Orbital Info Drawer
@@ -203,6 +214,7 @@ func set_map_active(enable: bool) -> void:
 	visible = enable
 	if not enable:
 		close_popup()
+		set_filters_open(false)
 		_drag_mode = ""
 		_hover_handle_id = ""
 		_hover_marker_id = ""
@@ -213,11 +225,21 @@ func set_map_active(enable: bool) -> void:
 		_refresh_filter_styles()
 
 
+func set_filters_open(open: bool) -> void:
+	filters_open = open
+	if _filter_drawer != null:
+		_filter_drawer.visible = filters_open and visible
+	if filters_open and info_open:
+		set_info_open(false)
+
+
 func set_info_open(open: bool, tab: int = -1) -> void:
 	info_open = open
 	if tab >= 0:
 		_info_tab = tab
 	_info_panel.visible = info_open and visible
+	if info_open and filters_open:
+		set_filters_open(false)
 	_refresh_filter_styles()
 	_set_info_tab(_info_tab)
 
