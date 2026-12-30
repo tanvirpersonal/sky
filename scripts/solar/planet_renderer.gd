@@ -11,6 +11,8 @@ var surface_mat: ShaderMaterial
 var atmo_mesh_inst: MeshInstance3D
 var atmo_mat: ShaderMaterial
 var cloud_mat: ShaderMaterial
+var ring_mesh_inst: MeshInstance3D
+var ring_mat: ShaderMaterial
 var aurora: Node3D
 
 # Dynamic close-up high-res landing patch (activates below 2,500m radar altitude!)
@@ -68,6 +70,10 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		gas.shader = load("res://assets/shaders/gas_giant.gdshader")
 		gas.set_shader_parameter("bands", body.painted_map)
 		sphere_mesh_inst.material_override = gas
+		# Align gas giant's equatorial cloud bands (pole on local Z) with its axial tilt & ring plane!
+		var tilt_x: float = body.ring_tilt_deg if body.has_ring else 8.0
+		var roll_z: float = body.ring_roll_deg if body.has_ring else 0.0
+		sphere_mesh_inst.rotation_degrees = Vector3(90.0 + tilt_x, 0.0, roll_z)
 		var air := SphereMesh.new()
 		air.radius = body.radius * 1.06
 		air.height = air.radius * 2.0
@@ -175,6 +181,13 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		scatter_rocks.material_override = rmat
 		add_child(scatter_rocks)
 
+	# Build 3D Roche-Limit Planetary Ring System (Saturn-class icy bands / Uranus slender rings!)
+	if body.has_ring and not body.is_star:
+		var r_pair := make_planetary_ring(body, body.radius)
+		ring_mesh_inst = r_pair[0]
+		ring_mat = r_pair[1]
+		add_child(ring_mesh_inst)
+
 
 func _add_clouds() -> void:
 	var shell := SphereMesh.new()
@@ -212,6 +225,10 @@ func update_sun_direction(sun_dir_world: Vector3) -> void:
 		surface_mat.set_shader_parameter("planet_center", global_position)
 	if cloud_mat != null:
 		cloud_mat.set_shader_parameter("sun_dir", sun_dir_world)
+	if ring_mat != null:
+		ring_mat.set_shader_parameter("sun_dir", sun_dir_world)
+		ring_mat.set_shader_parameter("planet_center", global_position)
+		ring_mat.set_shader_parameter("planet_radius", body.radius * scale.x)
 
 
 ## Angle of a world on its way round the sun (the sun sits at the origin). A moon gets its planet's.
@@ -306,3 +323,68 @@ static func make_sun_glow(radius: float, reach := 7.0) -> MeshInstance3D:
 	glow.material_override = mat
 	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return glow
+
+
+## Builds a high-resolution flat annular ring mesh in the XZ plane with custom Cassini/shadow shader.
+## Used by both PlanetRenderer (full orbital scale) and MapView (map scale).
+static func make_planetary_ring(b: CelestialBody, planet_r: float) -> Array:
+	var r_in := planet_r * b.ring_inner_ratio
+	var r_out := planet_r * b.ring_outer_ratio
+	var mesh := build_annulus_mesh(r_in, r_out, 160)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://assets/shaders/planetary_ring.gdshader")
+	mat.set_shader_parameter("planet_radius", planet_r)
+	mat.set_shader_parameter("inner_radius", r_in)
+	mat.set_shader_parameter("outer_radius", r_out)
+	mat.set_shader_parameter("color_inner", b.ring_color_inner)
+	mat.set_shader_parameter("color_outer", b.ring_color_outer)
+	mat.set_shader_parameter("ring_opacity", b.ring_opacity)
+	mat.set_shader_parameter("gap_pos", b.ring_gap_pos)
+	mat.set_shader_parameter("gap_width", b.ring_gap_width)
+	mat.set_shader_parameter("seed_val", b.ring_seed)
+	mat.render_priority = 2
+	var mi := MeshInstance3D.new()
+	mi.name = "PlanetaryRing"
+	mi.mesh = mesh
+	mi.material_override = mat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.rotation_degrees = Vector3(b.ring_tilt_deg, 0.0, b.ring_roll_deg)
+	return [mi, mat]
+
+
+static func build_annulus_mesh(r_in: float, r_out: float, segs: int = 128) -> ArrayMesh:
+	var verts := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var uvs := PackedVector2Array()
+	var indices := PackedInt32Array()
+	verts.resize((segs + 1) * 2)
+	normals.resize((segs + 1) * 2)
+	uvs.resize((segs + 1) * 2)
+	for i in range(segs + 1):
+		var frac := float(i) / float(segs)
+		var a := frac * TAU
+		var ca := cos(a)
+		var sa := sin(a)
+		var idx := i * 2
+		verts[idx] = Vector3(ca * r_in, 0.0, sa * r_in)
+		verts[idx + 1] = Vector3(ca * r_out, 0.0, sa * r_out)
+		normals[idx] = Vector3.UP
+		normals[idx + 1] = Vector3.UP
+		uvs[idx] = Vector2(0.0, frac)
+		uvs[idx + 1] = Vector2(1.0, frac)
+		if i < segs:
+			indices.append(idx)
+			indices.append(idx + 1)
+			indices.append(idx + 2)
+			indices.append(idx + 1)
+			indices.append(idx + 3)
+			indices.append(idx + 2)
+	var arrays := []
+	arrays.resize(Mesh.ARRAY_MAX)
+	arrays[Mesh.ARRAY_VERTEX] = verts
+	arrays[Mesh.ARRAY_NORMAL] = normals
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_INDEX] = indices
+	var am := ArrayMesh.new()
+	am.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+	return am

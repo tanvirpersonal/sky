@@ -19,6 +19,9 @@ var launchpad_node: Node3D
 var fx_world_root: Node3D
 var debris_root: Node3D
 var map_view: MapView
+var maneuver_planner: CanvasLayer
+var _belt_field: MultiMeshInstance3D
+var _belt_field_kind: String = ""
 
 # Floating origin 64-bit reference
 var origin_d: PackedFloat64Array = OrbitalMath.v64(0.0, 0.0, 0.0)
@@ -29,6 +32,7 @@ var target_body: CelestialBody
 var sun_light: DirectionalLight3D
 var planetshine_light: DirectionalLight3D
 var sky_mat: ShaderMaterial
+var space_panorama_tex: Texture2D
 var world_env: WorldEnvironment
 
 # Flight Camera
@@ -38,6 +42,8 @@ var cam_pitch: float = -0.22
 var cam_dist: float = 16.0
 var _cam_orbiting: bool = false
 var _vel_mode_orbit: bool = false
+var cinematic_camera_active: bool = false
+var hide_worlds_for_transit: bool = false
 
 # Simulation & Warp
 var sim_time: float = 0.0
@@ -117,6 +123,11 @@ func _ready() -> void:
 	add_child(hyper)
 	hyper.setup(self)
 
+	maneuver_planner = preload("res://scripts/flight/maneuver_planner.gd").new()
+	add_child(maneuver_planner)
+	maneuver_planner.setup(self)
+	_setup_local_belt_field()
+
 	_sync_world_transforms(true)
 	_show_toast("On Terra Launchpad! Hold [Shift] or press [Z] for Full Throttle, then press [SPACE] to Launch!")
 
@@ -138,9 +149,12 @@ func _setup_lighting_and_sky() -> void:
 	sky_mat = ShaderMaterial.new()
 	sky_mat.shader = load("res://assets/shaders/starfield_sky.gdshader")
 	var panorama := _space_picture()
+	space_panorama_tex = panorama
 	if panorama:
 		sky_mat.set_shader_parameter("space_map", panorama)
 		sky_mat.set_shader_parameter("has_space_map", true)
+	sky_mat.set_shader_parameter("space_turn", Basis.IDENTITY)
+	sky_mat.set_shader_parameter("space_tint", Vector3.ONE)
 	sky.sky_material = sky_mat
 	env.sky = sky
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -549,9 +563,15 @@ func _hud_menu() -> void:
 	flag_btn.pressed.connect(_plant_flag)
 	map_btn = Hud.chip("MAP  M", Hud.CYAN)
 	map_btn.pressed.connect(_toggle_map_view)
+	var node_btn := Hud.chip("NODE  N", Hud.AMBER)
+	node_btn.tooltip_text = "Orbital Maneuver Planner & Auto-Warp [N]"
+	node_btn.pressed.connect(func():
+		if maneuver_planner != null:
+			maneuver_planner.toggle_planner()
+	)
 	var nav := Hud.chip("MENU")
 	nav.tooltip_text = "Destination and flight menu"
-	for b in [gear_btn, chute_btn, solar_btn, flag_btn, map_btn, nav]:
+	for b in [gear_btn, chute_btn, solar_btn, flag_btn, node_btn, map_btn, nav]:
 		b.custom_minimum_size = Vector2(62, 32)
 		head.add_child(b)
 
@@ -795,8 +815,10 @@ func _physics_process(delta: float) -> void:
 	)
 	var tgt_burn_dir: Vector3 = _guidance_info.get("burn_dir", Vector3.ZERO)
 
-	# Step rocket physics
-	vessel.step_physics(dt_sim, warp, dominant_body, tgt_burn_dir, origin_d, fx_world_root)
+	# Step rocket physics (with Maneuver SAS vector & Sun position for solar/eclipse flux!)
+	var man_burn_dir: Vector3 = maneuver_planner.burn_dir_world if maneuver_planner != null else Vector3.ZERO
+	var sun_pos_d: PackedFloat64Array = solar.get_body("solis").pos_d
+	vessel.step_physics(dt_sim, warp, dominant_body, tgt_burn_dir, origin_d, fx_world_root, man_burn_dir, sun_pos_d)
 
 	# Floating Origin Recenter (keeps 32-bit GPU rendering razor-sharp across millions of meters!)
 	# On the pad the origin follows the rocket every frame. Otherwise the planet's spin slides the whole
@@ -808,6 +830,9 @@ func _physics_process(delta: float) -> void:
 	var rel_p := OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.pos_d, dominant_body.pos_d))
 	var rel_v := OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.vel_d, dominant_body.vel_d))
 	_orbit_info = OrbitalMath.compute_orbit(rel_p, rel_v, dominant_body.mu, dominant_body.radius)
+
+	if maneuver_planner != null:
+		maneuver_planner.step_maneuver(dt_sim)
 
 	# Orbit Milestone Check!
 	if vessel.state == RocketVessel.VesselState.FLYING and _orbit_info.get("is_orbit", false) \
@@ -823,7 +848,9 @@ func _physics_process(delta: float) -> void:
 	_sync_world_transforms(false)
 
 	if map_mode:
-		map_view.update_map(vessel.pos_d, dominant_body, target_body, _orbit_info)
+		var m_orb: Dictionary = maneuver_planner.predicted_orb if maneuver_planner != null else {}
+		var m_pos: Vector3 = maneuver_planner.node_rel_pos if maneuver_planner != null else Vector3.ZERO
+		map_view.update_map(vessel.pos_d, dominant_body, target_body, _orbit_info, m_orb, m_pos)
 
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
@@ -868,7 +895,7 @@ func _sync_world_transforms(force_patch: bool) -> void:
 	for bid in solar.body_order:
 		var b: CelestialBody = solar.bodies[bid]
 		var pr: PlanetRenderer = planet_renderers[bid]
-		pr.visible = not map_mode
+		pr.visible = (not map_mode) and (not hide_worlds_for_transit)
 		pr.position = OrbitalMath.to_vec3(OrbitalMath.sub64(b.pos_d, origin_d))
 		if b.is_star and not dominant_body.is_star:
 			# drawn where the light comes from, so there is only ever one sun
@@ -900,7 +927,7 @@ func _sync_world_transforms(force_patch: bool) -> void:
 		var pad_r: float = terra.get_surface_radius(CelestialBody.LAUNCHPAD_NORMAL)
 		var pad_pos_d := OrbitalMath.add64(terra.pos_d, OrbitalMath.v64(0.0, pad_r, 0.0))
 		var pad_rel := OrbitalMath.to_vec3(OrbitalMath.sub64(pad_pos_d, origin_d))
-		launchpad_node.visible = (not map_mode) and pad_rel.length() < 12000.0
+		launchpad_node.visible = (not map_mode) and (not hide_worlds_for_transit) and pad_rel.length() < 12000.0
 		if launchpad_node.visible:
 			launchpad_node.position = pad_rel
 
@@ -910,8 +937,11 @@ func _sync_world_transforms(force_patch: bool) -> void:
 		var fn: Vector3 = fl["normal"]
 		var fpos_d := OrbitalMath.add64(fb.pos_d, OrbitalMath.v64(fn.x * fb.get_surface_radius(fn), fn.y * fb.get_surface_radius(fn), fn.z * fb.get_surface_radius(fn)))
 		var frel := OrbitalMath.to_vec3(OrbitalMath.sub64(fpos_d, origin_d))
-		fl["node"].visible = (not map_mode) and frel.length() < 8000.0
+		fl["node"].visible = (not map_mode) and (not hide_worlds_for_transit) and frel.length() < 8000.0
 		fl["node"].position = frel
+
+	# Update local 3D Asteroid / Cold Ice Crystal field if ship is flying inside a protoplanetary belt!
+	_update_local_belt_field()
 
 	# Update Sky Shader atmospheric scattering & starfield transition
 	var rel_dom := OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.pos_d, dominant_body.pos_d))
@@ -928,32 +958,33 @@ func _sync_world_transforms(force_patch: bool) -> void:
 	sky_mat.set_shader_parameter("space_dim", 0.45 if map_mode else 1.0)
 
 	# Dynamic high-contrast orbital lighting + colored planetshine bounce (Ref Images 1, 2 & 3!)
-	if world_env != null and world_env.environment != null:
-		world_env.environment.ambient_light_energy = lerpf(0.032, 0.24, atmo_blend)
-	if sun_light != null:
-		sun_light.light_energy = lerpf(2.05, 1.85, atmo_blend)
-	if planetshine_light != null:
-		if dominant_body.is_star:
-			planetshine_light.light_energy = 0.0
-		else:
-			var pcol := Color(0.32, 0.62, 1.0)
-			match dominant_body.id:
-				"terra": pcol = Color(0.32, 0.62, 1.0)
-				"luna": pcol = Color(0.76, 0.75, 0.72)
-				"ares": pcol = Color(0.95, 0.48, 0.28)
-				"veridia": pcol = Color(0.34, 0.84, 0.76)
-				"cryon": pcol = Color(0.68, 0.86, 1.0)
-				_:
-					pcol = dominant_body.atmo_color if dominant_body.has_atmosphere else dominant_body.color_mid
-			planetshine_light.light_color = pcol
-			var alt_k := 1.0 / (1.0 + pow(maxf(vessel.current_altitude_asl, 0.0) / maxf(dominant_body.radius * 0.65, 1000.0), 2.0))
-			var day_k := smoothstep(-0.18, 0.42, planet_up.dot(lit_dir))
-			planetshine_light.light_energy = 0.42 * alt_k * day_k * (1.0 - atmo_blend * 0.55)
-			var ref_up := Vector3.UP if absf(planet_up.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
-			planetshine_light.look_at_from_position(vessel.position - planet_up * 40.0, vessel.position, ref_up)
+	if not hide_worlds_for_transit:
+		if world_env != null and world_env.environment != null:
+			world_env.environment.ambient_light_energy = lerpf(0.032, 0.24, atmo_blend)
+		if sun_light != null:
+			sun_light.light_energy = lerpf(2.05, 1.85, atmo_blend)
+		if planetshine_light != null:
+			if dominant_body.is_star:
+				planetshine_light.light_energy = 0.0
+			else:
+				var pcol := Color(0.32, 0.62, 1.0)
+				match dominant_body.id:
+					"terra": pcol = Color(0.32, 0.62, 1.0)
+					"luna": pcol = Color(0.76, 0.75, 0.72)
+					"ares": pcol = Color(0.95, 0.48, 0.28)
+					"veridia": pcol = Color(0.34, 0.84, 0.76)
+					"cryon": pcol = Color(0.68, 0.86, 1.0)
+					_:
+						pcol = dominant_body.atmo_color if dominant_body.has_atmosphere else dominant_body.color_mid
+				planetshine_light.light_color = pcol
+				var alt_k := 1.0 / (1.0 + pow(maxf(vessel.current_altitude_asl, 0.0) / maxf(dominant_body.radius * 0.65, 1000.0), 2.0))
+				var day_k := smoothstep(-0.18, 0.42, planet_up.dot(lit_dir))
+				planetshine_light.light_energy = 0.42 * alt_k * day_k * (1.0 - atmo_blend * 0.55)
+				var ref_up := Vector3.UP if absf(planet_up.dot(Vector3.UP)) < 0.95 else Vector3.RIGHT
+				planetshine_light.look_at_from_position(vessel.position - planet_up * 40.0, vessel.position, ref_up)
 
 	# Flight Orbit Camera aligned to local planet horizon (level & cinematic!)
-	if not map_mode:
+	if not map_mode and not cinematic_camera_active:
 		var cam_up := planet_up if vessel.current_altitude_asl < dominant_body.radius * 0.85 else Vector3.UP
 		var ref := Vector3.FORWARD if absf(cam_up.dot(Vector3.FORWARD)) < 0.92 else Vector3.RIGHT
 		var cam_east := ref.cross(cam_up).normalized()
@@ -1017,28 +1048,34 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 
 	var twr_now: float = vessel.max_available_thrust_kn / maxf(vessel.total_mass * dominant_body.gravity_surface, 0.1)
 	var hot: String = "   OVERHEAT!" if vessel.current_skin_temp_k / maxf(vessel.max_skin_temp_k, 100.0) >= 0.625 else ""
+	var ec_pct: int = int(round(100.0 * vessel.electric_charge / maxf(vessel.max_electric_charge, 1.0)))
+	var ec_tag: String = "  •  EC %d%%%s" % [ec_pct, " (ECLIPSE)" if vessel.in_eclipse else ""]
+	var abl_tag: String = ("  •  ABL %.0f" % vessel.ablator_remaining) if vessel.max_ablator > 0.0 and vessel.reentry_heat > 0.08 else ""
 	vessel_stats_lbl.text = "Δv %.0f m/s" % vessel.remaining_dv
-	detail_lbl.text = "TWR %.2f   •   %.1f t   •   V/S %+.1f m/s%s" % [twr_now, vessel.total_mass, vspeed, hot]
+	detail_lbl.text = "TWR %.2f  •  %.1f t  •  V/S %+.1f m/s%s%s%s" % [twr_now, vessel.total_mass, vspeed, ec_tag, abl_tag, hot]
 	detail_lbl.modulate = Color(1.6, 0.6, 0.5) if hot != "" else Color.WHITE
 
-	# Update Navball attitude & vector markers
+	# Update Navball attitude & vector markers (including amber Maneuver Node marker!)
 	var pro_vec := rel_v if speed > 1.5 else Vector3.ZERO
 	var tgt_vec: Vector3 = _guidance_info.get("burn_dir", Vector3.ZERO)
-	navball.update_navball(vessel.ship_basis, radial_up, pro_vec, tgt_vec)
+	var man_vec: Vector3 = maneuver_planner.burn_dir_world if (maneuver_planner != null and maneuver_planner.has_node) else Vector3.ZERO
+	navball.update_navball(vessel.ship_basis, radial_up, pro_vec, tgt_vec, man_vec)
 
-	# apoapsis and periapsis, dashes until there is an orbit to speak of
+	# apoapsis, periapsis, eccentricity & inclination telemetry
 	var flying: bool = _orbit_info.get("valid", false) and vessel.state == RocketVessel.VesselState.FLYING
 	var ap := "--"
 	var pe := "--"
+	var inc_txt := ""
 	var status := "LANDED" if vessel.state == RocketVessel.VesselState.LANDED else ("CRASHED" if vessel.state == RocketVessel.VesselState.CRASHED else "FLYING")
 	if flying:
 		ap = "ESCAPE" if not is_finite(_orbit_info["ap_alt"]) else _fmt_dist(_orbit_info["ap_alt"])
 		pe = _fmt_dist(_orbit_info["pe_alt"])
 		status = "ORBIT" if _orbit_info["is_orbit"] else ("ESCAPE" if _orbit_info["is_hyperbolic"] else "SUBORBITAL")
+		inc_txt = "   [color=#94b0cc]INC[/color] %.1f°   [color=#94b0cc]ECC[/color] %.2f" % [float(_orbit_info.get("inc_deg", 0.0)), float(_orbit_info.get("ecc", 0.0))]
 	var path := "%s  •  %s" % [dominant_body.display_name.to_upper(), status]
 	if soi_lbl.text != path:
 		soi_lbl.text = path
-	var txt := "[color=#94b0cc]AP[/color] %s    [color=#94b0cc]PE[/color] %s" % [ap, pe]
+	var txt := "[color=#94b0cc]AP[/color] %s   [color=#94b0cc]PE[/color] %s%s" % [ap, pe, inc_txt]
 	if orbit_info_lbl.text != txt:
 		orbit_info_lbl.text = txt
 
@@ -1314,3 +1351,71 @@ func _fmt_dist(m: float) -> String:
 	elif am >= 1000.0:
 		return "%.2f km" % (m / 1000.0)
 	return "%.0f m" % m
+
+
+func _setup_local_belt_field() -> void:
+	_belt_field = MultiMeshInstance3D.new()
+	_belt_field.name = "LocalBeltField"
+	_belt_field.visible = false
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	var rock := SphereMesh.new()
+	rock.radius = 1.0
+	rock.height = 1.5
+	rock.radial_segments = 7
+	rock.rings = 4
+	mm.mesh = rock
+	mm.instance_count = 88
+	_belt_field.multimesh = mm
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.roughness = 0.85
+	_belt_field.material_override = mat
+	_belt_field.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(_belt_field)
+
+
+func _update_local_belt_field() -> void:
+	if _belt_field == null or map_mode or hide_worlds_for_transit or solar.belts.is_empty():
+		if _belt_field != null:
+			_belt_field.visible = false
+		return
+	var r_sun: float = OrbitalMath.len64(vessel.pos_d)
+	var active_belt: Dictionary = {}
+	for b in solar.belts:
+		if r_sun >= float(b.get("inner_m", 0.0)) and r_sun <= float(b.get("outer_m", 0.0)):
+			active_belt = b
+			break
+	if active_belt.is_empty():
+		_belt_field.visible = false
+		return
+
+	_belt_field.visible = true
+	var kind: String = str(active_belt.get("kind", "rocky_belt"))
+	var cell: float = 420.0
+	var mm := _belt_field.multimesh
+	var base_col: Color = active_belt.get("color", Color(0.55, 0.48, 0.42))
+	var hi_col: Color = active_belt.get("speck_color", Color(0.88, 0.84, 0.78))
+	var mat := _belt_field.material_override as StandardMaterial3D
+	if _belt_field_kind != kind:
+		_belt_field_kind = kind
+		mat.roughness = 0.35 if kind == "cold_ring" else 0.90
+		mat.metallic = 0.12 if kind == "rocky_belt" else 0.05
+	var ox: float = fposmod(origin_d[0], cell)
+	var oy: float = fposmod(origin_d[1], cell)
+	var oz: float = fposmod(origin_d[2], cell)
+	for i in mm.instance_count:
+		var h1: float = fposmod(sin(float(i) * 127.1 + 1.3) * 43758.5, 1.0)
+		var h2: float = fposmod(sin(float(i) * 311.7 + 4.7) * 43758.5, 1.0)
+		var h3: float = fposmod(sin(float(i) * 74.7 + 9.1) * 43758.5, 1.0)
+		var px: float = fposmod(h1 * cell - ox + cell * 0.5, cell) - cell * 0.5
+		var py: float = fposmod(h2 * cell - oy + cell * 0.5, cell) - cell * 0.5
+		var pz: float = fposmod(h3 * cell - oz + cell * 0.5, cell) - cell * 0.5
+		var pos := Vector3(px, py, pz)
+		if pos.length() < 26.0:
+			pos = pos.normalized() * 32.0
+		var sc: float = 0.8 + h3 * 5.2
+		var rot_b := Basis.from_euler(Vector3(h1 * TAU, h2 * TAU + sim_time * 0.05, h3 * TAU))
+		mm.set_instance_transform(i, Transform3D(rot_b.scaled(Vector3(sc, sc * 0.72, sc * 1.18)), pos))
+		mm.set_instance_color(i, base_col.lerp(hi_col, h2 * 0.75))

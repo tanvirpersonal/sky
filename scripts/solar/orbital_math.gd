@@ -84,6 +84,28 @@ static func compute_orbit(r: Vector3, v: Vector3, mu: float, body_radius: float)
 	var true_anom: float = atan2(r.dot(q_hat), r.dot(p_hat))
 	var ap_alt: float = (r_ap - body_radius) if is_finite(r_ap) else INF
 	var pe_alt: float = r_pe - body_radius
+	var inc_deg: float = rad_to_deg(acos(clampf(absf(h_hat.y), 0.0, 1.0)))
+
+	# Exact Keplerian Time to Apoapsis & Time to Periapsis (seconds)
+	var time_to_ap: float = INF
+	var time_to_pe: float = INF
+	if not is_hyperbolic and sma > 0.0 and period > 0.0:
+		var ec := minf(ecc, 0.9999)
+		var sin_e: float = sqrt(maxf(1.0 - ec * ec, 0.0)) * sin(true_anom)
+		var cos_e: float = ec + cos(true_anom)
+		var E: float = atan2(sin_e, cos_e)
+		var M: float = fposmod(E - ec * sin(E), TAU)
+		var n_mean: float = TAU / period
+		time_to_pe = fposmod(TAU - M, TAU) / n_mean
+		time_to_ap = fposmod(PI - M, TAU) / n_mean
+	elif is_hyperbolic and sma < 0.0 and ecc > 1.0001:
+		var n_hyp: float = sqrt(mu / pow(-sma, 3.0))
+		var tan_half: float = tan(clampf(true_anom * 0.5, -1.5, 1.5)) * sqrt((ecc - 1.0) / (ecc + 1.0))
+		if absf(tan_half) < 0.999:
+			var H: float = 2.0 * atanh(tan_half)
+			var Mh: float = ecc * sinh(H) - H
+			if Mh < 0.0:
+				time_to_pe = -Mh / n_hyp
 
 	return {
 		"valid": true,
@@ -95,6 +117,9 @@ static func compute_orbit(r: Vector3, v: Vector3, mu: float, body_radius: float)
 		"ap_alt": ap_alt,
 		"pe_alt": pe_alt,
 		"period": period,
+		"inc_deg": inc_deg,
+		"time_to_ap": time_to_ap,
+		"time_to_pe": time_to_pe,
 		"is_hyperbolic": is_hyperbolic,
 		"p_hat": p_hat,
 		"q_hat": q_hat,
@@ -104,6 +129,76 @@ static func compute_orbit(r: Vector3, v: Vector3, mu: float, body_radius: float)
 		"pe_pos": p_hat * r_pe,
 		"is_orbit": (not is_hyperbolic) and pe_alt > 100.0,
 	}
+
+
+## Analytically propagates a Keplerian orbit forward by `dt_ahead` seconds using Newton-Raphson.
+## Returns { valid, r_vec, v_vec, pro_hat, norm_hat, rad_hat } in body-centered coordinates.
+static func propagate_orbit_state(orb: Dictionary, mu: float, dt_ahead: float) -> Dictionary:
+	if not orb.get("valid", false) or mu <= 0.0:
+		return {"valid": false}
+	var ecc: float = orb["ecc"]
+	var sma: float = orb["sma"]
+	var p: float = orb["p"]
+	var p_hat: Vector3 = orb["p_hat"]
+	var q_hat: Vector3 = orb["q_hat"]
+	var h_hat: Vector3 = orb["h_hat"]
+	var nu0: float = orb["true_anom"]
+	if p < 1.0:
+		return {"valid": false}
+
+	var nu_new: float = nu0
+	if not orb["is_hyperbolic"] and sma > 0.0:
+		var ec := minf(ecc, 0.9995)
+		var E0: float = atan2(sqrt(maxf(1.0 - ec * ec, 0.0)) * sin(nu0), ec + cos(nu0))
+		var M0: float = E0 - ec * sin(E0)
+		var n_mean: float = sqrt(mu / pow(sma, 3.0))
+		var M1: float = fposmod(M0 + n_mean * dt_ahead, TAU)
+		var E: float = M1 if ec < 0.8 else PI
+		for _it in 8:
+			var f_val: float = E - ec * sin(E) - M1
+			var fp: float = maxf(1.0 - ec * cos(E), 1e-5)
+			E -= f_val / fp
+		nu_new = atan2(sqrt(maxf(1.0 - ec * ec, 0.0)) * sin(E), cos(E) - ec)
+	elif sma < 0.0 and ecc > 1.0005:
+		var n_hyp: float = sqrt(mu / pow(-sma, 3.0))
+		var th0: float = clampf(tan(clampf(nu0 * 0.5, -1.48, 1.48)) * sqrt((ecc - 1.0) / (ecc + 1.0)), -0.995, 0.995)
+		var H0: float = 2.0 * atanh(th0)
+		var Mh1: float = (ecc * sinh(H0) - H0) + n_hyp * dt_ahead
+		var H: float = asinh(Mh1 / ecc)
+		for _it in 8:
+			var fh: float = ecc * sinh(H) - H - Mh1
+			var fhp: float = maxf(ecc * cosh(H) - 1.0, 1e-5)
+			H -= fh / fhp
+		nu_new = 2.0 * atan(tanh(H * 0.5) * sqrt((ecc + 1.0) / (ecc - 1.0)))
+
+	var denom: float = maxf(1.0 + ecc * cos(nu_new), 0.02)
+	var rad: float = p / denom
+	var r_vec: Vector3 = (p_hat * cos(nu_new) + q_hat * sin(nu_new)) * rad
+	var v_scale: float = sqrt(mu / p)
+	var v_vec: Vector3 = (-p_hat * sin(nu_new) + q_hat * (ecc + cos(nu_new))) * v_scale
+	var pro_hat: Vector3 = v_vec.normalized()
+	var norm_hat: Vector3 = h_hat.normalized()
+	var rad_hat: Vector3 = pro_hat.cross(norm_hat).normalized() # outward radial in orbit plane
+	return {
+		"valid": true,
+		"r_vec": r_vec,
+		"v_vec": v_vec,
+		"pro_hat": pro_hat,
+		"norm_hat": norm_hat,
+		"rad_hat": rad_hat,
+	}
+
+
+## Exact Tsiolkovsky burn duration (seconds) for a maneuver of delta-v (m/s).
+static func compute_burn_duration(dv: float, total_mass_t: float, thrust_kn: float, isp_s: float) -> float:
+	if dv <= 0.01 or thrust_kn <= 0.01 or total_mass_t <= 0.01:
+		return 0.0
+	var ve: float = maxf(isp_s, 180.0) * 9.80665
+	var m_dot: float = thrust_kn / ve # metric tonnes / second (kN / (m/s) = Mg/s)
+	if m_dot <= 1e-6:
+		return dv / (thrust_kn / total_mass_t)
+	var frac: float = 1.0 - exp(-dv / ve)
+	return (total_mass_t * frac) / m_dot
 
 
 ## Samples 3D points along the Keplerian orbit curve relative to the parent body center.

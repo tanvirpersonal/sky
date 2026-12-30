@@ -20,13 +20,18 @@ var cam_dist: float = 160.0
 
 var body_nodes: Dictionary = {} # id -> Node3D
 var _lit_mats: Dictionary = {}  # id -> materials that need the sun direction
+var _ring_mats: Dictionary = {} # id -> { mat, base_r, globe }
 var _auroras: Dictionary = {}
+var _belt_nodes: Array[Node3D] = []
 var ship_marker: MeshInstance3D
 var target_ring: MeshInstance3D
 var ship_orbit_line: MeshInstance3D
+var maneuver_orbit_line: MeshInstance3D
+var maneuver_marker: MeshInstance3D
 var ap_marker: MeshInstance3D
 var pe_marker: MeshInstance3D
 var _orbit_im: ImmediateMesh
+var _maneuver_im: ImmediateMesh
 
 
 func setup(solar_system: SolarSystem) -> void:
@@ -82,6 +87,14 @@ func setup(solar_system: SolarSystem) -> void:
 					1440 if b.parent_id == "solis" else 128)
 			body_nodes[b.parent_id].add_child(orbit_ring)
 
+	# Build system-wide protoplanetary debris belts (Inner Rocky Asteroid Belt & Cold Outer Ice Ring!)
+	if body_nodes.has("solis"):
+		var sol_node: Node3D = body_nodes["solis"]
+		for belt in solar.belts:
+			var bn := _make_system_belt(belt)
+			sol_node.add_child(bn)
+			_belt_nodes.append(bn)
+
 	# Rocket Marker (bright pulsing cyan octahedron/sphere)
 	ship_marker = MeshInstance3D.new()
 	var shm := SphereMesh.new()
@@ -109,6 +122,20 @@ func setup(solar_system: SolarSystem) -> void:
 	lmat.no_depth_test = true
 	ship_orbit_line.material_override = lmat
 	add_child(ship_orbit_line)
+
+	# Predicted Post-Burn Maneuver Trajectory Line (Amber-Gold!)
+	maneuver_orbit_line = MeshInstance3D.new()
+	_maneuver_im = ImmediateMesh.new()
+	maneuver_orbit_line.mesh = _maneuver_im
+	var mmat := StandardMaterial3D.new()
+	mmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mmat.albedo_color = Color(1.0, 0.78, 0.22)
+	mmat.no_depth_test = true
+	maneuver_orbit_line.material_override = mmat
+	add_child(maneuver_orbit_line)
+
+	maneuver_marker = _make_marker_dot("NODE", Color(1.0, 0.80, 0.20))
+	add_child(maneuver_marker)
 
 	# AP & PE Markers
 	ap_marker = _make_marker_dot("AP", Color(0.35, 0.85, 1.0))
@@ -228,7 +255,74 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 		halo.material_override = glow
 		globe.add_child(halo)
 		_lit_mats[b.id].append(glow)
+
+	# Add 3D Roche-limit planetary ring system scaled to globe radius!
+	if b.has_ring:
+		var r_pair := PlanetRenderer.make_planetary_ring(b, r)
+		var ring_mi: MeshInstance3D = r_pair[0]
+		var ring_mat: ShaderMaterial = r_pair[1]
+		globe.add_child(ring_mi)
+		_ring_mats[b.id] = {"mat": ring_mat, "base_r": r, "globe": globe}
 	return globe
+
+
+## Builds a shimmering annular belt disk + orbiting MultiMesh rocky/icy asteroid specks for Map View!
+func _make_system_belt(belt: Dictionary) -> Node3D:
+	var holder := Node3D.new()
+	holder.name = "Belt_" + str(belt.get("kind", "belt"))
+	var r_in: float = float(belt.get("inner_m", 1.0e8)) * MAP_SCALE
+	var r_out: float = float(belt.get("outer_m", 1.5e8)) * MAP_SCALE
+	var col: Color = belt.get("color", Color(0.68, 0.56, 0.44))
+	var scol: Color = belt.get("speck_color", Color(0.95, 0.86, 0.74))
+
+	var disk := MeshInstance3D.new()
+	disk.mesh = PlanetRenderer.build_annulus_mesh(r_in, r_out, 192)
+	var mat := ShaderMaterial.new()
+	mat.shader = load("res://assets/shaders/system_belt.gdshader")
+	mat.set_shader_parameter("inner_radius", r_in)
+	mat.set_shader_parameter("outer_radius", r_out)
+	mat.set_shader_parameter("belt_color", col)
+	mat.set_shader_parameter("speck_color", scol)
+	mat.set_shader_parameter("opacity", float(belt.get("opacity", 0.30)))
+	mat.set_shader_parameter("seed_val", float(belt.get("seed", 11.0)))
+	mat.render_priority = -1
+	disk.material_override = mat
+	disk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holder.add_child(disk)
+
+	# 360 deterministic orbiting asteroid / icy comet chunks scattered through the belt band!
+	var mm_inst := MultiMeshInstance3D.new()
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.use_colors = true
+	var rock := SphereMesh.new()
+	rock.radius = 1.0
+	rock.height = 1.6
+	rock.radial_segments = 6
+	rock.rings = 3
+	mm.mesh = rock
+	mm.instance_count = 360
+	var rng := RandomNumberGenerator.new()
+	rng.seed = int(float(belt.get("seed", 11.0)) * 1000.0)
+	var span := maxf(r_out - r_in, 1000.0)
+	var dot_size := clampf(span * 0.012, 120.0, 2600.0)
+	for i in 360:
+		var u := (rng.randf() + rng.randf()) * 0.5 # bell-shaped concentration near belt core
+		var rad := lerpf(r_in, r_out, u)
+		var ang := rng.randf() * TAU
+		var y_off := (rng.randf() - 0.5) * span * 0.08
+		var sc := dot_size * rng.randf_range(0.45, 1.55)
+		var b_mat := Basis.from_euler(Vector3(rng.randf() * TAU, rng.randf() * TAU, rng.randf() * TAU)).scaled(Vector3(sc, sc * 0.72, sc * 1.15))
+		mm.set_instance_transform(i, Transform3D(b_mat, Vector3(cos(ang) * rad, y_off, -sin(ang) * rad)))
+		mm.set_instance_color(i, col.lerp(scol, rng.randf_range(0.25, 0.95)))
+	mm_inst.multimesh = mm
+	var rmat := StandardMaterial3D.new()
+	rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rmat.vertex_color_use_as_albedo = true
+	mm_inst.material_override = rmat
+	mm_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	holder.add_child(mm_inst)
+	return holder
 
 
 func _make_marker_dot(tag: String, col: Color) -> MeshInstance3D:
@@ -327,7 +421,7 @@ func _declutter_labels(dominant: CelestialBody, target_body: CelestialBody) -> v
 
 
 func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
-		target_body: CelestialBody, orb: Dictionary) -> void:
+		target_body: CelestialBody, orb: Dictionary, maneuver_orb: Dictionary = {}, maneuver_rel_pos: Vector3 = Vector3.ZERO) -> void:
 	if not active:
 		return
 
@@ -350,6 +444,14 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 				m.set_shader_parameter("pole_turn", PlanetRenderer.pole_turn(b))
 			if _auroras.has(bid):
 				PlanetRenderer.aim_aurora(_auroras[bid], PlanetRenderer.pole_turn(b), to_sun.normalized())
+		if _ring_mats.has(bid):
+			var rd: Dictionary = _ring_mats[bid]
+			var rmat: ShaderMaterial = rd["mat"]
+			var gnode: Node3D = rd["globe"]
+			var to_sun_r := (OrbitalMath.to_vec3(solar.bodies["solis"].pos_d) - OrbitalMath.to_vec3(b.pos_d)).normalized()
+			rmat.set_shader_parameter("sun_dir", to_sun_r)
+			rmat.set_shader_parameter("planet_center", node.position)
+			rmat.set_shader_parameter("planet_radius", float(rd["base_r"]) * gnode.scale.x)
 
 	_declutter_labels(dominant, target_body)
 
@@ -375,6 +477,26 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 		for pt in pts:
 			_orbit_im.surface_add_vertex(dom_pos + pt * MAP_SCALE)
 		_orbit_im.surface_end()
+
+	# Redraw Predicted Post-Burn Maneuver Trajectory (amber-gold) if maneuver plan is active!
+	_maneuver_im.clear_surfaces()
+	if maneuver_orb.get("valid", false):
+		var mpts := OrbitalMath.sample_orbit_points(maneuver_orb, dominant.soi_radius, dominant.radius, 96)
+		if mpts.size() >= 2:
+			_maneuver_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+			for pt in mpts:
+				_maneuver_im.surface_add_vertex(dom_pos + pt * MAP_SCALE)
+			_maneuver_im.surface_end()
+		if maneuver_rel_pos.length() > 1.0:
+			var nm_sc: float = clampf(cam_dist * 0.008, 0.55, 6.5)
+			maneuver_marker.visible = true
+			maneuver_marker.position = dom_pos + maneuver_rel_pos * MAP_SCALE
+			maneuver_marker.scale = Vector3(nm_sc, nm_sc, nm_sc)
+			(maneuver_marker.get_child(0) as Node3D).scale = Vector3.ONE / nm_sc
+		else:
+			maneuver_marker.visible = false
+	else:
+		maneuver_marker.visible = false
 
 	if orb.get("valid", false) and cam_dist < 3000.0:
 		var msc: float = clampf(cam_dist * 0.007, 0.5, 6.0)

@@ -10,8 +10,10 @@ var ship_basis: Basis = Basis.IDENTITY
 var radial_up: Vector3 = Vector3.UP
 var prograde_dir: Vector3 = Vector3.ZERO
 var target_dir: Vector3 = Vector3.ZERO
+var maneuver_dir: Vector3 = Vector3.ZERO
 var show_prograde: bool = false
 var show_target: bool = false
+var show_maneuver: bool = false
 var heading_deg: float = 0.0
 var pitch_deg: float = 90.0
 var _drawn: Array = []
@@ -53,13 +55,15 @@ func _fit() -> void:
 	_ball.position = (size - _ball.size) * 0.5
 
 
-func update_navball(basis_world: Basis, up_world: Vector3, pro_world: Vector3, tgt_world: Vector3) -> void:
+func update_navball(basis_world: Basis, up_world: Vector3, pro_world: Vector3, tgt_world: Vector3, man_world: Vector3 = Vector3.ZERO) -> void:
 	ship_basis = basis_world
 	radial_up = up_world.normalized()
 	show_prograde = pro_world.length() > 0.01
 	prograde_dir = pro_world.normalized() if show_prograde else Vector3.ZERO
 	show_target = tgt_world.length() > 0.01
 	target_dir = tgt_world.normalized() if show_target else Vector3.ZERO
+	show_maneuver = man_world.length() > 0.01
+	maneuver_dir = man_world.normalized() if show_maneuver else Vector3.ZERO
 
 	# Pitch angle relative to local horizon (-90 straight down .. +90 straight up)
 	var sin_p: float = clampf(ship_basis.y.dot(radial_up), -1.0, 1.0)
@@ -75,7 +79,7 @@ func update_navball(basis_world: Basis, up_world: Vector3, pro_world: Vector3, t
 	if nose_h.length() > 0.05:
 		nose_h = nose_h.normalized()
 		heading_deg = fposmod(rad_to_deg(atan2(nose_h.dot(east), nose_h.dot(north))), 360.0)
-	var now := [ship_basis, radial_up, prograde_dir, target_dir]
+	var now := [ship_basis, radial_up, prograde_dir, target_dir, maneuver_dir]
 	if now != _drawn:
 		_drawn = now
 		_mat.set_shader_parameter("ship", ship_basis)
@@ -120,6 +124,11 @@ func _draw_marks() -> void:
 		var tgt = _spot(target_dir)
 		if tgt != null:
 			_ring(tgt, k, Color(1.0, 0.4, 0.92), [45, 135, 225, 315], true)
+	if show_maneuver:
+		var man = _spot(maneuver_dir)
+		if man != null:
+			_ring(man, k * 1.08, Color(0.28, 0.72, 1.0), [-90, -30, 30, 90, 150, 210], true)
+			_marks.draw_arc(man, 11.5 * k, 0.0, TAU, 24, Color(1.0, 0.80, 0.22), 2.2 * k, true)
 	# the fixed nose sight
 	var c := size * 0.5
 	var gold := Color(1.0, 0.78, 0.25)

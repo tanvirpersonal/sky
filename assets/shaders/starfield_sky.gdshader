@@ -9,6 +9,9 @@ uniform float atmo_blend = 1.0; // 1.0 = sea level atmosphere, 0.0 = deep space
 uniform sampler2D space_map : source_color, filter_linear, repeat_enable;
 uniform bool has_space_map = false;
 uniform float space_dim = 1.0; // below 1.0 on the map, so orbit lines stay readable
+// each star system sees the galaxy from its own angle (set when arriving through a wormhole)
+uniform mat3 space_turn = mat3(1.0);
+uniform vec3 space_tint : source_color = vec3(1.0);
 
 float hash31(vec3 p) {
 	p = fract(p * vec3(443.8975, 397.2973, 491.1871));
@@ -48,6 +51,7 @@ vec3 stars(vec3 dir, float cells, float chance, float power, float px, float siz
 
 void sky() {
 	vec3 dir = normalize(EYEDIR);
+	vec3 sdir_sky = space_turn * dir; // where the stars and the galaxy are looked up
 	vec3 up = normalize(planet_up);
 	vec3 sdir = normalize(sun_dir);
 	float px = max(length(fwidth(dir)) * 0.7, 0.0002); // size of one pixel as an angle
@@ -56,23 +60,24 @@ void sky() {
 	float galaxy = 0.0;
 	bool starry = false; // a very large picture carries its own faint stars
 	if (has_space_map) {
-		vec2 at = vec2(atan(dir.x, -dir.z) / TAU + 0.5, acos(clamp(dir.y, -1.0, 1.0)) / PI);
+		vec2 at = vec2(atan(sdir_sky.x, -sdir_sky.z) / TAU + 0.5, acos(clamp(sdir_sky.y, -1.0, 1.0)) / PI);
 		ivec2 size = textureSize(space_map, 0);
 		starry = size.x > 6000;
 		// four taps inside one screen pixel, so the picture's small stars do not shimmer
 		vec2 spread = vec2(px / TAU, px / PI) * 0.3;
 		space_col = (texture(space_map, at + spread).rgb + texture(space_map, at - spread).rgb
 				+ texture(space_map, at + vec2(spread.x, -spread.y)).rgb + texture(space_map, at + vec2(-spread.x, spread.y)).rgb) * 0.25;
+		space_col *= space_tint;
 		galaxy = dot(space_col, vec3(0.33));
 	}
 	float crowd = 1.0 + galaxy * 7.0; // many more faint stars inside the band
 	vec3 points = vec3(0.0);
 	if (!starry) {
-		points = stars(dir, 230.0, 0.035, 3.0, px, 0.62, crowd) * 0.45
-				+ stars(dir, 95.0, 0.060, 4.0, px, 0.85, crowd) * 0.80;
+		points = stars(sdir_sky, 230.0, 0.035, 3.0, px, 0.62, crowd) * 0.45
+				+ stars(sdir_sky, 95.0, 0.060, 4.0, px, 0.85, crowd) * 0.80;
 	}
-	points += stars(dir, 34.0, 0.055, 3.0, px, 1.20, 1.0) * 1.35
-			+ stars(dir, 9.0, 0.10, 2.2, px, 1.30, 1.0) * 1.9;
+	points += stars(sdir_sky, 34.0, 0.055, 3.0, px, 1.20, 1.0) * 1.35
+			+ stars(sdir_sky, 9.0, 0.10, 2.2, px, 1.30, 1.0) * 1.9;
 	// deep velvety black space (keeps milkyway rich and subtle so planets & plumes pop!)
 	space_col *= 0.38;
 	// dust in front of the galaxy hides stars too

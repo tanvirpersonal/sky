@@ -14,7 +14,7 @@ signal vessel_crashed(body: CelestialBody, impact_speed: float)
 signal status_message(msg: String)
 
 enum VesselState { LANDED, FLYING, CRASHED }
-enum SASMode { OFF, STAB, PROGRADE, RETROGRADE, RADIAL_OUT, TARGET, AUTO_LAND }
+enum SASMode { OFF, STAB, PROGRADE, RETROGRADE, RADIAL_OUT, TARGET, AUTO_LAND, MANEUVER }
 
 # 64-bit universal position & velocity in Solar System coordinates
 var pos_d: PackedFloat64Array = OrbitalMath.v64(0.0, 0.0, 0.0)
@@ -61,6 +61,19 @@ var current_mach: float = 0.0
 var current_dyn_pressure_kpa: float = 0.0
 var current_skin_temp_k: float = 288.0
 var max_skin_temp_k: float = 2200.0
+var active_isp_vac: float = 310.0
+
+# Electric Charge (EC) & Solar Flux / Eclipse system
+var electric_charge: float = 200.0
+var max_electric_charge: float = 200.0
+var net_ec_rate: float = 0.0
+var in_eclipse: bool = false
+
+# Heat Shield Ablator thermal protection
+var ablator_remaining: float = 0.0
+var max_ablator: float = 0.0
+var heat_shield_aligned: bool = false
+
 var has_landing_legs: bool = false
 var has_parachutes: bool = false
 var has_solar_panels: bool = false
@@ -74,7 +87,7 @@ var detached_debris: Array[Dictionary] = [] # { node, pos_d, vel_d, ang_vel, age
 
 var vessel_root: Node3D
 var reentry_glow_mesh: MeshInstance3D
-var reentry_mat: StandardMaterial3D
+var reentry_mat: ShaderMaterial
 var _model_cache: Dictionary = {}
 var _bottom_y_no_legs: float = -1.0
 var _bottom_y_with_legs: float = -1.0
@@ -246,24 +259,24 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 		var p1 := Vector3(float(ea[0]), float(ea[1]), float(ea[2]))
 		vessel_root.add_child(PartCatalog.build_compound_link_mesh(p0, p1, lk.get("kind", "strut") == "fuel"))
 
-	# Reentry heating shell around top nose
+	# Reentry bow-shock plasma & Mach vapor shader shell (dynamically aligns to airflow!)
 	reentry_glow_mesh = MeshInstance3D.new()
-	var rm := SphereMesh.new()
-	rm.radius = 1.15
-	rm.height = 2.6
-	rm.radial_segments = 18
-	rm.rings = 10
+	var rm := CylinderMesh.new()
+	rm.top_radius = 0.28
+	rm.bottom_radius = 2.05
+	rm.height = 4.4
+	rm.radial_segments = 28
+	rm.rings = 8
 	reentry_glow_mesh.mesh = rm
-	reentry_mat = StandardMaterial3D.new()
-	reentry_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	reentry_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	reentry_mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-	reentry_mat.albedo_color = Color(1.0, 0.38, 0.08, 0.0)
+	reentry_mat = ShaderMaterial.new()
+	reentry_mat.shader = load("res://assets/shaders/reentry_plasma.gdshader")
 	reentry_glow_mesh.material_override = reentry_mat
+	reentry_glow_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	reentry_glow_mesh.visible = false
 	vessel_root.add_child(reentry_glow_mesh)
 
 	_recompute_mass_and_bounds(true)
+	_init_resource_pools()
 
 
 func _instantiate_glb(path: String) -> Node3D:
@@ -597,7 +610,7 @@ func set_manual_control(pitch: float, yaw: float, roll: float) -> void:
 
 ## Main physics step called from FlightController (supports 1x physics & high-speed orbital Time Warp!).
 func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_burn_dir: Vector3,
-		origin_d: PackedFloat64Array, fx_parent: Node3D) -> void:
+		origin_d: PackedFloat64Array, fx_parent: Node3D, maneuver_burn_dir: Vector3 = Vector3.ZERO, sun_pos_d: PackedFloat64Array = PackedFloat64Array()) -> void:
 	if state == VesselState.CRASHED:
 		SoundManager.stop_engine()
 		return
@@ -740,6 +753,22 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 
 	active_thrust_kn = thrust_kn
 	max_available_thrust_kn = max_thrust_kn
+	if active_isp_den > 0.001:
+		active_isp_vac = active_isp_num / active_isp_den
+	else:
+		# Estimate active-stage vacuum Isp even while throttled down (for Maneuver Burn Computer!)
+		var est_num: float = 0.0
+		var est_den: float = 0.0
+		for p in live_parts:
+			if not p["decoupled"] and p["active"]:
+				var role_e: String = p["def"].get("part_role", "")
+				if role_e == "liquid_engine" or role_e == "srb":
+					var f_e: float = float(p["def"].get("thrust_kn", 0.0)) * float(p.get("thrust_limit", 1.0))
+					var i_e: float = maxf(float(p["def"].get("isp_vac", 310.0)), 120.0)
+					est_num += f_e
+					est_den += f_e / i_e
+		if est_den > 0.001:
+			active_isp_vac = est_num / est_den
 	_recompute_mass_and_bounds(false)
 
 	# Compute remaining live Delta-V estimate
@@ -791,17 +820,18 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	current_mach = (speed / 340.0) if current_atmo_density > 0.0002 else 0.0
 	current_dyn_pressure_kpa = 0.5 * current_atmo_density * speed * speed * 0.001
 
-	# Skin temperature integration (ambient 288K -> convective shock heating -> radiative cooling)
+	# Skin temperature integration with real Heat Shield Ablator & Retrograde alignment check!
 	var has_hs: bool = false
 	for p in live_parts:
 		if not p["decoupled"] and p["def"].get("part_role", "") == "heat_shield":
 			has_hs = true
 			break
-	max_skin_temp_k = 3200.0 if has_hs else 2200.0
+	max_skin_temp_k = 3200.0 if has_hs else 2100.0
 	var ambient_k: float = lerpf(4.0, 288.0, clampf(current_atmo_density / 1.225, 0.0, 1.0))
 	var shock_k: float = ambient_k
 	var aero_fx_strength: float = 0.0
 	var thermal_blend: float = 0.0
+	heat_shield_aligned = false
 
 	if current_atmo_density > 0.0001 and speed > 0.1:
 		var eff_cd: float = maxf(drag_sum, 0.25)
@@ -815,12 +845,21 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		var max_drag_accel: float = speed / maxf(dt, 0.005) * 0.85
 		drag_accel = -rel_vel.normalized() * minf(drag_force_kn / total_mass, max_drag_accel)
 
-		# KSP-inspired shock temperature & dual-regime Aero FX (white Mach condensation -> orange plasma at Mach 2.5..3.75)
-		shock_k = ambient_k + 21.0 * pow(speed, 0.75) * pow(clampf(current_atmo_density, 0.0, 2.0), 0.42)
-		thermal_blend = clampf((current_mach - 2.5) / 1.25, 0.0, 1.0)
+		# Convective shock temperature & dual-regime Aero FX (white Mach cone -> orange bow-shock plasma)
+		var raw_shock_k: float = ambient_k + 22.0 * pow(speed, 0.78) * pow(clampf(current_atmo_density, 0.0, 2.0), 0.44)
+		var vel_dot_nose: float = ship_basis.y.dot(rel_vel / speed)
+		heat_shield_aligned = has_hs and ablator_remaining > 0.05 and vel_dot_nose < -0.45
+		if heat_shield_aligned and raw_shock_k > 650.0:
+			var heat_flux: float = (raw_shock_k - 650.0) * 0.0045
+			ablator_remaining = maxf(0.0, ablator_remaining - heat_flux * dt)
+			shock_k = ambient_k + (raw_shock_k - ambient_k) * 0.24
+		else:
+			shock_k = raw_shock_k
+
+		thermal_blend = clampf((current_mach - 2.4) / 1.35, 0.0, 1.0)
 		var mach_cond: float = clampf((current_mach - 0.85) * 1.4, 0.0, 1.0) * smoothstep(0.08, 0.28, current_atmo_density)
-		var plasma_str: float = clampf((current_mach - 2.2) * 0.55, 0.0, 1.0) * smoothstep(0.0015, 0.12, current_atmo_density)
-		aero_fx_strength = clampf(maxf(mach_cond * 0.55, plasma_str), 0.0, 1.0)
+		var plasma_str: float = clampf((current_mach - 2.1) * 0.55, 0.0, 1.0) * smoothstep(0.0015, 0.10, current_atmo_density)
+		aero_fx_strength = clampf(maxf(mach_cond * 0.60, plasma_str), 0.0, 1.0)
 		reentry_heat = clampf(plasma_str, 0.0, 1.0)
 
 	var conv_rate: float = clampf(0.18 + current_atmo_density * 1.6, 0.08, 2.2)
@@ -829,9 +868,17 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	if reentry_glow_mesh != null:
 		reentry_glow_mesh.visible = aero_fx_strength > 0.04
 		if reentry_glow_mesh.visible:
-			var fx_col := Color(0.86, 0.94, 1.0).lerp(Color(1.0, 0.38, 0.06), thermal_blend)
-			fx_col.a = aero_fx_strength * lerpf(0.36, 0.68, thermal_blend)
-			reentry_mat.albedo_color = fx_col
+			reentry_mat.set_shader_parameter("intensity", aero_fx_strength)
+			reentry_mat.set_shader_parameter("thermal_blend", thermal_blend)
+			reentry_mat.set_shader_parameter("time_s", Time.get_ticks_msec() * 0.001)
+			if speed > 5.0:
+				var local_air: Vector3 = (ship_basis.inverse() * (rel_vel / speed)).normalized()
+				reentry_glow_mesh.basis = _align_basis_up(Basis.IDENTITY, local_air)
+				var lead_y: float = (_bottom_y_no_legs + 0.6) if local_air.y < -0.2 else (absf(_bottom_y_no_legs) * 0.8)
+				reentry_glow_mesh.position = local_air * clampf(absf(lead_y) * 0.5, 0.4, 2.8)
+
+	# Step Electric Charge (Solar 1/r^2 flux + Planet Eclipse shadow + Engine Alternator + SAS draw)
+	_step_electric_charge(dt, dominant_body, sun_pos_d)
 
 	var total_accel: Vector3 = gravity_vec + thrust_accel + drag_accel
 	current_g_force = (thrust_accel + drag_accel).length() / 9.81
@@ -841,7 +888,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	pos_d = OrbitalMath.add64(pos_d, OrbitalMath.scale64(vel_d, dt))
 
 	# --- ATTITUDE TORQUE, AERODYNAMIC STABILITY & SAS ---
-	_step_attitude(dt, ctrl_torque, aero_stab, radial_up, rel_vel, target_burn_dir)
+	_step_attitude(dt, ctrl_torque, aero_stab, radial_up, rel_vel, target_burn_dir, maneuver_burn_dir)
 
 	# --- PLANETARY SURFACE TOUCHDOWN / CRASH CHECK ---
 	var new_rel := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, dominant_body.pos_d))
@@ -929,7 +976,7 @@ func _compute_autoland_throttle(body: CelestialBody, radial_up: Vector3, rel_vel
 
 
 func _step_attitude(dt: float, ctrl_torque: float, aero_stab: float,
-		radial_up: Vector3, rel_vel: Vector3, target_burn_dir: Vector3) -> void:
+		radial_up: Vector3, rel_vel: Vector3, target_burn_dir: Vector3, maneuver_burn_dir: Vector3 = Vector3.ZERO) -> void:
 	var eff_torque: float = (ctrl_torque + (18.0 if active_thrust_kn > 1.0 else 0.0)) / maxf(total_mass * 2.4, 2.0)
 	eff_torque = clampf(eff_torque, 1.2, 6.5)
 
@@ -967,6 +1014,9 @@ func _step_attitude(dt: float, ctrl_torque: float, aero_stab: float,
 			SASMode.TARGET:
 				if target_burn_dir.length() > 0.1:
 					desired_dir = target_burn_dir.normalized()
+			SASMode.MANEUVER:
+				if maneuver_burn_dir.length() > 0.1:
+					desired_dir = maneuver_burn_dir.normalized()
 			SASMode.AUTO_LAND:
 				var v_rad: float = rel_vel.dot(radial_up)
 				var v_horiz := rel_vel - radial_up * v_rad
@@ -1017,6 +1067,65 @@ func _align_basis_up(b: Basis, target_up: Vector3) -> Basis:
 	new_x = new_x.normalized()
 	var new_z := new_x.cross(new_y).normalized()
 	return Basis(new_x, new_y, new_z).orthonormalized()
+
+
+func _init_resource_pools() -> void:
+	max_electric_charge = 150.0
+	max_ablator = 0.0
+	for p in live_parts:
+		if p["decoupled"]:
+			continue
+		var role: String = p["def"].get("part_role", "")
+		if role == "command":
+			max_electric_charge += 120.0
+		elif role == "battery" or role == "utility":
+			max_electric_charge += 250.0
+		elif role == "heat_shield":
+			max_ablator += 200.0
+	electric_charge = max_electric_charge
+	ablator_remaining = max_ablator
+
+
+func _step_electric_charge(dt: float, dominant_body: CelestialBody, sun_pos_d: PackedFloat64Array) -> void:
+	var gen: float = 0.0
+	var drain: float = 0.06 # Baseline avionics draw
+	if sas_enabled and state == VesselState.FLYING:
+		drain += 0.28 + ang_vel.length() * 0.35
+
+	# Engine alternator charges batteries while liquid engines fire!
+	if active_thrust_kn > 5.0:
+		gen += clampf(active_thrust_kn * 0.03, 0.8, 12.0)
+
+	# Solar panel inverse-square flux with real planetary eclipse check!
+	in_eclipse = false
+	if solar_deployed and solar_anim > 0.5:
+		var solar_count: int = 0
+		for p in live_parts:
+			if not p["decoupled"] and p["def"].get("part_role", "") == "solar":
+				solar_count += 1
+		if solar_count > 0:
+			var sun_d := sun_pos_d if sun_pos_d.size() == 3 else OrbitalMath.v64(0.0, 0.0, 0.0)
+			var to_sun := OrbitalMath.to_vec3(OrbitalMath.sub64(sun_d, pos_d))
+			var sun_dist := maxf(to_sun.length(), 1.0e6)
+			var sun_dir := to_sun / sun_dist
+			if dominant_body != null and not dominant_body.is_star:
+				var rel_body := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, dominant_body.pos_d))
+				var proj := rel_body.dot(sun_dir)
+				if proj < 0.0:
+					var perp_sq := maxf(rel_body.length_squared() - proj * proj, 0.0)
+					if perp_sq < dominant_body.radius * dominant_body.radius * 0.98:
+						in_eclipse = true
+			if not in_eclipse:
+				# Inverse-square solar flux normalized to Terra orbit (~2.72e8 m)
+				var ref_au := 22660.0 * 12000.0
+				var flux := clampf(pow(ref_au / sun_dist, 2.0), 0.08, 6.0)
+				gen += float(solar_count) * 4.5 * flux
+
+	net_ec_rate = gen - drain
+	electric_charge = clampf(electric_charge + net_ec_rate * minf(dt, 1.5), 0.0, max_electric_charge)
+	if electric_charge <= 0.01 and sas_enabled:
+		sas_enabled = false
+		emit_signal("status_message", "Electric Charge depleted! Deploy Solar Arrays [U] or fire engines.")
 
 
 func _animate_instruments(dt: float) -> void:

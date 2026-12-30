@@ -50,6 +50,24 @@ var leaf_hue: float = 0.28
 var is_gas := false # no ground to stand on
 var painted_map: Texture2D # made by the planet texture engine for worlds with no hand-made picture
 
+# Solar-system formation metadata & Roche-limit planetary ring system
+var formation_zone: String = "" # "inner_rocky", "habitable", "gas_giant", "ice_giant", "cold_outer", "moon"
+var equilibrium_temp_k: float = 288.0
+var bulk_density_gcc: float = 5.5
+var tidally_locked: bool = false
+
+var has_ring: bool = false
+var ring_inner_ratio: float = 1.38
+var ring_outer_ratio: float = 2.35
+var ring_tilt_deg: float = 18.0
+var ring_roll_deg: float = 0.0
+var ring_color_inner: Color = Color(0.76, 0.70, 0.58)
+var ring_color_outer: Color = Color(0.88, 0.84, 0.76)
+var ring_opacity: float = 0.82
+var ring_gap_pos: float = 0.62
+var ring_gap_width: float = 0.075
+var ring_seed: float = 17.0
+
 # Live 64-bit universal position & velocity [x, y, z]
 var pos_d: PackedFloat64Array = PackedFloat64Array([0.0, 0.0, 0.0])
 var vel_d: PackedFloat64Array = PackedFloat64Array([0.0, 0.0, 0.0])

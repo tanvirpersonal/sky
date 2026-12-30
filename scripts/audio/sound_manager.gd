@@ -36,6 +36,7 @@ func _load_streams() -> void:
 		"click":       "res://assets/audio/ui_click.wav",
 		"explosion":   "res://assets/audio/explosion.wav",
 		"landed":      "res://assets/audio/mission_fanfare.wav",
+		"wormhole":    "res://assets/audio/wormhole_transit.wav",
 	}
 	for key in files:
 		var path: String = files[key]

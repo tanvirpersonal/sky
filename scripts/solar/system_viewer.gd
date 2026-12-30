@@ -147,7 +147,29 @@ func show_system(s: int) -> void:
 		var in_zone: bool = p.a_au >= sys.zone.hab_in and p.a_au <= sys.zone.hab_out
 		_ring(orbit, Color(0.2, 0.9, 0.4) if in_zone else Color(0.3, 0.45, 0.65))
 		var n := _ball(root, p.radius_m * SCALE, _planet_material(p.kind, i))
-		_label(n, p.kind.replace("_", " "), p.radius_m * SCALE * 1.6)
+		var tag: String = p.kind.replace("_", " ")
+		var ring_d: Dictionary = p.get("ring", {})
+		if not ring_d.is_empty():
+			tag = "ringed " + tag
+			var r_in: float = p.radius_m * SCALE * float(ring_d.inner_ratio)
+			var r_out: float = p.radius_m * SCALE * float(ring_d.outer_ratio)
+			var rmi := MeshInstance3D.new()
+			rmi.mesh = PlanetRenderer.build_annulus_mesh(r_in, r_out, 96)
+			var rmat := ShaderMaterial.new()
+			rmat.shader = load("res://assets/shaders/planetary_ring.gdshader")
+			rmat.set_shader_parameter("planet_radius", p.radius_m * SCALE)
+			rmat.set_shader_parameter("inner_radius", r_in)
+			rmat.set_shader_parameter("outer_radius", r_out)
+			rmat.set_shader_parameter("color_inner", ring_d.color_inner)
+			rmat.set_shader_parameter("color_outer", ring_d.color_outer)
+			rmat.set_shader_parameter("ring_opacity", float(ring_d.opacity))
+			rmat.set_shader_parameter("gap_pos", float(ring_d.gap_pos))
+			rmat.set_shader_parameter("gap_width", float(ring_d.gap_width))
+			rmat.set_shader_parameter("seed_val", float(ring_d.seed))
+			rmi.material_override = rmat
+			rmi.rotation_degrees = Vector3(float(ring_d.tilt_deg), 0.0, float(ring_d.roll_deg))
+			n.add_child(rmi)
+		_label(n, tag, p.radius_m * SCALE * 1.6)
 		n.scale = Vector3.ONE * 1.8  # easier to see on the map
 		movers.append([n, orbit, 0.6 / pow(maxf(orbit, 1.0), 0.75), i * 2.4])
 		for k in p.moons.size():
@@ -156,10 +178,35 @@ func show_system(s: int) -> void:
 			gray.albedo_color = Color(0.65, 0.65, 0.68)
 			var mn := _ball(n, moon.radius_m * SCALE, gray)
 			movers.append([mn, moon.orbit_m * SCALE, 0.4 / (k + 1), k * 1.9])
-	dist = far * 1.9
+	# Draw protoplanetary debris belts (Inner Rocky Asteroid Belt & Cold Outer Ice Ring)!
+	var belts: Array = sys.get("belts", [])
+	for b in belts:
+		var r_in: float = Gen.GAME_AU * sqrt(float(b.inner_au)) * SCALE
+		var r_out: float = Gen.GAME_AU * sqrt(float(b.outer_au)) * SCALE
+		if str(b.kind) == "cold_ring":
+			r_in = maxf(r_in, far * 1.15)
+			r_out = maxf(r_out, r_in * 1.38)
+		far = maxf(far, r_out)
+		var b_mi := MeshInstance3D.new()
+		b_mi.mesh = PlanetRenderer.build_annulus_mesh(r_in, r_out, 160)
+		var b_mat := ShaderMaterial.new()
+		b_mat.shader = load("res://assets/shaders/system_belt.gdshader")
+		b_mat.set_shader_parameter("inner_radius", r_in)
+		b_mat.set_shader_parameter("outer_radius", r_out)
+		b_mat.set_shader_parameter("belt_color", b.color)
+		b_mat.set_shader_parameter("speck_color", b.speck_color)
+		b_mat.set_shader_parameter("opacity", float(b.opacity) * 1.35)
+		b_mat.set_shader_parameter("seed_val", float(b.seed))
+		b_mi.material_override = b_mat
+		root.add_child(b_mi)
+
+	dist = far * 1.85
 	var names: Array = sys.stars.map(func(x): return x.type.replace("_", " "))
-	info.text = "System %d\nStar: %s%s\nPlanets: %d    (green orbit = habitable zone)" % [seed_now,
-		" + ".join(names), "  (" + sys.binary + " binary)" if sys.binary else "", sys.planets.size()]
+	var belt_names: Array = belts.map(func(x): return str(x.name))
+	info.text = "System %d  ([Fe/H] %+.2f | Snow %.2f AU | CO %.1f AU)\nStar: %s%s\nPlanets: %d | Belts: %s   (green = habitable zone)" % [
+		seed_now, float(sys.get("metallicity_feh", 0.0)), sys.zone.snow, float(sys.zone.get("co_line", 0.0)),
+		" + ".join(names), "  (" + sys.binary + " binary)" if sys.binary else "",
+		sys.planets.size(), ", ".join(belt_names) if not belt_names.is_empty() else "none"]
 
 func _process(dt: float) -> void:
 	t += dt

@@ -16,6 +16,8 @@ const GasGiant := preload("res://scripts/hyper/gas_giant.gd")
 # world circles it 22,660 radii out. Planet sizes themselves are unchanged.
 var bodies: Dictionary = {} # id -> CelestialBody
 var body_order: Array[String] = []
+var belts: Array[Dictionary] = [] # System-wide debris rings: { kind, name, inner_m, outer_m, color, speck_color, opacity, seed }
+var system_meta: Dictionary = {}  # Formation metadata: metallicity_feh, snow_m, co_m, binary, etc.
 var sim_time: float = 0.0
 
 
@@ -27,6 +29,13 @@ func _init() -> void:
 func _build_system() -> void:
 	bodies.clear()
 	body_order.clear()
+	belts.clear()
+	system_meta = {
+		"metallicity_feh": 0.04,
+		"snow_au": 2.7,
+		"co_au": 8.5,
+		"binary": "",
+	}
 
 	# 0. Solis — Central Star
 	var sol := CelestialBody.new()
@@ -164,7 +173,7 @@ func _build_system() -> void:
 	are.setup_noise()
 	_add(are)
 
-	# Jove — the gas giant, between the desert and the ice
+	# Jove — the ringed gas giant, just beyond the H2O snow line
 	var jov := CelestialBody.new()
 	jov.id = "jove"
 	jov.display_name = "Jove"
@@ -175,10 +184,25 @@ func _build_system() -> void:
 	var bands := RandomNumberGenerator.new()
 	bands.seed = 5150
 	GasGiant.make(jov, bands, 0)
+	jov.subtitle = "Ringed Gas Giant"
+	jov.formation_zone = "gas_giant"
+	jov.equilibrium_temp_k = 132.0
+	jov.bulk_density_gcc = 1.15
 	jov.radius = 90000.0
 	jov.gravity_surface = 7.85
 	jov.atmo_height = 18000.0
 	jov.atmo_scale_height = 3600.0
+	jov.has_ring = true
+	jov.ring_inner_ratio = 1.36
+	jov.ring_outer_ratio = 2.42
+	jov.ring_tilt_deg = 22.0
+	jov.ring_roll_deg = -10.0
+	jov.ring_color_inner = Color(0.76, 0.68, 0.54)
+	jov.ring_color_outer = Color(0.92, 0.86, 0.76)
+	jov.ring_opacity = 0.88
+	jov.ring_gap_pos = 0.62
+	jov.ring_gap_width = 0.075
+	jov.ring_seed = 42.0
 	jov.setup_noise()
 	_add(jov)
 
@@ -279,6 +303,32 @@ func _build_system() -> void:
 			b.orbit_angular_speed = sqrt(p.mu / pow(b.orbit_radius, 3.0))
 			# sphere of influence from the two masses, as in patched conics
 			b.soi_radius = b.orbit_radius * pow(b.mu / p.mu, 0.4)
+
+	# Solis system protoplanetary debris belts:
+	#  1) Main Rocky Asteroid Belt between Ares (414M m) and Jove (600M m) at the H2O frost line
+	#  2) Cold Outer Ice Ring (Kuiper Ring) beyond Nehal (1.375B m)
+	belts = [
+		{
+			"kind": "rocky_belt",
+			"name": "Inner Asteroid Belt",
+			"inner_m": 465000000.0,
+			"outer_m": 538000000.0,
+			"color": Color(0.68, 0.56, 0.44),
+			"speck_color": Color(0.95, 0.84, 0.70),
+			"opacity": 0.30,
+			"seed": 11.0,
+		},
+		{
+			"kind": "cold_ring",
+			"name": "Cold Outer Ice Ring",
+			"inner_m": 1580000000.0,
+			"outer_m": 2180000000.0,
+			"color": Color(0.46, 0.74, 0.94),
+			"speck_color": Color(0.86, 0.97, 1.0),
+			"opacity": 0.32,
+			"seed": 29.0,
+		},
+	]
 
 
 func _add(b: CelestialBody) -> void:
