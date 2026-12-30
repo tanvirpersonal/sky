@@ -195,28 +195,39 @@ func get_surface_color(n: Vector3, h: float) -> Color:
 		grey += _noise.get_noise_3d(u_l.x * 40.0, u_l.y * 40.0, u_l.z * 40.0) * 0.06
 		return Color(grey, grey * 0.99, grey * 0.96)
 	if id == "terra":
-		var dot_pad: float = n.normalized().dot(LAUNCHPAD_NORMAL)
-		if dot_pad > 0.99975:
-			return Color(0.20, 0.34, 0.14) # mown grass around the launch pad
 		var u := n.normalized()
+		var dot_pad: float = u.dot(LAUNCHPAD_NORMAL)
+		var pad_lawn := smoothstep(0.99971, 0.99980, dot_pad)
+		var pad_beach := smoothstep(0.99964, 0.99973, dot_pad) * (1.0 - pad_lawn)
+		if pad_lawn > 0.99:
+			return Color(0.20, 0.34, 0.14) # mown grass around the launch pad
 		var latitude: float = absf(u.z) # the poles are on Z, so the launch site is on the equator
 		var patch: float = _noise.get_noise_3d(u.x * 9.0, u.y * 9.0, u.z * 9.0)
+		var base_col: Color
 		if latitude + patch * 0.12 > 0.86:
-			return Color(0.90, 0.93, 0.96) # polar ice
-		if has_ocean and h <= 0.6:
+			base_col = Color(0.90, 0.93, 0.96) # polar ice
+		elif has_ocean and h <= 0.6:
 			var depth: float = clampf(-(_noise.get_noise_3d(u.x, u.y, u.z) + 0.06) * 3.5, 0.0, 1.0)
-			return Color(0.10, 0.36, 0.52).lerp(Color(0.015, 0.07, 0.20), depth)
-		if h < 4.0:
-			return Color(0.70, 0.63, 0.44) # beach
-		var forest := Color(0.07, 0.20, 0.07)
-		var grass := Color(0.23, 0.36, 0.11)
-		var desert := Color(0.66, 0.50, 0.28)
-		var land := grass.lerp(forest, clampf(patch * 4.0, 0.0, 1.0))
-		var dry: float = clampf((_noise.get_noise_3d(u.x * 2.3 + 5.0, u.y * 2.3, u.z * 2.3) - 0.05) * 5.0, 0.0, 1.0)
-		land = land.lerp(desert, dry * (1.0 - clampf((latitude - 0.3) * 4.0, 0.0, 1.0)))
-		var rock: float = clampf((h - 70.0) / 70.0, 0.0, 1.0)
-		land = land.lerp(Color(0.34, 0.30, 0.26), rock)
-		return land.lerp(Color(0.93, 0.95, 0.97), clampf((h - 185.0) / 45.0, 0.0, 1.0))
+			var sea_c := Color(0.10, 0.36, 0.52).lerp(Color(0.015, 0.07, 0.20), depth)
+			# Smooth shallow coastal transition instead of hard vertex color jump at h=0.6
+			base_col = sea_c.lerp(Color(0.70, 0.63, 0.44), smoothstep(0.05, 0.6, h))
+		else:
+			var forest := Color(0.07, 0.20, 0.07)
+			var grass := Color(0.23, 0.36, 0.11)
+			var desert := Color(0.66, 0.50, 0.28)
+			var land := grass.lerp(forest, clampf(patch * 4.0, 0.0, 1.0))
+			var dry: float = clampf((_noise.get_noise_3d(u.x * 2.3 + 5.0, u.y * 2.3, u.z * 2.3) - 0.05) * 5.0, 0.0, 1.0)
+			land = land.lerp(desert, dry * (1.0 - clampf((latitude - 0.3) * 4.0, 0.0, 1.0)))
+			# Smooth beach -> inland grass blend across 0.6..6.5m (eliminates hard band at h=4.0!)
+			land = Color(0.70, 0.63, 0.44).lerp(land, smoothstep(2.2, 6.8, h + patch * 1.4))
+			var rock: float = clampf((h - 70.0) / 70.0, 0.0, 1.0)
+			land = land.lerp(Color(0.34, 0.30, 0.26), rock)
+			base_col = land.lerp(Color(0.93, 0.95, 0.97), clampf((h - 185.0) / 45.0, 0.0, 1.0))
+		if pad_beach > 0.001:
+			base_col = base_col.lerp(Color(0.70, 0.63, 0.44), pad_beach)
+		if pad_lawn > 0.001:
+			base_col = base_col.lerp(Color(0.20, 0.34, 0.14), pad_lawn)
+		return base_col
 	elif id == "nehal":
 		var v := n.normalized()
 		var patch2: float = _noise.get_noise_3d(v.x * 8.0, v.y * 8.0, v.z * 8.0)
@@ -258,9 +269,12 @@ func get_surface_material_weights(u: Vector3, h: float) -> Color:
 
 	if id == "terra":
 		var dot_pad := u.dot(LAUNCHPAD_NORMAL)
-		if dot_pad > 0.99975:
+		var pad_lawn_w := smoothstep(0.99971, 0.99980, dot_pad)
+		if pad_lawn_w > 0.99:
 			# Space Center plateau: manicured meadow grass + soft loam base
 			return Color(0.86, 0.14, 0.0, 0.0)
+		if pad_lawn_w > 0.001:
+			return Color(0.0, 0.12, 0.88, 0.0).lerp(Color(0.86, 0.14, 0.0, 0.0), pad_lawn_w)
 		if has_ocean and h <= 0.6:
 			# Coastal seabed transitions seamlessly into beach sand at the waterline
 			return Color(0.0, 0.12, 0.88, 0.0)

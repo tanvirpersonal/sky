@@ -200,7 +200,8 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 
 func _add_clouds() -> void:
 	var shell := SphereMesh.new()
-	shell.radius = body.radius + 420.0  # low, or the rim shows them hanging in space
+	# Place cloud deck cleanly above highest mountain peaks (prevents cloud/mountain depth clipping!)
+	shell.radius = body.radius + maxf(680.0, body.terrain_amp * 4.0)
 	shell.height = shell.radius * 2.0
 	shell.radial_segments = 96
 	shell.rings = 48

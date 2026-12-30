@@ -4,7 +4,8 @@ extends Node3D
 # horizon-occlusion split culling, and quality-preset subdivision budgets.
 # Chunks split as the camera comes close and merge as it leaves; only a small budget builds per frame.
 
-const BUILDS_PER_FRAME := 1
+const MAX_BUILDS_PER_FRAME := 3
+const BUILD_BUDGET_MS := 12.0
 const FACES := [
 	[Vector3.UP, Vector3.RIGHT, Vector3.BACK], [Vector3.DOWN, Vector3.RIGHT, Vector3.FORWARD],
 	[Vector3.RIGHT, Vector3.FORWARD, Vector3.UP], [Vector3.LEFT, Vector3.BACK, Vector3.UP],
@@ -28,6 +29,7 @@ class Chunk:
 	var from: Vector2      # corner on the cube face, -1..1
 	var span: float
 	var dir: Vector3       # unit direction of the middle
+	var mid_r: float       # exact surface radius at chunk middle (elevation-aware LOD!)
 	var size: float        # edge length in metres
 	var ang_rad: float     # angular half-extent (radians) for horizon-occlusion culling
 	var node: MeshInstance3D
@@ -37,6 +39,7 @@ var body: CelestialBody
 var material: Material
 var _roots: Array = []
 var _budget := 0
+var _frame_build_ms := 0.0
 var _applied_quality: int = -1
 var _cells: int = 24
 var _root_cells: int = 40
@@ -136,7 +139,7 @@ static func _get_cached_indices(cells: int, flip: bool) -> PackedInt32Array:
 
 	var side := cells + 1
 	var grid_tris := cells * cells * 2
-	var skirt_tris := 4 * cells * 4 # 4 edges, double-sided skirts (cleaned up in Step 4)
+	var skirt_tris := 4 * cells * 2 # 4 edges, clean SINGLE-SIDED outward-facing skirts (zero z-fighting!)
 	var index := PackedInt32Array()
 	index.resize((grid_tris + skirt_tris) * 3)
 	var w := 0
@@ -154,20 +157,31 @@ static func _get_cached_indices(cells: int, flip: bool) -> PackedInt32Array:
 				index[w] = a; index[w + 1] = b; index[w + 2] = c; w += 3
 				index[w] = b; index[w + 1] = d; index[w + 2] = c; w += 3
 
-	var edge_defs := [[0, 1], [side * cells, 1], [0, side], [cells, side]]
+	# Outward-facing single-sided skirts (Godot CW front-face => (v1-v0)x(v2-v0) must point INWARD):
+	# Edge order: [top (j=0, outward=-fy), bottom (j=cells, outward=+fy), left (i=0, outward=-fx), right (i=cells, outward=+fx)]
+	# For flip=false (fx x fy = -fn): top/right need CW flip (true), bottom/left keep order (false); inverted when flip=true.
+	var edge_defs := [
+		[0, 1, true],
+		[side * cells, 1, false],
+		[0, side, false],
+		[cells, side, true],
+	]
 	var base := side * side
 	for edge in edge_defs:
 		var e0: int = edge[0]
 		var e1: int = edge[1]
+		var outward_flip: bool = bool(edge[2]) != flip
 		for k in cells:
 			var a: int = e0 + e1 * k
 			var b: int = e0 + e1 * (k + 1)
 			var bk := base + k
 			var bk1 := base + k + 1
-			index[w] = a; index[w + 1] = b; index[w + 2] = bk; w += 3
-			index[w] = b; index[w + 1] = bk1; index[w + 2] = bk; w += 3
-			index[w] = a; index[w + 1] = bk; index[w + 2] = b; w += 3
-			index[w] = b; index[w + 1] = bk; index[w + 2] = bk1; w += 3
+			if outward_flip:
+				index[w] = a; index[w + 1] = bk; index[w + 2] = b; w += 3
+				index[w] = b; index[w + 1] = bk; index[w + 2] = bk1; w += 3
+			else:
+				index[w] = a; index[w + 1] = b; index[w + 2] = bk; w += 3
+				index[w] = b; index[w + 1] = bk1; index[w + 2] = bk; w += 3
 		base += side
 
 	_index_cache[key] = index
@@ -207,7 +221,8 @@ func _process(_delta: float) -> void:
 		if not any_children:
 			return
 
-	_budget = BUILDS_PER_FRAME
+	_budget = MAX_BUILDS_PER_FRAME
+	_frame_build_ms = 0.0
 	var eye_u := eye / maxf(eye_len, 1.0)
 	# Geometric horizon angle: cos(theta_h) = R / eye_len; chunks past horizon never need subdividing
 	var horizon_ang := acos(clampf((body.radius - body.terrain_amp) / maxf(eye_len, body.radius + 1.0), 0.0, 1.0))
@@ -216,11 +231,12 @@ func _process(_delta: float) -> void:
 
 
 func _update(c: Chunk, eye: Vector3, eye_u: Vector3, horizon_ang: float) -> void:
-	var near := eye.distance_to(c.dir * body.radius) - c.size * 0.5
-	# Horizon-occlusion split guard: never wastefully split chunks hidden behind planet curvature
+	# Elevation-aware chunk distance prevents late popping on tall mountains & crater rims
+	var near := eye.distance_to(c.dir * c.mid_r) - c.size * 0.5
+	# Conservative horizon-occlusion split guard so horizon chunks never thrash or crack
 	var chunk_ang := acos(clampf(c.dir.dot(eye_u), -1.0, 1.0))
-	var beyond_horizon := c.span < 2.0 and (chunk_ang - c.ang_rad * 1.18) > (horizon_ang + 0.08)
-	var wants := (not beyond_horizon) and c.size > _min_chunk and near < c.size * (_split - 0.45)
+	var beyond_horizon := c.span < 2.0 and (chunk_ang - c.ang_rad * 1.24) > (horizon_ang + 0.14)
+	var wants := (not beyond_horizon) and c.size > _min_chunk and near < c.size * (_split - 0.50)
 
 	if wants and c.children.is_empty():
 		var half := c.span * 0.5
@@ -228,14 +244,15 @@ func _update(c: Chunk, eye: Vector3, eye_u: Vector3, horizon_ang: float) -> void
 			c.children.append(_chunk(c.face, c.from + Vector2(k % 2, k / 2) * half, half))
 	if c.children.is_empty():
 		return
-	if not wants and (beyond_horizon or near > c.size * _split):
+	# Wider hysteresis (+0.18) prevents split/merge popping oscillation at constant altitude
+	if not wants and (beyond_horizon or near > c.size * (_split + 0.18)):
 		_free_children(c)
 		c.node.visible = true
 		return
 	var ready := true
 	for child in c.children:
 		if child.node == null:
-			if _budget > 0:
+			if _budget > 0 and (_frame_build_ms < BUILD_BUDGET_MS or _budget == MAX_BUILDS_PER_FRAME):
 				_budget -= 1
 				_build(child)
 				child.node.visible = false
@@ -271,6 +288,7 @@ func _chunk(face: int, from: Vector2, span: float) -> Chunk:
 	c.from = from
 	c.span = span
 	c.dir = (fn + fx * cx + fy * cy).normalized()
+	c.mid_r = body.get_surface_radius(c.dir)
 	c.size = body.radius * span * 0.8
 	# Exact conservative angular radius from chunk center to its farthest corner
 	var corner_u := (fn + fx * from.x + fy * from.y).normalized()
@@ -312,9 +330,13 @@ func _build(c: Chunk) -> void:
 			var idx := row_off + i
 			pos[idx] = u * (radius + h) - centre # kept small for float32 precision
 			var sc := body.get_surface_color(u, h)
-			# the flat ground of the launch site is land, although it sits at sea level
-			var site := is_terra and u.dot(pad_n) > 0.99975
-			sc.a = 0.0 if has_ocean and h <= 0.6 and not site else 1.0
+			# Smooth land/sea mask (replaces jagged 1-bit binary vertex cutoff that caused sawtooth shores!)
+			if has_ocean:
+				var site_w := smoothstep(0.99968, 0.99980, u.dot(pad_n)) if is_terra else 0.0
+				var elev_land := smoothstep(-0.15, 1.85, h)
+				sc.a = maxf(elev_land, site_w)
+			else:
+				sc.a = 1.0
 			col[idx] = sc
 
 	# Pre-allocate vertex/normal/color/material-weight arrays (grid + 4 edge skirts; zero append reallocations!)
@@ -351,8 +373,8 @@ func _build(c: Chunk) -> void:
 			uv2s[v_idx] = Vector2(mw.b, mw.a)
 			v_idx += 1
 
-	# Edge skirts hang from the four borders to hide cracks between neighboring LOD levels
-	var drop := c.size * 0.03
+	# Compact single-sided edge skirts hide T-junction cracks without 500m hanging flaps or z-fighting
+	var drop := clampf(c.size * 0.016, 2.0, 110.0)
 	var edge_defs := [[0, 1], [side * cells, 1], [0, side], [cells, side]]
 	for edge in edge_defs:
 		var e0: int = edge[0]
@@ -386,6 +408,7 @@ func _build(c: Chunk) -> void:
 	add_child(c.node)
 
 	var dt_ms := float(Time.get_ticks_usec() - t0) * 0.001
+	_frame_build_ms += dt_ms
 	build_count += 1
 	build_total_ms += dt_ms
 	build_last_ms = dt_ms

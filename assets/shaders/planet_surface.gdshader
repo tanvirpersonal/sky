@@ -74,29 +74,37 @@ vec3 triplanar_rgb(sampler2D tex, vec3 p, vec3 w, float inv_scale, bool do_rot) 
 
 void fragment() {
 	vec4 tint = clamp(COLOR, vec4(0.0), vec4(1.0));
-	float px = max(length(fwidth(planet_pos)), 0.001);
-	float big = detail(planet_pos, 420.0, px);
-	float mid = detail(planet_pos + 31.0, 75.0, px);
-	float small = detail(planet_pos, 13.0, px);
-	float fine = detail(planet_pos, 2.2, px) + detail(planet_pos, 0.5, px) * 0.7;
-
-	// a soft shore, broken up so it does not follow the triangles
-	float shore = tint.a + (big + mid) * 1.6 * tint.a * (1.0 - tint.a);
-	float water = 1.0 - smoothstep(0.05, 0.95, shore);
-
-	vec3 up = normalize(planet_pos);
-	vec3 n_surf = normalize(local_normal);
+	// Distance-stabilized pixel scale: prevents grazing-angle fwidth explosions from shimmering or swapping maps at the horizon
 	vec3 to_eye = CAMERA_POSITION_WORLD - (planet_center + planet_pos);
 	float dist = length(to_eye);
+	vec3 up = normalize(planet_pos);
+	vec3 n_surf = normalize(local_normal);
+	vec3 v_norm = to_eye / max(dist, 0.001);
+	float px_raw = max(length(fwidth(planet_pos)), 0.001);
+	float px_iso = max(dist * 0.00155, 0.001);
+	float px = min(px_raw, px_iso * 2.4);
+
+	float big = detail(planet_pos, 420.0, px_iso);
+	float mid = detail(planet_pos + 31.0, 75.0, px_iso);
+	float small = detail(planet_pos, 13.0, px_iso);
+	float fine = detail(planet_pos, 2.2, px_iso) + detail(planet_pos, 0.5, px_iso) * 0.7;
+
 	float camera_height = max(length(CAMERA_POSITION_WORLD - planet_center) - planet_radius, 0.0);
-	float from_space = smoothstep(800.0, 5000.0, camera_height);
+	float from_space = smoothstep(1400.0, 6200.0, camera_height);
+	float elev = max(length(planet_pos) - planet_radius, 0.0);
+
+	// Smooth sub-pixel organic coastline using continuous elevation + smooth vertex land mask (eliminates sawtooth shoreline!)
+	float shore_noise = (big * 0.55 + mid * 0.35 + small * 0.14);
+	float elev_land = smoothstep(0.18, 1.35, elev + shore_noise * 1.4);
+	float mask_land = smoothstep(0.18, 0.82, tint.a + shore_noise * 0.38 * tint.a * (1.0 - tint.a));
+	float land_presence = mix(max(elev_land, mask_land), mask_land, smoothstep(400.0, 2200.0, dist));
+	float water = 1.0 - clamp(land_presence, 0.0, 1.0);
 
 	// vertex colours are picked by eye (sRGB); the lighting needs them linear or everything washes out
 	vec3 base = pow(max(tint.rgb, vec3(0.0)), vec3(1.75)); // edge smoothing can dip below zero
 
 	// True surface slope: 0 = flat horizontal ground, 1 = vertical cliff
 	float slope = 1.0 - clamp(dot(n_surf, up), 0.0, 1.0);
-	float elev = max(length(planet_pos) - planet_radius, 0.0);
 
 	// Biome ground weights interpolated from PlanetLOD UV (grass, dirt) & UV2 (sand, snow)
 	float w_grass = clamp(UV.x, 0.0, 1.0);
@@ -236,15 +244,20 @@ void fragment() {
 	vec3 sea = base * (1.0 + big * 0.35 + mid * 0.2);
 	ALBEDO = mix(land, sea, water);
 	if (has_map) {
-		// the moon's ground is shaped to match its picture, so the picture may come in much nearer
-		float far_off = map_grey ? smoothstep(0.5, 4.0, px) : smoothstep(3.0, 14.0, px);
+		// KSP MaterialFadeAltitudeDouble-style transition: driven by camera altitude & isotropic distance,
+		// NOT anisotropic fwidth(planet_pos) which caused jarring horizon bands & shimmering at 1-3 km!
+		// Luna's terrain matches its picture (LunaRelief), so it blends smoothly closer by distance.
+		float far_off = map_grey
+			? smoothstep(650.0, 3200.0, dist)
+			: smoothstep(4200.0, 11500.0, camera_height);
 		if (far_off > 0.0) {
 			vec3 d = normalize(planet_pos);
 			vec3 m = turned(d);
 			vec2 at = vec2(atan(m.x, m.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(m.z, -1.0, 1.0)) / 3.1415927);
-			// picked by distance, not by screen slope, so no line shows where the picture wraps
+			// Isotropic mip selection avoids seam lines where equirectangular atan wraps AND grazing shimmer
 			float texel = 6.2831853 * planet_radius / float(textureSize(planet_map, 0).x);
-			vec3 painted = textureLod(planet_map, at, max(log2(px / texel), 0.0) + 0.3).rgb;
+			float map_lod = max(log2(px_iso / texel), 0.0) + 0.35;
+			vec3 painted = textureLod(planet_map, at, map_lod).rgb;
 			// deep, rich orbital colour fidelity matching KSP2 (Ref Images 1 & 2)
 			vec3 muted = mix(vec3(dot(painted, vec3(0.21, 0.72, 0.07))), painted, 0.88) * vec3(0.64, 0.69, 0.78);
 			muted *= 1.0 - 0.24 * smoothstep(0.02, 0.2, painted.g - painted.r) * smoothstep(0.0, 0.08, painted.b - painted.r); // richer deep ocean blues
@@ -257,7 +270,7 @@ void fragment() {
 			vec3 n3 = turned(normalize(d - along_s * eps_tap));
 			vec2 at2 = vec2(atan(n2.x, n2.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(n2.z, -1.0, 1.0)) / 3.1415927);
 			vec2 at3 = vec2(atan(n3.x, n3.y) / 6.2831853 + 0.5, 0.5 - asin(clamp(n3.z, -1.0, 1.0)) / 3.1415927);
-			float tap_lod = max(log2(px / texel), 0.0);
+			float tap_lod = max(log2(px_iso / texel), 0.0);
 			float rise = dot(textureLod(planet_map, at2, tap_lod).rgb - textureLod(planet_map, at3, tap_lod).rgb, vec3(0.33));
 			float is_sea_mask = map_has_sea ? smoothstep(0.0, 0.06, dot(painted, sea_key)) : 0.0;
 			muted *= clamp(1.0 - rise * (map_grey ? 4.4 : 2.8) * (1.0 - is_sea_mask), 0.48, 1.52);
@@ -293,12 +306,16 @@ void fragment() {
 			if (map_has_sea) water = mix(water, smoothstep(0.0, 0.06, dot(painted, sea_key)) * (1.0 - smoothstep(0.3, 0.6, painted.r)), far_off);
 		}
 	}
-	ROUGHNESS = mix(mat_rough, mix(0.16, 0.6, from_space), water);
-	SPECULAR = mix(mat_spec * (1.0 - from_space), mix(0.55, 0.12, from_space), water);
-	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0 - water * (1.0 - from_space)); // only a nearby sea mirrors the sky
+	// Grazing-safe silky ocean roughness & wave attenuation (eliminates distant water shimmer!)
+	float view_up = clamp(dot(v_norm, up), 0.0, 1.0);
+	float water_grazing = 1.0 - smoothstep(0.06, 0.38, view_up);
+	float ocean_rough = mix(mix(0.22, 0.48, water_grazing), 0.62, from_space);
+	ROUGHNESS = mix(mat_rough, ocean_rough, water);
+	SPECULAR = mix(mat_spec * (1.0 - from_space), mix(0.45 * (1.0 - water_grazing * 0.45), 0.12, from_space), water);
+	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0 - water * (1.0 - from_space) * (1.0 - water_grazing * 0.5));
 
 	// Smooth analytic relief perturbation (no 2x2 dFdx pixel-quad speckle at grazing angles!)
-	float relief_fade = (1.0 - smoothstep(140.0, 1200.0, dist)) * (1.0 - water) * smoothstep(0.10, 0.35, abs(dot(to_eye / max(dist, 0.001), n_surf)));
+	float relief_fade = (1.0 - smoothstep(140.0, 1200.0, dist)) * (1.0 - water) * smoothstep(0.10, 0.35, abs(dot(v_norm, n_surf)));
 	if (relief_fade > 0.005 && abs(micro_bump_h) > 0.001) {
 		vec3 relief_dir = normalize(vec3(small, micro_bump_h, mid) + vec3(0.0001));
 		vec3 relief_v = (VIEW_MATRIX * vec4(relief_dir, 0.0)).xyz;
@@ -307,22 +324,26 @@ void fragment() {
 
 	// the sea is level: without this the slope of the shore tilts whole triangles into mirrors
 	NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(up, 0.0)).xyz, water));
-	float ripple = (1.0 - smoothstep(1.0, 6.0, px)) * water;
-	vec3 wave = vec3(noise(planet_pos / 7.0 + TIME * 0.25), noise(planet_pos / 7.0 + 19.0 - TIME * 0.2),
-			noise(planet_pos / 7.0 + 47.0 + TIME * 0.22)) - 0.5;
-	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wave, 0.0)).xyz * 0.35 * ripple);
+	float ripple = (1.0 - smoothstep(120.0, 1100.0, dist)) * smoothstep(0.08, 0.40, view_up) * water;
+	if (ripple > 0.005) {
+		vec3 wave = vec3(noise(planet_pos / 8.5 + TIME * 0.22), noise(planet_pos / 8.5 + 19.0 - TIME * 0.18),
+				noise(planet_pos / 8.5 + 47.0 + TIME * 0.20)) - 0.5;
+		NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wave, 0.0)).xyz * (0.22 * ripple));
+	}
 
-	// haze: the further the eye looks through low air, the bluer and paler the ground
-	float steep = max(abs(dot(to_eye / max(dist, 0.001), up)), 0.12);
-	float low_path = min(dist, 1100.0 / steep);
-	float thin = mix(1.0, 0.75, smoothstep(1000.0, 8000.0, camera_height));
-	float haze = (1.0 - exp(-low_path * thin / 17000.0)) * haze_amount;
+	// Smooth aerial-perspective haze: blends distant mountains & ocean seamlessly into the sky horizon
+	float steep = max(abs(dot(v_norm, up)), 0.10);
+	float low_path = min(dist, 1200.0 / steep);
+	float thin = mix(1.0, 0.72, smoothstep(1000.0, 8000.0, camera_height));
+	float haze = (1.0 - exp(-low_path * thin / 16000.0)) * haze_amount;
+	// Soft horizon atmospheric scattering right at the planet rim (removes jagged terrain edge against sky)
+	float low_horizon = pow(1.0 - view_up, 3.5) * smoothstep(900.0, 4500.0, dist) * (1.0 - from_space) * haze_amount * 0.52;
+	haze = clamp(max(haze, low_horizon), 0.0, 0.92);
 	float day = smoothstep(-0.15, 0.3, dot(up, normalize(sun_dir)));
 	// seen from space the night is truly black, and the ground washes into pale blue at the edge
 	vec3 s_norm = normalize(sun_dir);
-	vec3 v_norm = to_eye / max(dist, 0.001);
 	float night = mix(1.0, smoothstep(-0.06, 0.36, dot(up, s_norm)), from_space * haze_amount);
-	float grazing = pow(1.0 - clamp(dot(v_norm, up), 0.0, 1.0), 2.4) * from_space * haze_amount;
+	float grazing = pow(1.0 - view_up, 2.4) * from_space * haze_amount;
 	haze = mix(haze, 0.86, grazing);
 	ALBEDO *= (1.0 - haze) * night;
 	SPECULAR *= (1.0 - haze) * night;

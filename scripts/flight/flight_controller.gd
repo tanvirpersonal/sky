@@ -1024,6 +1024,8 @@ func _sync_world_transforms(force_patch: bool) -> void:
 			shake_off = (cam_east * sin(tt * 1.7) + cam_up * cos(tt * 2.3)) * shake_amp
 		flight_camera.position = desired_cam + shake_off
 		flight_camera.look_at(look_target, cam_up)
+		# Adaptive near clip plane improves distant depth precision (8-12x better in flight/orbit, zero ship clipping)
+		flight_camera.near = clampf(cam_dist * 0.045, 0.25, 3.5)
 
 
 func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:

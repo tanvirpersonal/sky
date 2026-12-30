@@ -91,8 +91,8 @@ void fragment() {
 	vec3 colour = mix(vec3(0.96, 0.97, 1.0), vec3(0.58, 0.65, 0.76), smoothstep(0.32, 0.94, cover));
 	colour *= clamp(1.0 - relief * 1.45, 0.42, 1.12); // bright sunny sides, crisp shaded far sides
 	ALBEDO = mix(colour, vec3(1.0, 0.60, 0.34), dusk * 0.72) * (0.88 * day);
-	// fade out close by and when seen edge-on, so no hard band sits on the horizon
+	// fade out close by and when seen edge-on, so no hard band sits on the horizon or slices mountains
 	vec3 to_eye = CAMERA_POSITION_WORLD - world_pos;
-	float edge = smoothstep(0.025, 0.48, abs(dot(normalize(to_eye), world_dir)));
-	ALPHA = cover * 0.92 * edge * smoothstep(250.0, 1800.0, length(to_eye));
+	float edge = smoothstep(0.08, 0.52, abs(dot(normalize(to_eye), world_dir)));
+	ALPHA = cover * 0.92 * edge * smoothstep(550.0, 2600.0, length(to_eye));
 }
