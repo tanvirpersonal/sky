@@ -1,6 +1,8 @@
 class_name RocketVessel
 extends Node3D
 
+const KSPPhysics := preload("res://scripts/flight/ksp_physics.gd")
+
 ## Full 6-DOF KSP-style Rocket Vessel simulation with:
 ##   - Blender 3D modular parts + real stage decoupling into tumbling DebrisStages
 ##   - Per-stage liquid & solid fuel consumption, realistic Thrust/Isp/mass flow
@@ -14,7 +16,8 @@ signal vessel_crashed(body: CelestialBody, impact_speed: float)
 signal status_message(msg: String)
 
 enum VesselState { LANDED, FLYING, CRASHED }
-enum SASMode { OFF, STAB, PROGRADE, RETROGRADE, RADIAL_OUT, TARGET, AUTO_LAND, MANEUVER }
+enum SASMode { OFF, STAB, PROGRADE, RETROGRADE, RADIAL_OUT, TARGET, AUTO_LAND, MANEUVER, NORMAL, ANTI_NORMAL }
+enum ChuteState { STOWED, ARMED, SEMI_DEPLOYED, FULLY_DEPLOYED, CUT }
 
 # 64-bit universal position & velocity in Solar System coordinates
 var pos_d: PackedFloat64Array = OrbitalMath.v64(0.0, 0.0, 0.0)
@@ -26,11 +29,13 @@ var ang_vel: Vector3 = Vector3.ZERO # Local angular velocity (rad/s)
 var state: VesselState = VesselState.LANDED
 var landed_body: CelestialBody = null
 var landed_local_dir: Vector3 = Vector3.UP # Unit normal on landed body
+var is_splashed: bool = false
 
 # Flight controls
 var throttle: float = 0.0
 var sas_enabled: bool = true
 var sas_mode: SASMode = SASMode.STAB
+var rcs_enabled: bool = false
 var current_stage: int = 0
 var max_stage: int = 0
 
@@ -40,17 +45,24 @@ var gear_anim: float = 0.0 # 0=stowed, 1=deployed
 var solar_deployed: bool = false
 var solar_anim: float = 0.0
 var chutes_deployed: bool = false
+var chute_state: ChuteState = ChuteState.STOWED
 var chute_inflate: float = 0.0
 
 # Live telemetry computed each step
 var total_mass: float = 1.0
 var dry_mass: float = 1.0
+var moment_of_inertia_pitch: float = 10.0
+var moment_of_inertia_roll: float = 3.0
+var cop_y: float = 0.0
+var cop_com_margin: float = 0.0
 var active_thrust_kn: float = 0.0
 var max_available_thrust_kn: float = 0.0
 var total_liquid_fuel: float = 0.0
 var max_liquid_fuel: float = 0.0
 var total_solid_fuel: float = 0.0
 var max_solid_fuel: float = 0.0
+var monopropellant: float = 0.0
+var max_monopropellant: float = 0.0
 var remaining_dv: float = 0.0
 var current_atmo_density: float = 0.0
 var current_altitude_asl: float = 0.0
@@ -59,9 +71,23 @@ var current_g_force: float = 1.0
 var reentry_heat: float = 0.0
 var current_mach: float = 0.0
 var current_dyn_pressure_kpa: float = 0.0
+var current_aoa_deg: float = 0.0
+var current_drag_mult: float = 0.5
 var current_skin_temp_k: float = 288.0
+var current_internal_temp_k: float = 288.0
 var max_skin_temp_k: float = 2200.0
+var current_blackbody_glow: float = 0.0
 var active_isp_vac: float = 310.0
+var orbit_vel: Vector3 = Vector3.ZERO
+var surface_vel: Vector3 = Vector3.ZERO
+var orbit_speed: float = 0.0
+var surface_speed: float = 0.0
+
+# KSP Crew Sustained G-Load state
+var crew_g_accum: float = 0.0
+var crew_g_load_frac: float = 0.0
+var crew_g_warn: bool = false
+var crew_g_loc: bool = false
 
 # Electric Charge (EC) & Solar Flux / Eclipse system
 var electric_charge: float = 200.0
@@ -78,22 +104,33 @@ var has_landing_legs: bool = false
 var has_parachutes: bool = false
 var has_solar_panels: bool = false
 var has_science_dish: bool = false
+var has_rcs: bool = false
+var rcs_part_count: int = 0
+var rcs_puff_intensity: float = 0.0
 
 # Live assembled part instances
-# Each dict: { uid, type, def, node, local_pos, rot_y, stage, fuel, max_fuel, active, decoupled,
-#              exhaust_fx, leg_strut, solar_wing, chute_canopy }
 var live_parts: Array[Dictionary] = []
 var detached_debris: Array[Dictionary] = [] # { node, pos_d, vel_d, ang_vel, age }
+var _compound_links: Array[Dictionary] = [] # { kind, donor_uid, receiver_uid, node }
+var _aero_profile: Dictionary = {}
 
 var vessel_root: Node3D
 var aero_fx: AeroFX
 var _model_cache: Dictionary = {}
 var _bottom_y_no_legs: float = -1.0
 var _bottom_y_with_legs: float = -1.0
+var _top_y_hull: float = 1.0
 var _com_y: float = 0.0
 var _manual_input: Vector3 = Vector3.ZERO
+var _rcs_trans_input: Vector3 = Vector3.ZERO
+var _last_ctrl_cmd: Vector3 = Vector3.ZERO
 var _last_launch_time: float = 0.0
 var _ever_launched: bool = false
+var _overheat_timer: float = 0.0
+var _in_water: bool = false
+var _splash_settle_timer: float = 0.0
+var _splash_impact_speed: float = 0.0
+var _water_bob_phase: float = 0.0
 
 
 func build_from_blueprint(blueprint: Dictionary) -> void:
@@ -105,6 +142,7 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 	add_child(vessel_root)
 
 	live_parts.clear()
+	_compound_links.clear()
 	max_stage = 0
 	current_stage = 0
 	gear_deployed = false
@@ -112,7 +150,19 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 	solar_deployed = false
 	solar_anim = 0.0
 	chutes_deployed = false
+	chute_state = ChuteState.STOWED
 	chute_inflate = 0.0
+	rcs_enabled = false
+	is_splashed = false
+	_in_water = false
+	_splash_settle_timer = 0.0
+	_overheat_timer = 0.0
+	crew_g_accum = 0.0
+	crew_g_load_frac = 0.0
+	crew_g_warn = false
+	crew_g_loc = false
+	current_skin_temp_k = 288.0
+	current_internal_temp_k = 288.0
 
 	var bp_parts: Array = blueprint.get("parts", [])
 	for entry in bp_parts:
@@ -175,6 +225,15 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 				chute_canopy.scale = Vector3(0.01, 0.01, 0.01)
 				chute_canopy.visible = false
 				pnode.add_child(chute_canopy)
+
+		# Cold-gas 4-way RCS thruster puff jets on RV-105 RCS Thruster Blocks!
+		var rcs_puff_root: Node3D = null
+		var rcs_puff_mat: StandardMaterial3D = null
+		if ptype == "rcs_block":
+			var rcs_pair := _build_rcs_puff_rig()
+			rcs_puff_root = rcs_pair[0]
+			rcs_puff_mat = rcs_pair[1]
+			pnode.add_child(rcs_puff_root)
 
 		# If this stack decoupler sits directly beneath an upper-stage liquid engine or heat shield, attach a 2K PBR jettisonable interstage shroud!
 		if role == "decoupler":
@@ -241,23 +300,38 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 			"fuel": max_f * fpct,
 			"max_fuel": max_f,
 			"thrust_limit": tlim,
+			"fairing_built": bool(entry.get("fairing_built", false)),
 			"active": false,
 			"decoupled": false,
+			"is_radial_booster": false,
 			"nozzle_heat": 0.0,
 			"nozzle_glow_mat": nozzle_glow_mat,
 			"exhaust_fx": fx,
 			"leg_strut": leg_strut,
 			"solar_wing": solar_wing,
 			"chute_canopy": chute_canopy,
+			"rcs_puff_root": rcs_puff_root,
+			"rcs_puff_mat": rcs_puff_mat,
 		})
 
-	# Render saved EAS-4 Strut Connectors & FTX-2 Fuel Ducts!
+	# Flag every part attached under a radial decoupler (enables authentic KSP Asparagus side-booster-first drain!)
+	_tag_radial_boosters()
+
+	# Render saved EAS-4 Strut Connectors & FTX-2 Fuel Ducts and bind Fuel Duct donor/receiver UIDs!
 	for lk in blueprint.get("links", []):
 		var sa: Array = lk.get("start", [0, 0, 0])
 		var ea: Array = lk.get("end", [0, 0, 0])
 		var p0 := Vector3(float(sa[0]), float(sa[1]), float(sa[2]))
 		var p1 := Vector3(float(ea[0]), float(ea[1]), float(ea[2]))
-		vessel_root.add_child(PartCatalog.build_compound_link_mesh(p0, p1, lk.get("kind", "strut") == "fuel"))
+		var kind_s: String = str(lk.get("kind", "strut"))
+		var lk_node := PartCatalog.build_compound_link_mesh(p0, p1, kind_s == "fuel")
+		vessel_root.add_child(lk_node)
+		_compound_links.append({
+			"kind": kind_s,
+			"donor_uid": _find_nearest_part_uid(p0),
+			"receiver_uid": _find_nearest_part_uid(p1),
+			"node": lk_node,
+		})
 
 	# Complete Air-Resistance & Wind-Friction Heating FX (Mach Vapor Cone + Dual-Layer Plasma Fire + Wind Streaks + Sparks!)
 	aero_fx = AeroFX.new()
@@ -278,7 +352,113 @@ func _instantiate_glb(path: String) -> Node3D:
 	return sc.instantiate() as Node3D if (sc is PackedScene) else null
 
 
-## Recalculates Center of Mass, total/dry/fuel mass, instrument flags, and lowest touchdown Y!
+static var _rcs_plume_tex: ImageTexture = null
+
+
+static func _get_rcs_plume_texture() -> ImageTexture:
+	if _rcs_plume_tex != null:
+		return _rcs_plume_tex
+	var w := 16
+	var h := 64
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in range(h):
+		# v = 0 at nozzle tip (bright dense mist), v = 1 at outer plume tail (softly feathers to 0.0!)
+		var v := float(y) / float(h - 1)
+		var fade_tip := smoothstep(0.0, 0.14, v)
+		var fade_tail := pow(clampf(1.0 - v, 0.0, 1.0), 1.9)
+		var a := fade_tip * fade_tail
+		for x in range(w):
+			img.set_pixel(x, y, Color(0.86, 0.96, 1.0, a))
+	_rcs_plume_tex = ImageTexture.create_from_image(img)
+	return _rcs_plume_tex
+
+
+func _build_rcs_puff_rig() -> Array:
+	var root := Node3D.new()
+	root.name = "RCSPuffRig"
+	root.visible = false
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	mat.depth_draw_mode = BaseMaterial3D.DEPTH_DRAW_DISABLED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	mat.albedo_texture = _get_rcs_plume_texture()
+	mat.albedo_color = Color(0.74, 0.92, 1.0, 0.42)
+	var cone := CylinderMesh.new()
+	cone.top_radius = 0.012
+	cone.bottom_radius = 0.095
+	cone.height = 0.48
+	cone.radial_segments = 14
+	cone.cap_top = false
+	cone.cap_bottom = false
+	# 4-way RV-105 delicate feathered cold-gas nitrogen jets (+Y, -Y, +Z, -Z around outboard nozzle)
+	var dirs := [
+		[Vector3(0.14, 0.28, 0.0), Vector3(PI, 0.0, 0.0)],
+		[Vector3(0.14, -0.28, 0.0), Vector3(0.0, 0.0, 0.0)],
+		[Vector3(0.14, 0.0, 0.28), Vector3(-PI * 0.5, 0.0, 0.0)],
+		[Vector3(0.14, 0.0, -0.28), Vector3(PI * 0.5, 0.0, 0.0)],
+	]
+	for d in dirs:
+		var mi := MeshInstance3D.new()
+		mi.mesh = cone
+		mi.position = d[0]
+		mi.rotation = d[1]
+		mi.material_override = mat
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(mi)
+	return [root, mat]
+
+
+func _tag_radial_boosters() -> void:
+	var uid_map: Dictionary = {}
+	for p in live_parts:
+		uid_map[int(p["uid"])] = p
+	for p in live_parts:
+		var cur: Dictionary = p
+		var guard: int = 0
+		var under_rdec: bool = false
+		while not cur.is_empty() and guard < 16:
+			guard += 1
+			var role_c: String = str(cur["def"].get("part_role", ""))
+			if role_c == "radial_decoupler" and cur.get("type", "") != "launch_clamp":
+				under_rdec = true
+				break
+			var puid: int = int(cur.get("parent_uid", -1))
+			cur = uid_map.get(puid, {})
+		p["is_radial_booster"] = under_rdec
+
+
+func _find_nearest_part_uid(pos: Vector3) -> int:
+	var best_uid: int = -1
+	var best_d2: float = INF
+	for p in live_parts:
+		var d2: float = pos.distance_squared_to(p["local_pos"])
+		if d2 < best_d2:
+			best_d2 = d2
+			best_uid = int(p["uid"])
+	return best_uid
+
+
+func _prune_detached_links() -> void:
+	var attached_uids: Dictionary = {}
+	for p in live_parts:
+		if not p["decoupled"]:
+			attached_uids[int(p["uid"])] = true
+	var kept: Array[Dictionary] = []
+	for lk in _compound_links:
+		var du: int = int(lk.get("donor_uid", -1))
+		var ru: int = int(lk.get("receiver_uid", -1))
+		if (du >= 0 and not attached_uids.has(du)) or (ru >= 0 and not attached_uids.has(ru)):
+			var nd = lk.get("node")
+			if is_instance_valid(nd):
+				nd.queue_free()
+		else:
+			kept.append(lk)
+	_compound_links = kept
+
+
+## Recalculates Center of Mass, Moment of Inertia, CoP, Nose Streamlining, mass & touchdown bounds!
 func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 	var m_tot: float = 0.0
 	var m_dry: float = 0.0
@@ -297,6 +477,8 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 	has_parachutes = false
 	has_solar_panels = false
 	has_science_dish = false
+	has_rcs = false
+	rcs_part_count = 0
 
 	for p in live_parts:
 		if p["decoupled"]:
@@ -317,10 +499,13 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 			sol_max += float(p["max_fuel"])
 
 		var role: String = def.get("part_role", "")
+		if p["type"] == "rcs_block":
+			has_rcs = true
+			rcs_part_count += 1
 		if role == "landing_leg":
 			has_landing_legs = true
 			min_y_leg = minf(min_y_leg, py - 1.36) # Deployed footpad tip reaches 1.36m below mount!
-		else:
+		elif p["type"] != "launch_clamp":
 			var half_h: float = float(def.get("height", 1.0)) * 0.5
 			min_y_no_leg = minf(min_y_no_leg, py - half_h)
 			min_y_leg = minf(min_y_leg, py - half_h)
@@ -353,13 +538,113 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 			if not p["decoupled"]:
 				p["local_pos"].y -= new_com
 				p["node"].position = p["local_pos"]
+		for lk in _compound_links:
+			var lnd = lk.get("node")
+			if is_instance_valid(lnd):
+				lnd.position.y -= new_com
 		min_y_no_leg -= new_com
 		min_y_leg -= new_com
 		max_y -= new_com
 		_com_y = 0.0
+	else:
+		_com_y = new_com
 
 	_bottom_y_no_legs = min_y_no_leg if min_y_no_leg < INF else -1.0
 	_bottom_y_with_legs = min_y_leg if min_y_leg < INF else _bottom_y_no_legs
+	_top_y_hull = max_y if max_y > -INF else 1.0
+
+	# Second pass: compute true rigid-body Moment of Inertia (I_pitch, I_roll),
+	# Center of Pressure (CoP), Lifting Surfaces, and Nose Cone / Fairing streamlining!
+	var i_pitch: float = 0.0
+	var i_roll: float = 0.0
+	var axial_cd: float = 0.22
+	var broadside_cd: float = 0.45
+	var fin_lift_power: float = 0.0
+	var fin_cop_num: float = 0.0
+	var body_cop_num: float = 0.0
+	var body_cop_den: float = 0.0
+	var has_cap_bot: bool = false
+	var nose_streamline_bonus: float = 0.0
+	var top_part_y: float = -INF
+	var top_part_type: String = ""
+	var top_part_def: Dictionary = {}
+	var has_fairing_shell: bool = false
+
+	for p in live_parts:
+		if p["decoupled"] or p["type"] == "launch_clamp":
+			continue
+		var def: Dictionary = p["def"]
+		var pm: float = maxf(float(def["dry_mass"]) + float(p["fuel"]), 0.02)
+		var lp: Vector3 = p["local_pos"]
+		var dy: float = lp.y - _com_y
+		var r_xz2: float = lp.x * lp.x + lp.z * lp.z
+		var pr: float = float(def.get("radius", 0.5))
+		var ph: float = float(def.get("height", 1.0))
+		i_pitch += pm * (dy * dy + 0.5 * r_xz2 + (pr * pr * 0.25 + ph * ph / 12.0))
+		i_roll += pm * (r_xz2 + 0.5 * pr * pr)
+
+		var raw_cd: float = float(def.get("drag_coeff", 0.15))
+		if raw_cd < 0.0:
+			# Nose cones reduce axial tip drag!
+			nose_streamline_bonus += absf(raw_cd)
+		else:
+			axial_cd += raw_cd
+		var side_area: float = maxf(pr * ph * 0.65, 0.08)
+		broadside_cd += side_area
+
+		var lpow: float = float(def.get("lift_power", 0.0))
+		if lpow > 0.01:
+			fin_lift_power += lpow
+			fin_cop_num += lp.y * lpow
+		body_cop_num += lp.y * side_area
+		body_cop_den += side_area
+
+		var role: String = def.get("part_role", "")
+		if role == "heat_shield" or def.get("is_pod", false):
+			has_cap_bot = true
+		if p["type"] == "fairing_base" and bool(p.get("fairing_built", false)):
+			has_fairing_shell = true
+
+		# Track top-most central column part to evaluate blunt vs streamlined tip!
+		if r_xz2 < 0.16 and (lp.y + ph * 0.5) > top_part_y:
+			top_part_y = lp.y + ph * 0.5
+			top_part_type = str(p["type"])
+			top_part_def = def
+
+	moment_of_inertia_pitch = maxf(i_pitch, 0.85)
+	moment_of_inertia_roll = maxf(i_roll, 0.35)
+
+	var fin_cop_y: float = (fin_cop_num / fin_lift_power) if fin_lift_power > 0.01 else _com_y
+	var body_cop_y: float = (body_cop_num / body_cop_den) if body_cop_den > 0.01 else _com_y
+	var total_aero_w: float = fin_lift_power * 2.5 + maxf(body_cop_den, 0.1)
+	cop_y = (fin_cop_y * fin_lift_power * 2.5 + body_cop_y * maxf(body_cop_den, 0.1)) / maxf(total_aero_w, 0.01)
+	cop_com_margin = _com_y - cop_y # Positive = CoP behind CoM (aerodynamically stable dart!)
+
+	# Evaluate Nose Cone / Parachute / Pod / Fairing streamlining factor (blunt open cylinder = 1.65x, sleek ogive = 0.52x!)
+	var tip_factor: float = 1.0
+	if top_part_type in ["nose_cone", "nose_cone_heavy"] or has_fairing_shell:
+		tip_factor = 0.55
+	elif top_part_type in ["parachute", "command_pod", "command_pod_heavy", "cupola_module"]:
+		tip_factor = 0.78
+	elif top_part_type.begins_with("fuel_tank") or top_part_def.get("part_role", "") == "decoupler" or top_part_type == "probe_core":
+		tip_factor = 1.62 # Flat exposed cylinder top pays KSP DRAG_TIP blunt penalty!
+	# Additional nose cones on side boosters further streamline total tip drag
+	tip_factor = clampf(tip_factor - nose_streamline_bonus * 0.28, 0.44, 1.85)
+
+	_aero_profile = {
+		"axial_cd": maxf(axial_cd, 0.22),
+		"broadside_cd": maxf(broadside_cd, 0.45),
+		"nose_tip_factor": tip_factor,
+		"fin_lift_power": fin_lift_power,
+		"fin_cop_y": fin_cop_y,
+		"body_cop_y": body_cop_y,
+		"com_y": _com_y,
+		"has_capsule_bottom": has_cap_bot,
+		"chute_drag_area": 0.0,
+		"total_mass": total_mass,
+		"i_pitch": moment_of_inertia_pitch,
+	}
+
 	if aero_fx != null and max_y > -INF:
 		aero_fx.fit_to_vessel(core_r, max_r, max_y, _bottom_y_no_legs)
 
@@ -394,6 +679,9 @@ func place_on_launchpad(terra: CelestialBody) -> void:
 	state = VesselState.LANDED
 	landed_body = terra
 	landed_local_dir = CelestialBody.LAUNCHPAD_NORMAL
+	is_splashed = false
+	_in_water = false
+	_splash_settle_timer = 0.0
 	_ever_launched = false
 	throttle = 0.0
 	ang_vel = Vector3.ZERO
@@ -450,14 +738,13 @@ func fire_next_stage(debris_parent: Node3D, origin_d: PackedFloat64Array) -> voi
 				if not activated_names.has("Radial Decoupler"):
 					activated_names.append("Radial Decoupler")
 			elif role == "parachute":
-				if current_atmo_density > 0.008:
-					p["active"] = true
-					did_chute = true
-					chutes_deployed = true
+				# KSP ModuleParachute: armable even in vacuum/orbit! Auto-opens SEMI -> FULL when safe!
+				p["active"] = true
+				did_chute = true
+				if chute_state == ChuteState.STOWED or chute_state == ChuteState.CUT:
+					chute_state = ChuteState.ARMED
+				if not activated_names.has("Parachute"):
 					activated_names.append("Parachute")
-				else:
-					emit_signal("status_message", "Parachute armed! Waiting for atmosphere...")
-					return
 			else:
 				p["active"] = true
 				did_engine = true
@@ -468,15 +755,21 @@ func fire_next_stage(debris_parent: Node3D, origin_d: PackedFloat64Array) -> voi
 	# Physically separate radial booster cores attached to fired Radial Decouplers!
 	if radial_dec_uids.size() > 0:
 		_detach_radial_boosters(radial_dec_uids, debris_parent, origin_d)
+		_prune_detached_links()
 		SoundManager.play_sfx("stage", -3.0, 1.05)
 
 	# Physically separate everything at or below the stack decoupler into a tumbling DebrisStage!
 	if did_decouple:
 		_detach_lower_stage(decoupler_cut_y + 0.05, debris_parent, origin_d)
+		_prune_detached_links()
 		SoundManager.play_sfx("stage", -3.0, 0.92)
 
 	if did_chute:
-		SoundManager.play_sfx("chute", -4.0)
+		_step_parachute_state(current_atmo_density / 1.225, surface_speed)
+		if chute_state == ChuteState.ARMED:
+			emit_signal("status_message", "Parachutes ARMED! Will auto-deploy in safe atmosphere.")
+		else:
+			SoundManager.play_sfx("chute", -4.0)
 
 	if did_engine:
 		SoundManager.play_sfx("stage", -5.0, 1.15)
@@ -615,21 +908,72 @@ func deploy_parachutes() -> void:
 	if not has_parachutes:
 		emit_signal("status_message", "No Parachute installed on this rocket!")
 		return
-	if chutes_deployed:
+	if chute_state == ChuteState.SEMI_DEPLOYED or chute_state == ChuteState.FULLY_DEPLOYED:
 		return
-	if current_atmo_density < 0.006:
-		emit_signal("status_message", "Too high / vacuum! Enter atmosphere to deploy Parachutes.")
+	if chute_state == ChuteState.ARMED:
+		emit_signal("status_message", "Parachutes already ARMED (waiting for safe air / < 290 m/s).")
 		return
-	chutes_deployed = true
+	chute_state = ChuteState.ARMED
 	for p in live_parts:
 		if not p["decoupled"] and p["def"].get("part_role") == "parachute":
 			p["active"] = true
-	SoundManager.play_sfx("chute", -4.0)
-	emit_signal("status_message", "Parachutes DEPLOYED!")
+	var prev_state := chute_state
+	_step_parachute_state(current_atmo_density / 1.225, surface_speed)
+	if chute_state == prev_state:
+		emit_signal("status_message", "Parachutes ARMED! Auto-opens in safe atmosphere (drogue -> full @ 750m).")
+
+
+func _step_parachute_state(atmo_atm: float, air_speed: float) -> void:
+	if not has_parachutes:
+		chute_state = ChuteState.STOWED
+		chutes_deployed = false
+		return
+	if chute_state == ChuteState.ARMED:
+		# KSP ModuleParachute: open semi-deployed drogue once pressure >= 0.04 atm AND safe speed/temp!
+		if atmo_atm >= KSPPhysics.CHUTE_MIN_PRESSURE_ATM \
+				and air_speed <= KSPPhysics.CHUTE_MAX_SAFE_SPEED \
+				and current_skin_temp_k <= KSPPhysics.CHUTE_MAX_SAFE_TEMP_K:
+			if current_altitude_agl <= KSPPhysics.CHUTE_FULL_DEPLOY_AGL:
+				chute_state = ChuteState.FULLY_DEPLOYED
+				SoundManager.play_sfx("chute", -4.0)
+				emit_signal("status_message", "Parachutes FULLY DEPLOYED!")
+			else:
+				chute_state = ChuteState.SEMI_DEPLOYED
+				SoundManager.play_sfx("chute", -5.5, 1.18)
+				emit_signal("status_message", "Parachutes SEMI-DEPLOYED (Drogue braking — full canopy @ 750m AGL)!")
+	elif chute_state == ChuteState.SEMI_DEPLOYED:
+		if current_altitude_agl <= KSPPhysics.CHUTE_FULL_DEPLOY_AGL:
+			chute_state = ChuteState.FULLY_DEPLOYED
+			SoundManager.play_sfx("chute", -3.5, 0.92)
+			emit_signal("status_message", "Parachutes FULLY DEPLOYED!")
+	chutes_deployed = (chute_state == ChuteState.SEMI_DEPLOYED or chute_state == ChuteState.FULLY_DEPLOYED)
+
+
+func toggle_rcs() -> void:
+	if not has_rcs:
+		emit_signal("status_message", "No RV-105 RCS Thrusters installed on this rocket!")
+		return
+	rcs_enabled = not rcs_enabled
+	SoundManager.play_sfx("click", -8.0, 1.25 if rcs_enabled else 0.85)
+	if rcs_enabled and monopropellant <= 0.05:
+		emit_signal("status_message", "RCS ON (Monopropellant depleted!)")
+	else:
+		emit_signal("status_message", "RCS Thrusters: " + ("ENABLED (WASDQE + H/B/Arrows)" if rcs_enabled else "OFF"))
 
 
 func set_manual_control(pitch: float, yaw: float, roll: float) -> void:
 	_manual_input = Vector3(pitch, roll, yaw)
+
+
+func set_rcs_translation(trans_local: Vector3) -> void:
+	_rcs_trans_input = trans_local
+
+
+func has_active_launch_clamps() -> bool:
+	for p in live_parts:
+		if not p["decoupled"] and p["type"] == "launch_clamp":
+			return true
+	return false
 
 
 ## Main physics step called from FlightController (supports 1x physics & high-speed orbital Time Warp!).
@@ -645,7 +989,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	# Update detached stage debris
 	_step_debris(minf(dt, 0.05), dominant_body, origin_d)
 
-	# Compute relative state to dominant celestial body
+	# Compute relative state to dominant celestial body (Inertial Orbit Frame + Rotating Surface Frame!)
 	var rel_pos_d := OrbitalMath.sub64(pos_d, dominant_body.pos_d)
 	var rel_vel_d := OrbitalMath.sub64(vel_d, dominant_body.vel_d)
 	var rel_pos := OrbitalMath.to_vec3(rel_pos_d)
@@ -657,11 +1001,20 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	current_altitude_agl = dist_center - surf_r + get_lowest_local_y()
 	current_atmo_density = dominant_body.get_atmo_density(current_altitude_asl)
 
+	# KSP Surface vs Orbit velocity frames (co-rotating surface/atmosphere velocity omega x r ramps in above launch tower)
+	orbit_vel = rel_vel
+	orbit_speed = rel_vel.length()
+	var spin_blend: float = smoothstep(25.0, 220.0, current_altitude_agl) if state == VesselState.FLYING else 0.0
+	var v_atmo_rot: Vector3 = KSPPhysics.body_spin_velocity(dominant_body, rel_pos) * spin_blend
+	surface_vel = rel_vel - v_atmo_rot
+	surface_speed = surface_vel.length()
+
 	# --- HIGH TIME WARP ON-RAILS PROPAGATION (warp > 1.5 and flying in space) ---
 	if state == VesselState.FLYING and warp > 1.5:
 		throttle = 0.0
 		active_thrust_kn = 0.0
 		_update_all_exhaust(0.0)
+		_update_rcs_puffs(0.0)
 		SoundManager.stop_engine()
 		# enough steps that each is a small fraction of the time one orbit takes at this height
 		var turn_time: float = sqrt(pow(maxf(OrbitalMath.dist64(rel_pos_d, OrbitalMath.v64(0.0, 0.0, 0.0)), dominant_body.radius), 3.0) / dominant_body.mu)
@@ -672,36 +1025,33 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		current_g_force = 0.0
 		return
 
-	# --- COMPUTE ACTIVE THRUST & BURN FUEL ---
+	# --- COMPUTE ACTIVE THRUST (KSP atmosphereCurve), GIMBAL LEVER-ARM & ASPARAGUS FUEL FLOW ---
 	var thrust_kn: float = 0.0
 	var max_thrust_kn: float = 0.0
 	var active_isp_num: float = 0.0
 	var active_isp_den: float = 0.0
-	var ctrl_torque: float = 0.0
-	var aero_stab: float = 0.0
-	var drag_sum: float = 0.45
+	var rw_torque: float = 0.0
+	var gimbal_torque: float = 0.0
 	var has_active_liq_eng: bool = false
-	var lowest_liq_tank_y: float = INF
 
-	# Find lowest attached fuel tanks to drain first (bottom-up staging!)
 	var liq_tanks: Array[Dictionary] = []
 	for p in live_parts:
 		if p["decoupled"]:
 			continue
 		var def: Dictionary = p["def"]
-		ctrl_torque += float(def.get("torque", 0.0))
-		aero_stab += float(def.get("aero_stability", 0.0))
-		drag_sum += float(def.get("drag_coeff", 0.15))
+		var role_t: String = def.get("part_role", "")
+		# Reaction wheel torque comes from command pods, probe cores, SAS wheels, and batteries/RTGs (NOT engine gimbal or RCS!)
+		if role_t != "liquid_engine" and role_t != "srb" and p["type"] != "rcs_block" and float(def.get("lift_power", 0.0)) <= 0.01:
+			rw_torque += float(def.get("torque", 0.0))
 		if def.get("fuel_type") == "liquid" and float(p["fuel"]) > 0.0001:
 			liq_tanks.append(p)
-			lowest_liq_tank_y = minf(lowest_liq_tank_y, p["local_pos"].y)
 
 	# AUTO_LAND smart descent throttle controller!
 	if sas_enabled and sas_mode == SASMode.AUTO_LAND and state == VesselState.FLYING:
-		_compute_autoland_throttle(dominant_body, radial_up, rel_vel)
+		_compute_autoland_throttle(dominant_body, radial_up, surface_vel)
 
-	# Check active engines & SRBs
-	var atmo_frac: float = clampf(current_atmo_density / 1.225, 0.0, 1.0)
+	# Authentic KSP Engine atmosphereCurve (mass flow mdot constant at fixed throttle; thrust scales with Isp(P)/Isp_vac!)
+	var atmo_atm: float = maxf(current_atmo_density / 1.225, 0.0)
 	var liq_fuel_needed: float = 0.0
 
 	for p in live_parts:
@@ -711,25 +1061,32 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		var role: String = def.get("part_role", "")
 		if role == "liquid_engine" and p["active"]:
 			var t_lim: float = float(p.get("thrust_limit", 1.0))
-			var t_max: float = float(def["thrust_kn"]) * t_lim
-			max_thrust_kn += t_max
+			var t_vac: float = float(def["thrust_kn"]) * t_lim
+			var isp_vac_e: float = float(def["isp_vac"])
+			var isp_atm_e: float = float(def["isp_atm"])
+			var eng_curve := KSPPhysics.compute_atmosphere_thrust(t_vac, isp_vac_e, isp_atm_e, atmo_atm)
+			var t_max_cur: float = float(eng_curve["thrust_kn"])
+			var isp_cur: float = float(eng_curve["isp"])
+			max_thrust_kn += t_max_cur
 			if liq_tanks.size() > 0 and throttle > 0.005:
 				has_active_liq_eng = true
-				var f_kn: float = t_max * throttle
-				var isp: float = lerpf(float(def["isp_vac"]), float(def["isp_atm"]), atmo_frac)
-				var mdot: float = f_kn / maxf(isp * PartCatalog.G0, 1.0)
+				var f_kn: float = t_max_cur * throttle
+				var mdot: float = float(eng_curve["mdot_full"]) * throttle
 				liq_fuel_needed += mdot * dt
 				thrust_kn += f_kn
 				active_isp_num += f_kn
-				active_isp_den += f_kn / maxf(isp, 1.0)
+				active_isp_den += f_kn / maxf(isp_cur, 1.0)
+				# Real Engine Gimbal Lever-Arm Torque: F * sin(5.5 deg) * |y_eng - y_com|!
+				var lever_arm: float = maxf(absf(float(p["local_pos"].y) - _com_y), 0.75)
+				gimbal_torque += f_kn * 0.0958 * lever_arm * 2.2
 				if p["exhaust_fx"] != null:
 					p["exhaust_fx"].update_exhaust(throttle * t_lim, current_atmo_density)
 				p["nozzle_heat"] = minf(1.0, float(p.get("nozzle_heat", 0.0)) + dt * 0.45 * throttle * t_lim)
-				# Visual Engine Gimbal Deflection (±5° based on steering input!)
+				# Visual Engine Gimbal Deflection (±5.5° responding to BOTH manual AND SAS PID commands!)
 				if p.get("model") is Node3D:
 					var gm := p["model"] as Node3D
-					var target_rx: float = clampf(-_manual_input.x * 0.09, -0.09, 0.09)
-					var target_rz: float = clampf(_manual_input.z * 0.09, -0.09, 0.09)
+					var target_rx: float = clampf(-_last_ctrl_cmd.x * 0.095, -0.095, 0.095)
+					var target_rz: float = clampf(_last_ctrl_cmd.z * 0.095, -0.095, 0.095)
 					gm.rotation.x = lerpf(gm.rotation.x, target_rx, minf(dt * 12.0, 1.0))
 					gm.rotation.z = lerpf(gm.rotation.z, target_rz, minf(dt * 12.0, 1.0))
 			else:
@@ -742,7 +1099,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 					gm2.rotation.z = lerpf(gm2.rotation.z, 0.0, minf(dt * 8.0, 1.0))
 			var ngm = p.get("nozzle_glow_mat")
 			if ngm is StandardMaterial3D:
-				var nh: float = float(p.get("nozzle_heat", 0.0))
+				var nh: float = maxf(float(p.get("nozzle_heat", 0.0)), current_blackbody_glow * 0.65)
 				var glow_k: float = smoothstep(0.18, 1.0, nh)
 				ngm.albedo_color = Color(1.0, lerpf(0.18, 0.48, glow_k), 0.04, glow_k * 0.42)
 				ngm.emission = Color(1.0, lerpf(0.15, 0.46, glow_k), lerpf(0.02, 0.12, glow_k))
@@ -750,30 +1107,25 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		elif role == "srb" and p["active"]:
 			if float(p["fuel"]) > 0.0001:
 				var s_lim: float = float(p.get("thrust_limit", 1.0))
-				var f_kn: float = float(def["thrust_kn"]) * s_lim
+				var s_vac: float = float(def["thrust_kn"]) * s_lim
+				var s_curve := KSPPhysics.compute_atmosphere_thrust(s_vac, float(def["isp_vac"]), float(def["isp_atm"]), atmo_atm)
+				var f_kn: float = float(s_curve["thrust_kn"])
+				var isp_s: float = float(s_curve["isp"])
 				max_thrust_kn += f_kn
-				var isp: float = lerpf(float(def["isp_vac"]), float(def["isp_atm"]), atmo_frac)
-				var burn: float = (f_kn / maxf(isp * PartCatalog.G0, 1.0)) * dt
+				var burn: float = float(s_curve["mdot_full"]) * dt
 				p["fuel"] = maxf(0.0, float(p["fuel"]) - burn)
 				thrust_kn += f_kn
 				active_isp_num += f_kn
-				active_isp_den += f_kn / maxf(isp, 1.0)
+				active_isp_den += f_kn / maxf(isp_s, 1.0)
 				if p["exhaust_fx"] != null:
 					p["exhaust_fx"].update_exhaust(1.0, current_atmo_density)
 			else:
 				if p["exhaust_fx"] != null:
 					p["exhaust_fx"].update_exhaust(0.0, current_atmo_density)
 
-	# Drain liquid fuel cleanly from active tanks (bottom-most tanks first)
+	# Drain liquid fuel with authentic KSP Asparagus / Fuel-Duct / Radial-Booster-First crossfeed priority!
 	if has_active_liq_eng and liq_fuel_needed > 0.0 and liq_tanks.size() > 0:
-		liq_tanks.sort_custom(func(a, b): return a["local_pos"].y < b["local_pos"].y)
-		var rem: float = liq_fuel_needed
-		for tk in liq_tanks:
-			if rem <= 0.0:
-				break
-			var take: float = minf(float(tk["fuel"]), rem)
-			tk["fuel"] = float(tk["fuel"]) - take
-			rem -= take
+		_drain_liquid_fuel(liq_tanks, liq_fuel_needed)
 
 	active_thrust_kn = thrust_kn
 	max_available_thrust_kn = max_thrust_kn
@@ -805,31 +1157,46 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 
 	SoundManager.set_engine_thrust(thrust_kn / maxf(max_thrust_kn, 80.0) if thrust_kn > 0.1 else 0.0, current_atmo_density)
 
-	# --- GRAVITY & SURFACE / LANDED STATE ---
+	# --- GRAVITY & SURFACE / LANDED / SPLASHED STATE ---
 	var g_accel_mag: float = dominant_body.mu / (dist_center * dist_center)
 	var gravity_vec: Vector3 = -radial_up * g_accel_mag
 
 	if state == VesselState.LANDED:
-		# Stay firmly planted on landed_body unless upward thrust exceeds gravity!
+		# Hold rocket down if TT18-A Launch Clamps are still attached; otherwise lift off when thrust > weight!
 		var thrust_up: float = (ship_basis.y * (thrust_kn / total_mass)).dot(radial_up)
-		if thrust_up > g_accel_mag * 1.04:
+		if (not has_active_launch_clamps()) and thrust_up > g_accel_mag * 1.04:
 			state = VesselState.FLYING
+			is_splashed = false
+			_in_water = false
+			_splash_settle_timer = 0.0
 			_ever_launched = true
 			_last_launch_time = Time.get_ticks_msec() * 0.001
-			# Small upward liftoff kick so it clears pad cleanly
+			# Small upward liftoff kick so it clears pad/water cleanly
 			var kick := radial_up * 0.8
 			vel_d = OrbitalMath.add64(dominant_body.vel_d, OrbitalMath.v64(kick.x, kick.y, kick.z))
 			emit_signal("status_message", "LIFTOFF from %s!" % dominant_body.display_name)
 		else:
-			# Keep locked to surface smoothly (also accommodates deploying/retracting legs!)
+			# Keep locked to surface (or gently wave-bobbing if SPLASHED on an ocean!)
 			var pad_extra: float = launchpad_deck_offset(dominant_body, landed_local_dir)
-			var target_r: float = dominant_body.get_surface_radius(landed_local_dir) + pad_extra - get_lowest_local_y()
+			var water_bob: float = 0.0
+			if is_splashed:
+				_water_bob_phase += minf(dt, 0.05)
+				water_bob = -1.15 + sin(_water_bob_phase * 1.85) * 0.14
+			var target_r: float = dominant_body.get_surface_radius(landed_local_dir) + pad_extra + water_bob - get_lowest_local_y()
 			var r_v := landed_local_dir * target_r
 			pos_d = OrbitalMath.add64(dominant_body.pos_d, OrbitalMath.v64(r_v.x, r_v.y, r_v.z))
 			vel_d = dominant_body.vel_d.duplicate()
 			ang_vel = Vector3.ZERO
 			current_g_force = g_accel_mag / 9.81
+			current_mach = 0.0
+			current_dyn_pressure_kpa = 0.0
+			current_aoa_deg = 0.0
 			reentry_heat = 0.0
+			crew_g_accum = maxf(0.0, crew_g_accum - 5000.0 * dt)
+			crew_g_load_frac = clampf(crew_g_accum / KSPPhysics.CREW_G_LOC_THRESH, 0.0, 1.0)
+			crew_g_warn = false
+			crew_g_loc = false
+			_update_rcs_puffs(0.0)
 			if aero_fx != null:
 				aero_fx.update_aero(Vector3.UP, 0.0, 0.0, 0.0, 0.0, 0.0)
 			return
@@ -837,95 +1204,139 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	# --- FLYING 6-DOF FORCES ---
 	var thrust_accel: Vector3 = ship_basis.y * (thrust_kn / total_mass)
 
-	# Atmospheric drag + parachute braking + Scaled Mach Condensation Cone & Wind-Friction Heating Fire!
-	var speed: float = rel_vel.length()
-	var drag_accel: Vector3 = Vector3.ZERO
-	reentry_heat = 0.0
-	# Calibrated sonic speed (115 m/s) for Terra's 12km scaled orbital regime (v_orbit ~343 m/s -> Mach 3.0!)
-	current_mach = (speed / 115.0) if current_atmo_density > 0.0002 else 0.0
-	current_dyn_pressure_kpa = 0.5 * current_atmo_density * speed * speed * 0.001
+	# Authentic KSP Two-Stage Parachute State Machine (ARMED -> SEMI_DEPLOYED drogue -> FULLY_DEPLOYED @ 750m!)
+	_step_parachute_state(atmo_atm, surface_speed)
+	var chute_area: float = 0.0
+	if chutes_deployed and chute_inflate > 0.04:
+		var chute_stage_mult: float = KSPPhysics.CHUTE_SEMI_DRAG_FRAC if chute_state == ChuteState.SEMI_DEPLOYED else 1.0
+		var norm_inf: float = clampf(chute_inflate / (0.38 if chute_state == ChuteState.SEMI_DEPLOYED else 1.0), 0.0, 1.0)
+		# Smooth progressive canopy inflation curve prevents unrealistic 1-frame 20G opening shock!
+		var blossom_k: float = pow(norm_inf, 2.2)
+		for p in live_parts:
+			if not p["decoupled"] and p["active"] and p["def"].get("part_role") == "parachute":
+				chute_area += float(p["def"].get("chute_drag", 115.0)) * chute_stage_mult * blossom_k
+	_aero_profile["chute_drag_area"] = chute_area
+	_aero_profile["total_mass"] = total_mass
 
-	# Skin temperature integration with real Heat Shield Ablator & Retrograde alignment check!
+	# Authentic KSP Aerodynamics: Mach DRAG_MULTIPLIER, DRAG_TIP streamlining, Pseudo-Reynolds, Lifting Surfaces & CoP-vs-CoM Torque!
+	var aero_res := KSPPhysics.compute_aero_forces_and_torque(surface_vel, ship_basis, current_atmo_density, _aero_profile, dt)
+	current_mach = float(aero_res["mach"])
+	current_dyn_pressure_kpa = float(aero_res["q_kpa"])
+	current_aoa_deg = float(aero_res["aoa_deg"])
+	current_drag_mult = float(aero_res["drag_mult"])
+	var drag_accel: Vector3 = aero_res["drag_accel"]
+	var lift_accel: Vector3 = aero_res["lift_accel"]
+	var aero_torque_local: Vector3 = aero_res["aero_torque_local"]
+	var aero_ctrl_torque: float = float(aero_res["aero_ctrl_torque"])
+
+	# Authentic KSP Two-Node Thermal Physics (Skin <-> Internal Conduction, T^4 Radiation, ModuleAblator Pyrolysis!)
 	var has_hs: bool = false
 	for p in live_parts:
 		if not p["decoupled"] and p["def"].get("part_role", "") == "heat_shield":
 			has_hs = true
 			break
-	max_skin_temp_k = 3200.0 if has_hs else 2100.0
-	var ambient_k: float = lerpf(4.0, 288.0, clampf(current_atmo_density / 1.225, 0.0, 1.0))
-	var shock_k: float = ambient_k
+	max_skin_temp_k = 3300.0 if has_hs else 2100.0
+	heat_shield_aligned = false
+	if current_atmo_density > 0.0001 and surface_speed > 1.0:
+		var vel_dot_nose: float = ship_basis.y.dot(surface_vel / surface_speed)
+		heat_shield_aligned = has_hs and ablator_remaining > 0.05 and vel_dot_nose < -0.45
+
+	var eng_heat_frac: float = clampf(active_thrust_kn / maxf(max_available_thrust_kn, 1.0), 0.0, 1.0) if active_thrust_kn > 0.5 else 0.0
+	var therm_res := KSPPhysics.step_thermal_two_node(
+		current_skin_temp_k, current_internal_temp_k, ablator_remaining,
+		has_hs, heat_shield_aligned, current_atmo_density, surface_speed, eng_heat_frac, dt
+	)
+	current_skin_temp_k = float(therm_res["skin_temp_k"])
+	current_internal_temp_k = float(therm_res["internal_temp_k"])
+	ablator_remaining = float(therm_res["ablator_remaining"])
+	current_blackbody_glow = float(therm_res["blackbody_glow"])
+
+	# Real KSP Thermal Failure on sustained unshielded hypersonic overheat!
+	if current_skin_temp_k >= max_skin_temp_k:
+		_overheat_timer += dt
+		if _overheat_timer >= 0.65:
+			state = VesselState.CRASHED
+			throttle = 0.0
+			_update_all_exhaust(0.0)
+			_update_rcs_puffs(0.0)
+			SoundManager.stop_engine()
+			SoundManager.play_sfx("explosion", -2.0)
+			var boom_w := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, origin_d))
+			ExhaustFX.spawn_explosion(fx_parent, boom_w)
+			vessel_root.visible = false
+			emit_signal("status_message", "CRITICAL OVERHEAT! Vessel burned up on reentry (%.0f K)!" % current_skin_temp_k)
+			emit_signal("vessel_crashed", dominant_body, surface_speed)
+			return
+	else:
+		_overheat_timer = maxf(0.0, _overheat_timer - dt * 1.5)
+
+	# Visual Transonic Mach Vapor Cone + Hypersonic Wind-Friction Fire FX!
 	var vapor_str: float = 0.0
 	var fire_str: float = 0.0
 	var thermal_blend: float = 0.0
-	heat_shield_aligned = false
-
-	if current_atmo_density > 0.0001 and speed > 0.1:
-		var eff_cd: float = maxf(drag_sum, 0.25)
-		var chute_area: float = 0.0
-		if chutes_deployed and chute_inflate > 0.05:
-			for p in live_parts:
-				if not p["decoupled"] and p["active"] and p["def"].get("part_role") == "parachute":
-					chute_area += float(p["def"].get("chute_drag", 110.0)) * chute_inflate
-		# Aerodynamic drag acceleration F_d / m = 0.5 * rho * v^2 * CdA / (m * 1000kg)
-		var drag_force_kn: float = 0.5 * current_atmo_density * speed * speed * (eff_cd * 0.008 + chute_area * 0.0065)
-		var max_drag_accel: float = speed / maxf(dt, 0.005) * 0.85
-		drag_accel = -rel_vel.normalized() * minf(drag_force_kn / total_mass, max_drag_accel)
-
-		# Convective wind-friction shock temperature (ram-air compression heating proportional to rho^0.5 * v^1.6)
-		var raw_shock_k: float = ambient_k + 12.5 * pow(speed, 0.88) * pow(clampf(current_atmo_density, 0.0, 2.0), 0.48)
-		var vel_dot_nose: float = ship_basis.y.dot(rel_vel / speed)
-		heat_shield_aligned = has_hs and ablator_remaining > 0.05 and vel_dot_nose < -0.45
-		if heat_shield_aligned and raw_shock_k > 650.0:
-			var heat_flux: float = (raw_shock_k - 650.0) * 0.0045
-			ablator_remaining = maxf(0.0, ablator_remaining - heat_flux * dt)
-			shock_k = ambient_k + (raw_shock_k - ambient_k) * 0.24
-		else:
-			shock_k = raw_shock_k
-
-		# 1. Prandtl-Glauert Transonic Air-Resistance Vapor Cone ("batas er badha": Mach 0.72..2.05, peaks ~Mach 1.15!)
+	reentry_heat = 0.0
+	if current_atmo_density > 0.0001 and surface_speed > 0.1:
 		var mach_rise := smoothstep(0.70, 1.05, current_mach)
 		var mach_fall := 1.0 - smoothstep(1.55, 2.15, current_mach)
 		var moist_k := smoothstep(0.06, 0.34, current_atmo_density)
 		vapor_str = clampf(mach_rise * mach_fall * moist_k, 0.0, 1.0)
 
-		# 2. Hypersonic Wind-Friction Aerodynamic Heating Fire (kicks in Mach > 1.48 in dense air -> roaring fire Mach 2.3+!)
 		var heat_flux_k := clampf((current_mach - 1.45) / 1.15, 0.0, 1.0) * smoothstep(0.004, 0.085, current_atmo_density)
-		# Dynamic pressure boost makes dense low-altitude high-speed flight & reentry blaze even hotter!
 		var q_heat_boost := smoothstep(4.5, 18.0, current_dyn_pressure_kpa) * smoothstep(1.30, 1.85, current_mach)
 		fire_str = clampf(maxf(heat_flux_k, q_heat_boost * 0.85), 0.0, 1.0)
 		thermal_blend = clampf((current_mach - 1.38) / 0.85, 0.0, 1.0)
 		reentry_heat = clampf(fire_str * thermal_blend, 0.0, 1.0)
 
-	var conv_rate: float = clampf(0.18 + current_atmo_density * 1.6, 0.08, 2.2)
-	current_skin_temp_k = lerpf(current_skin_temp_k, shock_k, minf(dt * conv_rate, 1.0))
-
 	if aero_fx != null:
-		var local_air := (ship_basis.inverse() * (rel_vel / maxf(speed, 0.1))).normalized() if speed > 2.0 else Vector3.UP
-		var eng_frac := clampf(active_thrust_kn / maxf(max_available_thrust_kn, 1.0), 0.0, 1.0)
-		aero_fx.update_aero(local_air, vapor_str, fire_str, thermal_blend, current_dyn_pressure_kpa, eng_frac)
+		var local_air := (ship_basis.inverse() * (surface_vel / maxf(surface_speed, 0.1))).normalized() if surface_speed > 2.0 else Vector3.UP
+		aero_fx.update_aero(local_air, vapor_str, fire_str, thermal_blend, current_dyn_pressure_kpa, eng_heat_frac)
 
-	# Step Electric Charge (Solar 1/r^2 flux + Planet Eclipse shadow + Engine Alternator + SAS draw)
+	# Authentic KSP 6-DOF RCS Translation Impulse & Monopropellant consumption!
+	var rcs_trans_accel := Vector3.ZERO
+	var rcs_active_trans: float = 0.0
+	var rcs_available: bool = rcs_enabled and has_rcs and monopropellant > 0.01
+	if rcs_available and _rcs_trans_input.length_squared() > 0.001:
+		var t_vec: Vector3 = _rcs_trans_input.limit_length(1.0)
+		rcs_active_trans = t_vec.length()
+		var rcs_force_kn: float = float(rcs_part_count) * 4.2
+		rcs_trans_accel = (ship_basis * t_vec) * (rcs_force_kn / total_mass)
+		monopropellant = maxf(0.0, monopropellant - rcs_active_trans * float(rcs_part_count) * 0.16 * dt)
+
+	# Step Electric Charge (Solar 1/r^2 flux + Planet Eclipse + RTG + Engine Alternator + SAS draw)
 	_step_electric_charge(dt, dominant_body, sun_pos_d)
 
-	var total_accel: Vector3 = gravity_vec + thrust_accel + drag_accel
-	current_g_force = (thrust_accel + drag_accel).length() / 9.81
+	var non_grav_accel: Vector3 = thrust_accel + drag_accel + lift_accel + rcs_trans_accel
+	var total_accel: Vector3 = gravity_vec + non_grav_accel
+	current_g_force = non_grav_accel.length() / 9.81
+
+	# KSP Crew Sustained G-Load Accumulation (kerbalGPower = 4)
+	var g_res := KSPPhysics.step_crew_g_load(crew_g_accum, current_g_force, dt)
+	crew_g_accum = float(g_res["accum"])
+	crew_g_load_frac = float(g_res["frac"])
+	crew_g_warn = bool(g_res["warn"])
+	crew_g_loc = bool(g_res["loc"])
 
 	# Symplectic Euler integration in 64-bit coordinates
 	vel_d = OrbitalMath.add64(vel_d, OrbitalMath.v64(total_accel.x * dt, total_accel.y * dt, total_accel.z * dt))
 	pos_d = OrbitalMath.add64(pos_d, OrbitalMath.scale64(vel_d, dt))
 
-	# --- ATTITUDE TORQUE, AERODYNAMIC STABILITY & SAS ---
-	_step_attitude(dt, ctrl_torque, aero_stab, radial_up, rel_vel, target_burn_dir, maneuver_burn_dir)
+	# --- ATTITUDE TORQUE: REAL MOMENT OF INERTIA, PID SAS, ENGINE GIMBAL, FINS, CoP-vs-CoM & RCS ---
+	var rcs_rot_act: float = _step_attitude(
+		dt, rw_torque, gimbal_torque, aero_ctrl_torque, aero_torque_local,
+		radial_up, rel_pos, surface_vel, orbit_vel, target_burn_dir, maneuver_burn_dir
+	)
+	_update_rcs_puffs(clampf(maxf(rcs_active_trans, rcs_rot_act), 0.0, 1.0) if rcs_available else 0.0)
 
-	# --- PLANETARY SURFACE TOUCHDOWN / CRASH CHECK ---
+	# --- PLANETARY SURFACE / OCEAN BUOYANCY TOUCHDOWN / CRASH CHECK ---
 	var new_rel := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, dominant_body.pos_d))
 	var new_dist: float = new_rel.length()
 	var new_up := new_rel / maxf(new_dist, 1.0)
 	var pad_h: float = launchpad_deck_offset(dominant_body, new_up)
 	var ground_r: float = dominant_body.get_surface_radius(new_up) + pad_h
 	var lowest_r: float = new_dist + get_lowest_local_y()
+	var over_ocean: bool = KSPPhysics.is_ocean_surface(dominant_body, new_up, pad_h)
 
-	if lowest_r <= ground_r:
+	if lowest_r <= ground_r or (_in_water and over_ocean and lowest_r <= ground_r + 1.4):
 		var new_rel_vel := OrbitalMath.to_vec3(OrbitalMath.sub64(vel_d, dominant_body.vel_d))
 		var v_down: float = -new_rel_vel.dot(new_up)
 		var v_total: float = new_rel_vel.length()
@@ -935,12 +1346,78 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 		var safe_speed: float = 11.5 if (has_landing_legs and gear_anim > 0.6) else 7.2
 		var recently_launched: bool = (Time.get_ticks_msec() * 0.001 - _last_launch_time) < 1.2
 
-		# a gas giant has no ground: whatever sinks that deep is crushed
+		if over_ocean and not dominant_body.is_gas:
+			# Authentic KSP Ocean Splashdown & Archimedes Buoyancy!
+			var water_safe: float = safe_speed * KSPPhysics.BUOYANCY_CRASH_TOL_MULT
+			if (not _in_water) and (not recently_launched) and (v_total > water_safe or upright_dot < 0.18):
+				state = VesselState.CRASHED
+				throttle = 0.0
+				_update_all_exhaust(0.0)
+				_update_rcs_puffs(0.0)
+				SoundManager.stop_engine()
+				SoundManager.play_sfx("explosion", -2.0)
+				var crash_w := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, origin_d))
+				ExhaustFX.spawn_explosion(fx_parent, crash_w)
+				vessel_root.visible = false
+				emit_signal("vessel_crashed", dominant_body, v_total)
+				return
+			if not _in_water:
+				_in_water = true
+				_splash_impact_speed = v_total
+				_splash_settle_timer = 0.0
+				if _ever_launched and not recently_launched:
+					emit_signal("status_message", "SPLASHDOWN on %s ocean! Buoyancy stabilizing..." % dominant_body.display_name)
+			var sub_depth: float = maxf(ground_r - lowest_r, 0.0)
+			var hull_h: float = maxf((_top_y_hull - _bottom_y_no_legs) * VESSEL_SCALE, 3.0)
+			var bres := KSPPhysics.step_ocean_buoyancy(new_rel_vel, new_up, g_accel_mag, sub_depth, hull_h, dt)
+			var b_acc: Vector3 = bres["accel"]
+			vel_d = OrbitalMath.add64(vel_d, OrbitalMath.v64(b_acc.x * dt, b_acc.y * dt, b_acc.z * dt))
+			# Prevent plunging deeper than 45% hull depth into seabed
+			var min_r_water: float = ground_r - minf(hull_h * 0.42, 4.5) - get_lowest_local_y()
+			if new_dist < min_r_water:
+				var clamp_v := new_up * min_r_water
+				pos_d = OrbitalMath.add64(dominant_body.pos_d, OrbitalMath.v64(clamp_v.x, clamp_v.y, clamp_v.z))
+			# Buoyant righting torque gently uprights the floating capsule
+			ship_basis = ship_basis.slerp(_align_basis_up(ship_basis, new_up), minf(dt * 3.2, 1.0)).orthonormalized()
+			ang_vel = ang_vel.lerp(Vector3.ZERO, minf(dt * 5.0, 1.0))
+			if v_total < 1.5 and chutes_deployed:
+				chute_state = ChuteState.CUT
+				chutes_deployed = false
+			if bool(bres["settled"]) or v_total < 1.15:
+				_splash_settle_timer += dt
+			else:
+				_splash_settle_timer = maxf(0.0, _splash_settle_timer - dt * 0.5)
+			if _splash_settle_timer >= 0.30 and throttle < 0.05:
+				var float_r: float = ground_r - 1.15 - get_lowest_local_y()
+				var float_v := new_up * float_r
+				pos_d = OrbitalMath.add64(dominant_body.pos_d, OrbitalMath.v64(float_v.x, float_v.y, float_v.z))
+				vel_d = dominant_body.vel_d.duplicate()
+				ang_vel = Vector3.ZERO
+				ship_basis = _align_basis_up(ship_basis, new_up)
+				state = VesselState.LANDED
+				is_splashed = true
+				_in_water = false
+				landed_body = dominant_body
+				landed_local_dir = new_up
+				throttle = 0.0
+				chute_state = ChuteState.CUT
+				chutes_deployed = false
+				chute_inflate = 0.0
+				_update_all_exhaust(0.0)
+				_update_rcs_puffs(0.0)
+				SoundManager.stop_engine()
+				if _ever_launched and not recently_launched:
+					SoundManager.play_sfx("landed", -4.0)
+					emit_signal("landed_safely", dominant_body, _splash_impact_speed)
+			return
+
+		# Solid terrain (or gas giant crush)
 		if dominant_body.is_gas or ((not recently_launched) and (v_total > safe_speed or upright_dot < 0.45)):
 			# CRASH!
 			state = VesselState.CRASHED
 			throttle = 0.0
 			_update_all_exhaust(0.0)
+			_update_rcs_puffs(0.0)
 			SoundManager.stop_engine()
 			SoundManager.play_sfx("explosion", -2.0)
 			var crash_world := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, origin_d))
@@ -958,24 +1435,78 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 			# Gently align vessel upright onto surface normal
 			ship_basis = _align_basis_up(ship_basis, new_up)
 			state = VesselState.LANDED
+			is_splashed = false
+			_in_water = false
 			landed_body = dominant_body
 			landed_local_dir = new_up
 			throttle = 0.0
+			chute_state = ChuteState.CUT
 			chutes_deployed = false
 			chute_inflate = 0.0
 			_update_all_exhaust(0.0)
+			_update_rcs_puffs(0.0)
 			SoundManager.stop_engine()
 			if _ever_launched and not recently_launched:
 				SoundManager.play_sfx("landed", -4.0)
 				emit_signal("landed_safely", dominant_body, v_total)
+	else:
+		_in_water = false
+
+
+func _drain_liquid_fuel(liq_tanks: Array[Dictionary], amount: float) -> void:
+	# Build donor set from intact FTX-2 External Fuel Ducts!
+	var donor_uids: Dictionary = {}
+	for lk in _compound_links:
+		if str(lk.get("kind", "")) == "fuel":
+			var du: int = int(lk.get("donor_uid", -1))
+			if du >= 0:
+				donor_uids[du] = true
+
+	var tier0: Array[Dictionary] = [] # Fuel-duct Asparagus donors
+	var tier1: Array[Dictionary] = [] # Radial side-booster tanks (balanced parallel drain!)
+	var tier2: Array[Dictionary] = [] # Central core tanks (bottom-most first!)
+	for tk in liq_tanks:
+		if donor_uids.has(int(tk["uid"])):
+			tier0.append(tk)
+		elif bool(tk.get("is_radial_booster", false)):
+			tier1.append(tk)
+		else:
+			tier2.append(tk)
+
+	var rem: float = amount
+	# Drain balanced tiers evenly across all tanks in the tier (keeps radial cores symmetric!)
+	for bal_tier in [tier0, tier1]:
+		if rem <= 1e-6 or bal_tier.is_empty():
+			continue
+		var tier_avail: float = 0.0
+		for tk in bal_tier:
+			tier_avail += float(tk["fuel"])
+		if tier_avail <= 1e-6:
+			continue
+		var take_tot: float = minf(tier_avail, rem)
+		var frac: float = take_tot / tier_avail
+		for tk in bal_tier:
+			var take_i: float = minf(float(tk["fuel"]), float(tk["fuel"]) * frac)
+			tk["fuel"] = maxf(0.0, float(tk["fuel"]) - take_i)
+		rem -= take_tot
+
+	# Drain remaining core stack tanks bottom-most first!
+	if rem > 1e-6 and not tier2.is_empty():
+		tier2.sort_custom(func(a, b): return a["local_pos"].y < b["local_pos"].y)
+		for tk in tier2:
+			if rem <= 1e-6:
+				break
+			var take: float = minf(float(tk["fuel"]), rem)
+			tk["fuel"] = maxf(0.0, float(tk["fuel"]) - take)
+			rem -= take
 
 
 func _compute_autoland_throttle(body: CelestialBody, radial_up: Vector3, rel_vel: Vector3) -> void:
 	# Deploy landing legs automatically below 350m AGL!
 	if has_landing_legs and not gear_deployed and current_altitude_agl < 350.0:
 		toggle_gear()
-	# Deploy parachutes automatically if planet has atmosphere and below 1200m
-	if has_parachutes and not chutes_deployed and body.has_atmosphere and current_altitude_agl < 1200.0 and rel_vel.length() < 260.0:
+	# Arm/deploy parachutes automatically if planet has atmosphere and below 1200m
+	if has_parachutes and chute_state == ChuteState.STOWED and body.has_atmosphere and current_altitude_agl < 1200.0 and rel_vel.length() < 260.0:
 		deploy_parachutes()
 
 	var v_rad: float = rel_vel.dot(radial_up) # negative = descending
@@ -1002,42 +1533,78 @@ func _compute_autoland_throttle(body: CelestialBody, radial_up: Vector3, rel_vel
 		throttle = clampf(need_accel / max_a, 0.0, 1.0)
 
 
-func _step_attitude(dt: float, ctrl_torque: float, aero_stab: float,
-		radial_up: Vector3, rel_vel: Vector3, target_burn_dir: Vector3, maneuver_burn_dir: Vector3 = Vector3.ZERO) -> void:
-	var eff_torque: float = (ctrl_torque + (18.0 if active_thrust_kn > 1.0 else 0.0)) / maxf(total_mass * 2.4, 2.0)
-	eff_torque = clampf(eff_torque, 1.2, 6.5)
+func _step_attitude(dt: float, rw_torque: float, gimbal_torque: float, aero_ctrl_torque: float,
+		aero_torque_local: Vector3, radial_up: Vector3, rel_pos: Vector3,
+		air_vel: Vector3, orb_vel: Vector3, target_burn_dir: Vector3, maneuver_burn_dir: Vector3 = Vector3.ZERO) -> float:
+	# 1. Real Torque Sources (Reaction Wheels require EC; Gimbal requires active liquid engine; Aero Fins require Q; RCS requires [R] + Monoprop!)
+	var rw_avail: float = rw_torque if electric_charge > 0.05 else 0.0
+	var rcs_avail: float = (float(rcs_part_count) * 18.0) if (rcs_enabled and has_rcs and monopropellant > 0.01) else 0.0
+	var total_pitch_torque: float = rw_avail + gimbal_torque + aero_ctrl_torque + rcs_avail
+	var total_roll_torque: float = rw_avail * 0.75 + aero_ctrl_torque * 0.65 + rcs_avail * 0.85
 
-	# Manual W/S (pitch X), A/D (yaw Z), Q/E (roll Y)
+	# True Rigid-Body Angular Acceleration limit: alpha_max = tau / I!
+	var i_p: float = maxf(moment_of_inertia_pitch, 0.85)
+	var i_r: float = maxf(moment_of_inertia_roll, 0.35)
+	var max_alpha_pitch: float = clampf((total_pitch_torque * 1.45) / i_p, 0.0, 6.0)
+	var max_alpha_roll: float = clampf((total_roll_torque * 1.25) / i_r, 0.0, 5.5)
+
+	# 2. External Aerodynamic Weathercock / Flip Torque (CoP vs CoM!) + Parachute Pendulum Righting Torque!
+	var air_speed: float = air_vel.length()
+	if current_atmo_density > 0.0005 and air_speed > 2.5:
+		if chutes_deployed and chute_inflate > 0.08:
+			# Deployed parachute pulls nose smoothly upright opposite airflow!
+			var chute_up := (-air_vel).normalized()
+			var local_chute_up := (ship_basis.inverse() * chute_up).normalized()
+			var err_c := Vector3.UP.cross(local_chute_up)
+			var c_gain: float = 5.5 if chute_state == ChuteState.FULLY_DEPLOYED else 3.2
+			ang_vel += (err_c * c_gain - Vector3(ang_vel.x, 0.0, ang_vel.z) * 2.8) * dt
+		elif aero_torque_local.length_squared() > 1e-6:
+			var aero_alpha: Vector3 = (aero_torque_local / i_p).limit_length(4.2)
+			ang_vel += aero_alpha * dt
+			# Natural aerodynamic pitch/yaw damping in dense air
+			var air_damp: float = clampf(current_dyn_pressure_kpa * 0.045, 0.0, 1.4)
+			ang_vel = ang_vel.lerp(Vector3.ZERO, minf(dt * air_damp, 1.0))
+
+	# 3. Manual Pilot Input OR Critically-Damped Torque-Limited KSP PID SAS Controller!
 	var has_manual: bool = _manual_input.length() > 0.02
-	if has_manual:
-		ang_vel += _manual_input * eff_torque * 1.35 * dt
-
-	# Aerodynamic weathercock stability from Fins & Parachutes!
-	var speed: float = rel_vel.length()
-	if current_atmo_density > 0.005 and speed > 4.0:
-		if chutes_deployed and chute_inflate > 0.1:
-			# Parachute pulls rocket upright (nose toward -vel)
-			var chute_up := (-rel_vel).normalized()
-			_steer_nose_toward(chute_up, 4.5, dt)
-		elif aero_stab > 0.2:
-			var vel_dir := rel_vel / speed
-			var stab_gain: float = clampf(aero_stab * current_atmo_density * speed * 0.004, 0.0, 2.2)
-			_steer_nose_toward(vel_dir, stab_gain, dt)
-
-	# SAS Flight Computer
-	if sas_enabled and not has_manual:
+	var ctrl_alpha := Vector3.ZERO
+	if has_manual and (max_alpha_pitch > 0.01 or max_alpha_roll > 0.01):
+		ctrl_alpha = Vector3(
+			_manual_input.x * max_alpha_pitch,
+			_manual_input.y * max_alpha_roll,
+			_manual_input.z * max_alpha_pitch
+		)
+		ang_vel += ctrl_alpha * dt
+		# Gentle rate limit feel when SAS is on and user releases another axis
+		if sas_enabled:
+			if absf(_manual_input.x) < 0.02: ang_vel.x = move_toward(ang_vel.x, 0.0, max_alpha_pitch * 0.75 * dt)
+			if absf(_manual_input.y) < 0.02: ang_vel.y = move_toward(ang_vel.y, 0.0, max_alpha_roll * 0.75 * dt)
+			if absf(_manual_input.z) < 0.02: ang_vel.z = move_toward(ang_vel.z, 0.0, max_alpha_pitch * 0.75 * dt)
+		_last_ctrl_cmd = _manual_input
+	elif sas_enabled and (max_alpha_pitch > 0.01 or max_alpha_roll > 0.01):
 		var desired_dir := Vector3.ZERO
+		# Choose Surface velocity in lower atmosphere, Orbital velocity in space (authentic KSP SAS!)
+		var ref_vel: Vector3 = air_vel if current_atmo_density > 0.004 else orb_vel
+		var ref_spd: float = ref_vel.length()
 		match sas_mode:
 			SASMode.STAB:
-				ang_vel = ang_vel.lerp(Vector3.ZERO, minf(dt * 6.0, 1.0))
+				desired_dir = Vector3.ZERO
 			SASMode.PROGRADE:
-				if speed > 1.0:
-					desired_dir = rel_vel / speed
+				if ref_spd > 1.0:
+					desired_dir = ref_vel / ref_spd
 			SASMode.RETROGRADE:
-				if speed > 1.0:
-					desired_dir = -rel_vel / speed
+				if ref_spd > 1.0:
+					desired_dir = -ref_vel / ref_spd
 			SASMode.RADIAL_OUT:
 				desired_dir = radial_up
+			SASMode.NORMAL:
+				var h_vec := rel_pos.cross(orb_vel)
+				if h_vec.length() > 1.0:
+					desired_dir = h_vec.normalized()
+			SASMode.ANTI_NORMAL:
+				var h_vec2 := rel_pos.cross(orb_vel)
+				if h_vec2.length() > 1.0:
+					desired_dir = -h_vec2.normalized()
 			SASMode.TARGET:
 				if target_burn_dir.length() > 0.1:
 					desired_dir = target_burn_dir.normalized()
@@ -1045,22 +1612,35 @@ func _step_attitude(dt: float, ctrl_torque: float, aero_stab: float,
 				if maneuver_burn_dir.length() > 0.1:
 					desired_dir = maneuver_burn_dir.normalized()
 			SASMode.AUTO_LAND:
-				var v_rad: float = rel_vel.dot(radial_up)
-				var v_horiz := rel_vel - radial_up * v_rad
+				var v_rad: float = air_vel.dot(radial_up)
+				var v_horiz := air_vel - radial_up * v_rad
 				if v_horiz.length() > 1.2 and current_altitude_agl > 4.0:
-					# Lean smoothly against horizontal drift while keeping vertical thrust component strong!
 					var brake_h := -v_horiz.normalized()
 					var tilt_w: float = clampf(v_horiz.length() * 0.08, 0.05, 0.52)
 					desired_dir = (radial_up + brake_h * tilt_w).normalized()
 				else:
 					desired_dir = radial_up
 
-		if desired_dir.length() > 0.1:
-			_steer_nose_toward(desired_dir, eff_torque * 1.4, dt)
-			ang_vel = ang_vel.lerp(Vector3.ZERO, minf(dt * 4.5, 1.0))
+		ctrl_alpha = KSPPhysics.compute_sas_pid_accel(ship_basis, ang_vel, desired_dir, max_alpha_pitch, max_alpha_roll)
+		ang_vel += ctrl_alpha * dt
+		_last_ctrl_cmd = Vector3(
+			clampf(ctrl_alpha.x / maxf(max_alpha_pitch, 0.5), -1.0, 1.0),
+			clampf(ctrl_alpha.y / maxf(max_alpha_roll, 0.5), -1.0, 1.0),
+			clampf(ctrl_alpha.z / maxf(max_alpha_pitch, 0.5), -1.0, 1.0)
+		)
 	else:
-		# Natural gentle rotational damping so rocket is enjoyable to fly with keyboard!
-		ang_vel = ang_vel.lerp(Vector3.ZERO, minf(dt * (2.6 if sas_enabled else 0.35), 1.0))
+		_last_ctrl_cmd = Vector3.ZERO
+		# Very gentle micro-damping in free tumble (keeps uncontrolled ships realistically spinning!)
+		ang_vel = ang_vel.lerp(Vector3.ZERO, minf(dt * 0.12, 1.0))
+
+	# Consume EC proportional to reaction-wheel usage, and Monopropellant proportional to RCS rotation usage!
+	var ctrl_effort: float = clampf(ctrl_alpha.length() / maxf(max_alpha_pitch, 0.5), 0.0, 1.0)
+	if rw_avail > 0.1 and ctrl_effort > 0.02:
+		electric_charge = maxf(0.0, electric_charge - ctrl_effort * 0.22 * dt)
+	var rcs_rot_activity: float = 0.0
+	if rcs_avail > 0.1 and ctrl_effort > 0.05:
+		rcs_rot_activity = ctrl_effort
+		monopropellant = maxf(0.0, monopropellant - rcs_rot_activity * float(rcs_part_count) * 0.11 * dt)
 
 	ang_vel = ang_vel.limit_length(2.4)
 	# Integrate local angular velocity onto ship_basis
@@ -1069,6 +1649,7 @@ func _step_attitude(dt: float, ctrl_torque: float, aero_stab: float,
 		ship_basis = ship_basis.rotated(ship_basis.y, ang_vel.y * dt)
 		ship_basis = ship_basis.rotated(ship_basis.z, ang_vel.z * dt)
 		ship_basis = ship_basis.orthonormalized()
+	return rcs_rot_activity
 
 
 func _steer_nose_toward(target_world_dir: Vector3, strength: float, dt: float) -> void:
@@ -1078,7 +1659,6 @@ func _steer_nose_toward(target_world_dir: Vector3, strength: float, dt: float) -
 	var cos_a: float = clampf(cur_up.dot(target_world_dir), -1.0, 1.0)
 	if sin_a < 1e-4:
 		if cos_a < -0.99:
-			# 180 deg flip smoothly around local X
 			ship_basis = ship_basis.rotated(ship_basis.x, clampf(strength * dt, 0.0, 0.08)).orthonormalized()
 		return
 	var angle: float = atan2(sin_a, cos_a)
@@ -1099,60 +1679,96 @@ func _align_basis_up(b: Basis, target_up: Vector3) -> Basis:
 func _init_resource_pools() -> void:
 	max_electric_charge = 150.0
 	max_ablator = 0.0
+	max_monopropellant = 0.0
 	for p in live_parts:
 		if p["decoupled"]:
 			continue
-		var role: String = p["def"].get("part_role", "")
-		if role == "command":
+		var def: Dictionary = p["def"]
+		var role: String = def.get("part_role", "")
+		var ptype: String = str(p["type"])
+		if def.get("is_pod", false) or role == "command":
 			max_electric_charge += 120.0
+			max_monopropellant += 20.0
+		var ec_bonus: float = float(def.get("elec_charge", 0.0))
+		if ec_bonus > 0.0:
+			max_electric_charge += ec_bonus
 		elif role == "battery" or role == "utility":
 			max_electric_charge += 250.0
-		elif role == "heat_shield":
+		if role == "heat_shield":
 			max_ablator += 200.0
+		if ptype == "rcs_tank":
+			max_monopropellant += 120.0
+		elif ptype == "rcs_block":
+			max_monopropellant += 25.0
 	electric_charge = max_electric_charge
 	ablator_remaining = max_ablator
+	monopropellant = max_monopropellant
 
 
 func _step_electric_charge(dt: float, dominant_body: CelestialBody, sun_pos_d: PackedFloat64Array) -> void:
 	var gen: float = 0.0
-	var drain: float = 0.06 # Baseline avionics draw
+	var drain: float = 0.05 # Baseline avionics draw
 	if sas_enabled and state == VesselState.FLYING:
-		drain += 0.28 + ang_vel.length() * 0.35
+		drain += 0.24 + ang_vel.length() * 0.30
 
 	# Engine alternator charges batteries while liquid engines fire!
 	if active_thrust_kn > 5.0:
 		gen += clampf(active_thrust_kn * 0.03, 0.8, 12.0)
 
+	# Continuous PB-NUK Radioisotope RTG nuclear power (works even in deep space & planet eclipse!)
+	var solar_power_w: float = 0.0
+	for p in live_parts:
+		if p["decoupled"]:
+			continue
+		var ptype: String = str(p["type"])
+		var role: String = p["def"].get("part_role", "")
+		if ptype == "rtg_generator":
+			gen += 1.65
+		elif role == "solar_panel" or role == "solar":
+			solar_power_w += 11.0 if ptype == "solar_gigantor" else 4.5
+
 	# Solar panel inverse-square flux with real planetary eclipse check!
 	in_eclipse = false
-	if solar_deployed and solar_anim > 0.5:
-		var solar_count: int = 0
-		for p in live_parts:
-			if not p["decoupled"] and p["def"].get("part_role", "") == "solar":
-				solar_count += 1
-		if solar_count > 0:
-			var sun_d := sun_pos_d if sun_pos_d.size() == 3 else OrbitalMath.v64(0.0, 0.0, 0.0)
-			var to_sun := OrbitalMath.to_vec3(OrbitalMath.sub64(sun_d, pos_d))
-			var sun_dist := maxf(to_sun.length(), 1.0e6)
-			var sun_dir := to_sun / sun_dist
-			if dominant_body != null and not dominant_body.is_star:
-				var rel_body := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, dominant_body.pos_d))
-				var proj := rel_body.dot(sun_dir)
-				if proj < 0.0:
-					var perp_sq := maxf(rel_body.length_squared() - proj * proj, 0.0)
-					if perp_sq < dominant_body.radius * dominant_body.radius * 0.98:
-						in_eclipse = true
-			if not in_eclipse:
-				# Inverse-square solar flux normalized to Terra orbit (~2.72e8 m)
-				var ref_au := 22660.0 * 12000.0
-				var flux := clampf(pow(ref_au / sun_dist, 2.0), 0.08, 6.0)
-				gen += float(solar_count) * 4.5 * flux
+	if solar_deployed and solar_anim > 0.5 and solar_power_w > 0.1:
+		var sun_d := sun_pos_d if sun_pos_d.size() == 3 else OrbitalMath.v64(0.0, 0.0, 0.0)
+		var to_sun := OrbitalMath.to_vec3(OrbitalMath.sub64(sun_d, pos_d))
+		var sun_dist := maxf(to_sun.length(), 1.0e6)
+		var sun_dir := to_sun / sun_dist
+		if dominant_body != null and not dominant_body.is_star:
+			var rel_body := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, dominant_body.pos_d))
+			var proj := rel_body.dot(sun_dir)
+			if proj < 0.0:
+				var perp_sq := maxf(rel_body.length_squared() - proj * proj, 0.0)
+				if perp_sq < dominant_body.radius * dominant_body.radius * 0.98:
+					in_eclipse = true
+		if not in_eclipse:
+			# Inverse-square solar flux normalized to Terra orbit (~2.72e8 m)
+			var ref_au := 22660.0 * 12000.0
+			var flux := clampf(pow(ref_au / sun_dist, 2.0), 0.08, 6.0)
+			gen += solar_power_w * flux
 
 	net_ec_rate = gen - drain
 	electric_charge = clampf(electric_charge + net_ec_rate * minf(dt, 1.5), 0.0, max_electric_charge)
-	if electric_charge <= 0.01 and sas_enabled:
+	if electric_charge <= 0.01 and sas_enabled and not (rcs_enabled and has_rcs and monopropellant > 0.01):
 		sas_enabled = false
-		emit_signal("status_message", "Electric Charge depleted! Deploy Solar Arrays [U] or fire engines.")
+		emit_signal("status_message", "Electric Charge depleted! Deploy Solar Arrays [U], enable RCS [R], or fire engines.")
+
+
+func _update_rcs_puffs(intensity: float) -> void:
+	rcs_puff_intensity = intensity
+	var jitter: float = 0.88 + 0.24 * sin(float(Time.get_ticks_msec()) * 0.065)
+	for p in live_parts:
+		if p["decoupled"]:
+			continue
+		var rig = p.get("rcs_puff_root")
+		if rig is Node3D:
+			rig.visible = intensity > 0.04
+			if rig.visible:
+				var sc: float = clampf(intensity * jitter, 0.25, 1.25)
+				rig.scale = Vector3(sc, sc, sc)
+				var mat = p.get("rcs_puff_mat")
+				if mat is StandardMaterial3D:
+					mat.albedo_color = Color(0.74, 0.92, 1.0, clampf(intensity * 0.44, 0.0, 0.48))
 
 
 func _animate_instruments(dt: float) -> void:
@@ -1160,15 +1776,18 @@ func _animate_instruments(dt: float) -> void:
 	gear_anim = move_toward(gear_anim, target_gear, dt * 1.4)
 	var target_solar: float = 1.0 if solar_deployed else 0.0
 	solar_anim = move_toward(solar_anim, target_solar, dt * 1.1)
-	var target_chute: float = 1.0 if chutes_deployed else 0.0
-	chute_inflate = move_toward(chute_inflate, target_chute, dt * 0.9)
+	var target_chute: float = 0.0
+	if chute_state == ChuteState.SEMI_DEPLOYED:
+		target_chute = 0.38
+	elif chute_state == ChuteState.FULLY_DEPLOYED:
+		target_chute = 1.0
+	chute_inflate = move_toward(chute_inflate, target_chute, dt * (0.62 if chute_state == ChuteState.FULLY_DEPLOYED else 0.78))
 
 	for p in live_parts:
 		if p["decoupled"]:
 			continue
 		if p["leg_strut"] != null:
 			var ls: Node3D = p["leg_strut"]
-			# Smooth ease-out between 152 deg (folded flush up against tank) and 0 deg (deployed wide!)
 			var s_t: float = gear_anim * gear_anim * (3.0 - 2.0 * gear_anim)
 			ls.rotation_degrees.z = lerpf(152.0, 0.0, s_t)
 		if p["solar_wing"] != null:
@@ -1179,8 +1798,18 @@ func _animate_instruments(dt: float) -> void:
 			var cc: Node3D = p["chute_canopy"]
 			cc.visible = chute_inflate > 0.02
 			if cc.visible:
-				var sc: float = lerpf(0.08, 1.0, chute_inflate)
-				cc.scale = Vector3(sc, sc, sc)
+				if chute_state == ChuteState.SEMI_DEPLOYED:
+					# Narrow elongated KSP drogue streamer silhouette before full inflation @ 750m!
+					var semi_t: float = clampf(chute_inflate / 0.38, 0.0, 1.0)
+					var w_sc: float = lerpf(0.06, 0.32, semi_t)
+					var h_sc: float = lerpf(0.16, 1.08, semi_t)
+					cc.scale = Vector3(w_sc, h_sc, w_sc)
+				else:
+					# Smooth blossom from narrow drogue (0.38) -> full billowed wide recovery canopy (1.0)!
+					var full_t: float = clampf((chute_inflate - 0.38) / 0.62, 0.0, 1.0)
+					var w_sc2: float = lerpf(0.32, 1.0, full_t)
+					var h_sc2: float = lerpf(1.08, 1.0, full_t)
+					cc.scale = Vector3(w_sc2, h_sc2, w_sc2)
 
 
 func _update_all_exhaust(level: float) -> void:

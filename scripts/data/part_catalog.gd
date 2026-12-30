@@ -1,5 +1,7 @@
 extends Node
 
+const KSPPhysics := preload("res://scripts/flight/ksp_physics.gd")
+
 ## KSP-Grade Master Part Catalog (27 Blender 5.3 PBR Rocket Parts & Instruments)
 ## Supports:
 ##   - 3 Stack Node Sizes: Size 0 (0.625m / R=0.34), Size 1 (1.25m / R=0.625), Size 2 (1.875m / R=0.94)
@@ -1166,7 +1168,7 @@ func analyze_blueprint(blueprint: Dictionary, env_name: String = "Terra") -> Dic
 	var bp_parts: Array = blueprint.get("parts", [])
 	var env_cfg: Dictionary = ENV_GRAVITY.get(env_name, ENV_GRAVITY["Terra"])
 	var g_ref: float = float(env_cfg["g"])
-	var atmo_frac: float = clampf(float(env_cfg["atmo"]), 0.0, 1.0)
+	var atmo_atm: float = maxf(float(env_cfg["atmo"]), 0.0)
 
 	var total_dry: float = 0.0
 	var total_fuel: float = 0.0
@@ -1286,11 +1288,13 @@ func analyze_blueprint(blueprint: Dictionary, env_name: String = "Terra") -> Dic
 		elif ft == "solid":
 			sec_srb[sec] += float(def["fuel_mass"]) * fpct
 
-		var thr: float = float(def.get("thrust_kn", 0.0)) * thr_lim
-		if thr > 0.0:
+		var thr_vac: float = float(def.get("thrust_kn", 0.0)) * thr_lim
+		if thr_vac > 0.0:
 			var role: String = def.get("part_role", "")
-			var eff_atmo: float = atmo_frac if sec == 0 else 0.0
-			var isp: float = lerpf(float(def.get("isp_vac", 95.0)), float(def.get("isp_atm", 75.0)), eff_atmo)
+			var eff_atmo: float = atmo_atm if sec == 0 else 0.0
+			var eng_c := KSPPhysics.compute_atmosphere_thrust(thr_vac, float(def.get("isp_vac", 95.0)), float(def.get("isp_atm", 75.0)), eff_atmo)
+			var thr: float = float(eng_c["thrust_kn"])
+			var isp: float = float(eng_c["isp"])
 			if role == "srb":
 				sec_thr_srb[sec] += thr
 			else:
@@ -1298,14 +1302,16 @@ func analyze_blueprint(blueprint: Dictionary, env_name: String = "Terra") -> Dic
 			sec_isp_num[sec] += thr
 			sec_isp_den[sec] += thr / maxf(isp, 1.0)
 
-	# Also compute actual Stage-0 Liftoff Thrust (all engines/SRBs assigned to stage 0!)
+	# Also compute actual Stage-0 Liftoff Thrust using KSP atmosphereCurve!
 	var stage0_thrust: float = 0.0
 	for entry in bp_parts:
 		var def := get_part(entry.get("type", ""))
 		if def.is_empty():
 			continue
 		if int(entry.get("stage", 0)) == 0 and float(def.get("thrust_kn", 0.0)) > 0.0:
-			stage0_thrust += float(def["thrust_kn"]) * clampf(float(entry.get("thrust_limit", 1.0)), 0.0, 1.0)
+			var tv0: float = float(def["thrust_kn"]) * clampf(float(entry.get("thrust_limit", 1.0)), 0.0, 1.0)
+			var ec0 := KSPPhysics.compute_atmosphere_thrust(tv0, float(def.get("isp_vac", 95.0)), float(def.get("isp_atm", 75.0)), atmo_atm)
+			stage0_thrust += float(ec0["thrust_kn"])
 	if stage0_thrust <= 0.0:
 		stage0_thrust = sec_thr_liq[0] + sec_thr_srb[0]
 

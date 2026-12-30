@@ -9,6 +9,7 @@ extends Node3D
 ##   - Full KSP HUD: Navball, Altimeter, Throttle, Staging Stack, Time Warp, Science & Flag Planting!
 
 const Hud := preload("res://scripts/ui/hud_widgets.gd")
+const KSPPhysics := preload("res://scripts/flight/ksp_physics.gd")
 const LAUNCHPAD_GLB: String = "res://assets/models/env/env_launchpad.glb"
 const WARP_LEVELS: Array[float] = [1.0, 2.0, 5.0, 15.0, 50.0, 200.0, 1000.0, 2500.0, 10000.0, 50000.0, 200000.0]
 
@@ -58,6 +59,8 @@ var _sky_cache_params: Vector4 = Vector4(-1.0, -1.0, -1.0, -1.0) # atmo, clouds,
 var _sky_cache_dim: float = -1.0
 var _cam_orbiting: bool = false
 var _vel_mode_orbit: bool = false
+var _vel_mode_manual: bool = false
+var _stage_cooldown: float = 0.0
 var cinematic_camera_active: bool = false
 var hide_worlds_for_transit: bool = false
 
@@ -107,6 +110,7 @@ var target_buttons: Dictionary = {}
 var map_focus_bar: PanelContainer
 var map_btn: Button
 var _burn_panels: Array[Control] = [] # navball, autopilot, staging: on the chart only in flight
+var rcs_btn: Button
 var gear_btn: Button
 var chute_btn: Button
 var solar_btn: Button
@@ -492,6 +496,7 @@ func _hud_cluster() -> void:
 	speed_box.tooltip_text = "Click: surface or orbit speed"
 	speed_box.gui_input.connect(func(e: InputEvent):
 		if e is InputEventMouseButton and e.pressed and e.button_index == MOUSE_BUTTON_LEFT:
+			_vel_mode_manual = true
 			_vel_mode_orbit = not _vel_mode_orbit)
 	_place(speed_box, 0.0, 0.38, Vector2(42, -52))
 	alt_box_r = Hud.Readout.new()
@@ -549,7 +554,7 @@ func _hud_stages() -> void:
 		var face := Hud.box(12, 4, 8, st[1])
 		face.border_color = Hud.CYAN
 		go_btn.add_theme_stylebox_override(st[0], face)
-	go_btn.pressed.connect(func(): vessel.fire_next_stage(debris_root, origin_d))
+	go_btn.pressed.connect(_try_fire_stage)
 	v.add_child(go_btn)
 
 
@@ -588,11 +593,14 @@ func _hud_menu() -> void:
 	gp.add_child(g_meter)
 	g_panel = gp
 	gp.visible = false
+	rcs_btn = Hud.chip("RCS", Hud.CYAN)
+	rcs_btn.tooltip_text = "RCS Thrusters [R] (WASDQE attitude + H/B/Arrows translate)"
+	rcs_btn.pressed.connect(func(): vessel.toggle_rcs())
 	gear_btn = Hud.chip("GEAR")
 	gear_btn.tooltip_text = "Landing gear [G]"
 	gear_btn.pressed.connect(func(): vessel.toggle_gear())
 	chute_btn = Hud.chip("CHUTE")
-	chute_btn.tooltip_text = "Parachutes [P]"
+	chute_btn.tooltip_text = "Arm / Deploy 2-stage Parachutes [P] (drogue -> full @ 750m)"
 	chute_btn.pressed.connect(func(): vessel.deploy_parachutes())
 	solar_btn = Hud.chip("SCAN")
 	solar_btn.tooltip_text = "Science and solar panels [U]"
@@ -610,8 +618,8 @@ func _hud_menu() -> void:
 	)
 	var nav := Hud.chip("MENU")
 	nav.tooltip_text = "Destination and flight menu"
-	for b in [gear_btn, chute_btn, solar_btn, flag_btn, node_btn, map_btn, nav]:
-		b.custom_minimum_size = Vector2(62, 32)
+	for b in [rcs_btn, gear_btn, chute_btn, solar_btn, flag_btn, node_btn, map_btn, nav]:
+		b.custom_minimum_size = Vector2(60, 32)
 		head.add_child(b)
 
 	var menu := PanelContainer.new()
@@ -636,7 +644,7 @@ func _hud_menu() -> void:
 		tb.pressed.connect(_select_target_body.bind(bid))
 		grid.add_child(tb)
 		target_buttons[bid] = tb
-	_text(mv, "Shift/Ctrl throttle · Z full · X cut\nW A S D Q E steer · right-drag camera\n, . time warp · M map · T autopilot", 11, Hud.DIM)
+	_text(mv, "Shift/Ctrl throttle · Z full · X cut\nW A S D Q E steer · R RCS · H/B/Arrows translate\n, . time warp · M map · T autopilot · P chutes", 11, Hud.DIM)
 	var acts := _hbox(mv, 6)
 	var rev := Hud.chip("Revert launch", Hud.AMBER, 11)
 	rev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -752,7 +760,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
 			KEY_SPACE:
-				vessel.fire_next_stage(debris_root, origin_d)
+				_try_fire_stage()
 			KEY_Z:
 				vessel.throttle = 1.0
 				_force_realtime_warp()
@@ -764,6 +772,8 @@ func _unhandled_input(event: InputEvent) -> void:
 					vessel.sas_mode = RocketVessel.SASMode.STAB
 				_refresh_sas_buttons()
 				SoundManager.play_sfx("click", -9.0)
+			KEY_R:
+				vessel.toggle_rcs()
 			KEY_G:
 				vessel.toggle_gear()
 			KEY_P:
@@ -826,6 +836,9 @@ func _physics_process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_CTRL):
 		vessel.throttle = clampf(vessel.throttle - delta * 0.65, 0.0, 1.0)
 
+	if _stage_cooldown > 0.0:
+		_stage_cooldown = maxf(0.0, _stage_cooldown - delta)
+
 	var pitch: float = 0.0
 	var yaw: float = 0.0
 	var roll: float = 0.0
@@ -836,6 +849,17 @@ func _physics_process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_Q): roll += 1.0
 	if Input.is_key_pressed(KEY_E): roll -= 1.0
 	vessel.set_manual_control(pitch, yaw, roll)
+
+	# 6-DOF RCS Translation Controls when [R] RCS is enabled (H/B Fore-Aft, Arrow Keys Lateral!)
+	var rcs_t := Vector3.ZERO
+	if vessel.rcs_enabled:
+		if Input.is_key_pressed(KEY_H) or Input.is_key_pressed(KEY_PAGEUP): rcs_t.y += 1.0
+		if Input.is_key_pressed(KEY_B) or Input.is_key_pressed(KEY_PAGEDOWN): rcs_t.y -= 1.0
+		if Input.is_key_pressed(KEY_RIGHT): rcs_t.x += 1.0
+		if Input.is_key_pressed(KEY_LEFT): rcs_t.x -= 1.0
+		if Input.is_key_pressed(KEY_UP): rcs_t.z -= 1.0
+		if Input.is_key_pressed(KEY_DOWN): rcs_t.z += 1.0
+	vessel.set_rcs_translation(rcs_t)
 
 	# Continuous Dynamic Solar Progression: Live Cycle mode (mode 4), Hold [K] to scrub sun live, or smooth preset blend!
 	if Input.is_key_pressed(KEY_K):
@@ -1175,8 +1199,16 @@ func _sync_world_transforms(force_patch: bool) -> void:
 
 func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	var radial_up := rel_p.normalized() if rel_p.length() > 1.0 else Vector3.UP
-	var speed: float = rel_v.length()
-	var vspeed: float = rel_v.dot(radial_up)
+	# Automatic KSP SURFACE <-> ORBIT velocity frame switchover when crossing upper atmosphere!
+	if vessel.state == RocketVessel.VesselState.LANDED:
+		_vel_mode_manual = false
+		_vel_mode_orbit = false
+	elif not _vel_mode_manual:
+		var switch_alt: float = maxf(dominant_body.atmo_height * 0.85, 1800.0)
+		_vel_mode_orbit = (vessel.current_altitude_asl >= switch_alt)
+	var disp_vel: Vector3 = rel_v if _vel_mode_orbit else vessel.surface_vel
+	var speed: float = disp_vel.length()
+	var vspeed: float = disp_vel.dot(radial_up)
 
 	warp_bar.set_index(warp_index)
 	if vessel.state == RocketVessel.VesselState.FLYING and _launch_time < 0.0:
@@ -1184,7 +1216,8 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	var t := int(maxf(sim_time - _launch_time, 0.0)) if _launch_time >= 0.0 else 0
 	mission_lbl.text = "MET %02d:%02d:%02d" % [t / 3600, (t / 60) % 60, t % 60]
 	g_meter.set_value(vessel.current_g_force)
-	g_panel.visible = absf(vessel.current_g_force) > 3.0
+	g_panel.visible = absf(vessel.current_g_force) > 3.0 or vessel.crew_g_warn
+	g_panel.modulate = Color(1.5, 0.45, 0.40) if vessel.crew_g_loc else (Color(1.35, 0.88, 0.42) if vessel.crew_g_warn else Color.WHITE)
 	var high := vessel.current_altitude_asl
 	alt_box_r.set_data("ALTITUDE", "%.0f" % high if high < 10000.0 else "%.1f" % (high / 1000.0), "m" if high < 10000.0 else "km")
 	sas_round.modulate = Color.WHITE if vessel.sas_enabled else Color(1, 1, 1, 0.45)
@@ -1203,16 +1236,19 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	throttle_arc.set_value(vessel.throttle)
 
 	var twr_now: float = vessel.max_available_thrust_kn / maxf(vessel.total_mass * dominant_body.gravity_surface, 0.1)
-	var hot: String = "   OVERHEAT!" if vessel.current_skin_temp_k / maxf(vessel.max_skin_temp_k, 100.0) >= 0.625 else ""
+	var hot: String = "  OVERHEAT!" if vessel.current_skin_temp_k / maxf(vessel.max_skin_temp_k, 100.0) >= 0.625 else ""
+	var gload_tag: String = "  G-LOC!" if vessel.crew_g_loc else ("  HIGH-G!" if vessel.crew_g_warn else "")
+	var aero_tag: String = ("  •  M%.2f  Q%.1f" % [vessel.current_mach, vessel.current_dyn_pressure_kpa]) if (vessel.current_dyn_pressure_kpa > 0.15 or vessel.current_mach > 0.15) else ""
 	var ec_pct: int = int(round(100.0 * vessel.electric_charge / maxf(vessel.max_electric_charge, 1.0)))
-	var ec_tag: String = "  •  EC %d%%%s" % [ec_pct, " (ECLIPSE)" if vessel.in_eclipse else ""]
+	var ec_tag: String = "  •  EC %d%%%s" % [ec_pct, " (ECL)" if vessel.in_eclipse else ""]
+	var mp_tag: String = ("  •  MP %.0f" % vessel.monopropellant) if vessel.has_rcs else ""
 	var abl_tag: String = ("  •  ABL %.0f" % vessel.ablator_remaining) if vessel.max_ablator > 0.0 and vessel.reentry_heat > 0.08 else ""
 	vessel_stats_lbl.text = "Δv %.0f m/s" % vessel.remaining_dv
-	detail_lbl.text = "TWR %.2f  •  %.1f t  •  V/S %+.1f m/s%s%s%s" % [twr_now, vessel.total_mass, vspeed, ec_tag, abl_tag, hot]
-	detail_lbl.modulate = Color(1.6, 0.6, 0.5) if hot != "" else Color.WHITE
+	detail_lbl.text = "TWR %.2f  •  %.1f t%s%s%s%s%s%s" % [twr_now, vessel.total_mass, aero_tag, ec_tag, mp_tag, abl_tag, gload_tag, hot]
+	detail_lbl.modulate = Color(1.6, 0.55, 0.45) if (hot != "" or vessel.crew_g_loc) else (Color(1.25, 0.92, 0.48) if vessel.crew_g_warn else Color.WHITE)
 
-	# Update Navball attitude & vector markers (including amber Maneuver Node marker!)
-	var pro_vec := rel_v if speed > 1.5 else Vector3.ZERO
+	# Update Navball attitude & vector markers (tracks active Surface or Orbit velocity frame!)
+	var pro_vec := disp_vel if speed > 1.5 else Vector3.ZERO
 	var tgt_vec: Vector3 = _guidance_info.get("burn_dir", Vector3.ZERO)
 	var man_vec: Vector3 = maneuver_planner.burn_dir_world if (maneuver_planner != null and maneuver_planner.has_node) else Vector3.ZERO
 	navball.update_navball(vessel.ship_basis, radial_up, pro_vec, tgt_vec, man_vec)
@@ -1222,7 +1258,7 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	var ap := "--"
 	var pe := "--"
 	var inc_txt := ""
-	var status := "LANDED" if vessel.state == RocketVessel.VesselState.LANDED else ("CRASHED" if vessel.state == RocketVessel.VesselState.CRASHED else "FLYING")
+	var status := ("SPLASHED" if vessel.is_splashed else "LANDED") if vessel.state == RocketVessel.VesselState.LANDED else ("CRASHED" if vessel.state == RocketVessel.VesselState.CRASHED else "FLYING")
 	if flying:
 		ap = "ESCAPE" if not is_finite(_orbit_info["ap_alt"]) else _fmt_dist(_orbit_info["ap_alt"])
 		pe = _fmt_dist(_orbit_info["pe_alt"])
@@ -1247,14 +1283,30 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	speed_box.visible = not map_mode
 	alt_box_r.visible = not map_mode
 	solar_btn.visible = not map_mode
+	rcs_btn.visible = vessel.has_rcs and not map_mode
+	rcs_btn.text = "RCS ON" if vessel.rcs_enabled else "RCS"
+	rcs_btn.modulate = Color(0.55, 1.35, 1.55) if vessel.rcs_enabled else Color(1, 1, 1, 0.72)
 	gear_btn.visible = vessel.has_landing_legs and not map_mode
 	gear_btn.text = "GEAR ▼" if vessel.gear_deployed else "GEAR ▲"
 	chute_btn.visible = vessel.has_parachutes and not map_mode
-	chute_btn.text = "CHUTE OPEN" if vessel.chutes_deployed else "CHUTE"
-	flag_btn.visible = vessel.state == RocketVessel.VesselState.LANDED and not map_mode
+	match vessel.chute_state:
+		RocketVessel.ChuteState.ARMED: chute_btn.text = "CHUTE ARM"
+		RocketVessel.ChuteState.SEMI_DEPLOYED: chute_btn.text = "CHUTE SEMI"
+		RocketVessel.ChuteState.FULLY_DEPLOYED: chute_btn.text = "CHUTE OPEN"
+		RocketVessel.ChuteState.CUT: chute_btn.text = "CHUTE CUT"
+		_: chute_btn.text = "CHUTE"
+	flag_btn.visible = vessel.state == RocketVessel.VesselState.LANDED and (not vessel.is_splashed) and not map_mode
 	flag_btn.disabled = not flag_btn.visible
 
 	_rebuild_stage_stack_hud()
+
+
+func _try_fire_stage() -> void:
+	# Authentic KSP 0.5625 s anti-double-tap staging cooldown on player input!
+	if _stage_cooldown > 0.0:
+		return
+	_stage_cooldown = KSPPhysics.STAGING_COOLDOWN_S
+	vessel.fire_next_stage(debris_root, origin_d)
 
 
 func _rebuild_stage_stack_hud() -> void:
@@ -1463,16 +1515,17 @@ func _on_stage_fired(_stg: int, summary: String) -> void:
 func _on_landed_safely(body: CelestialBody, impact_speed: float) -> void:
 	var reward: float = round(80.0 * body.science_multiplier)
 	var first_time: bool = GameState.award_milestone("land_" + body.id, "Landed on %s" % body.display_name, reward)
-	modal_title.text = "SAFE LANDING ON %s!" % body.display_name.to_upper()
-	modal_title.add_theme_color_override("font_color", Color(0.42, 1.0, 0.62))
-	modal_flag_btn.visible = true
+	var splashed := vessel.is_splashed
+	modal_title.text = ("SPLASHDOWN ON %s!" if splashed else "SAFE LANDING ON %s!") % body.display_name.to_upper()
+	modal_title.add_theme_color_override("font_color", Color(0.32, 0.88, 1.0) if splashed else Color(0.42, 1.0, 0.62))
+	modal_flag_btn.visible = not splashed
 	modal_continue_btn.visible = true
 	modal_body.text = (
-		"Touchdown Speed: [b]%.2f m/s[/b]\n" % impact_speed
+		("Splashdown Speed: " if splashed else "Touchdown Speed: ") + "[b]%.2f m/s[/b]\n" % impact_speed
 		+ "World: [b]%s[/b] (%s)\n" % [body.display_name, body.subtitle]
 		+ "Surface Gravity: [b]%.2f m/s²[/b]\n" % body.gravity_surface
 		+ "Remaining Delta-V: [b]%.0f m/s[/b]\n\n" % vessel.remaining_dv
-		+ ("[color=#52f5c4][b]NEW MILESTONE UNLOCKED! +%.0f Science Points![/b][/color]" % reward if first_time else "Welcome back to %s! You can Plant a Flag, Scan, or Take Off again!" % body.display_name)
+		+ ("[color=#52f5c4][b]NEW MILESTONE UNLOCKED! +%.0f Science Points![/b][/color]" % reward if first_time else ("Floating safely on %s's ocean! Scan or fire engines to take off again!" if splashed else "Welcome back to %s! You can Plant a Flag, Scan, or Take Off again!") % body.display_name)
 	)
 	modal_overlay.visible = true
 
