@@ -317,18 +317,23 @@ func _build(c: Chunk) -> void:
 			sc.a = 0.0 if has_ocean and h <= 0.6 and not site else 1.0
 			col[idx] = sc
 
-	# Pre-allocate vertex/normal/color arrays (grid + 4 edge skirts; zero append reallocations!)
+	# Pre-allocate vertex/normal/color/material-weight arrays (grid + 4 edge skirts; zero append reallocations!)
 	var grid_verts := side * side
 	var total_verts := grid_verts + side * 4
 	var verts := PackedVector3Array()
 	var norms := PackedVector3Array()
 	var cols := PackedColorArray()
+	var uvs := PackedVector2Array()  # (grass_w, dirt_w)
+	var uv2s := PackedVector2Array() # (sand_w, snow_w); rock_w = 1 - (grass+dirt+sand+snow)
 	verts.resize(total_verts)
 	norms.resize(total_verts)
 	cols.resize(total_verts)
+	uvs.resize(total_verts)
+	uv2s.resize(total_verts)
 
 	var v_idx := 0
 	for j in side:
+		var y_base_v := fn + fy * (from_y + float(j) * step)
 		var row_at := (j + 1) * n + 1
 		for i in side:
 			var at := row_at + i
@@ -336,9 +341,14 @@ func _build(c: Chunk) -> void:
 			var normal := (pos[at + 1] - pos[at - 1]).cross(pos[at + n] - pos[at - n]).normalized()
 			if normal.dot(p_at + centre) < 0.0:
 				normal = -normal
+			var u_v := (y_base_v + fx * (from_x + float(i) * step)).normalized()
+			var h_v := (p_at + centre).length() - radius
+			var mw := body.get_surface_material_weights(u_v, h_v)
 			verts[v_idx] = p_at
 			norms[v_idx] = normal
 			cols[v_idx] = col[at]
+			uvs[v_idx] = Vector2(mw.r, mw.g)
+			uv2s[v_idx] = Vector2(mw.b, mw.a)
 			v_idx += 1
 
 	# Edge skirts hang from the four borders to hide cracks between neighboring LOD levels
@@ -353,6 +363,8 @@ func _build(c: Chunk) -> void:
 			verts[v_idx] = p_top - (p_top + centre).normalized() * drop
 			norms[v_idx] = norms[top]
 			cols[v_idx] = cols[top]
+			uvs[v_idx] = uvs[top]
+			uv2s[v_idx] = uv2s[top]
 			v_idx += 1
 
 	var arrays := []
@@ -360,6 +372,8 @@ func _build(c: Chunk) -> void:
 	arrays[Mesh.ARRAY_VERTEX] = verts
 	arrays[Mesh.ARRAY_NORMAL] = norms
 	arrays[Mesh.ARRAY_COLOR] = cols
+	arrays[Mesh.ARRAY_TEX_UV] = uvs
+	arrays[Mesh.ARRAY_TEX_UV2] = uv2s
 	arrays[Mesh.ARRAY_INDEX] = _get_cached_indices(cells, _face_flip[c.face])
 
 	var mesh := ArrayMesh.new()

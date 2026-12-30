@@ -247,6 +247,136 @@ func get_atmo_density(alt_m: float) -> float:
 	return atmo_density_sl * exp(-clamped_alt / maxf(atmo_scale_height, 50.0)) * minf(fade * 4.0, 1.0)
 
 
+## Per-vertex ground material blend weights for triplanar terrain shading:
+##   r = grass, g = dirt/soil, b = sand, a = snow/ice; implicit rock = max(0, 1 - (r+g+b+a)).
+## Steep slopes additionally blend into stratified rock in planet_surface.gdshader.
+func get_surface_material_weights(u: Vector3, h: float) -> Color:
+	if is_star or is_gas or _noise == null:
+		return Color(0.0, 0.0, 0.0, 0.0)
+
+	var lat := absf(u.z) # poles are on Z axis
+
+	if id == "terra":
+		var dot_pad := u.dot(LAUNCHPAD_NORMAL)
+		if dot_pad > 0.99975:
+			# Space Center plateau: manicured meadow grass + soft loam base
+			return Color(0.86, 0.14, 0.0, 0.0)
+		if has_ocean and h <= 0.6:
+			# Coastal seabed transitions seamlessly into beach sand at the waterline
+			return Color(0.0, 0.12, 0.88, 0.0)
+
+		var patch := _noise.get_noise_3d(u.x * 9.0, u.y * 9.0, u.z * 9.0)
+		var dry := clampf((_noise.get_noise_3d(u.x * 2.3 + 5.0, u.y * 2.3, u.z * 2.3) - 0.05) * 5.0, 0.0, 1.0)
+		var desert_w := dry * (1.0 - clampf((lat - 0.3) * 4.0, 0.0, 1.0))
+
+		var snow_polar := smoothstep(0.76, 0.88, lat + patch * 0.12)
+		var snow_peak := smoothstep(162.0, 212.0, h + patch * 16.0)
+		var snow_w := clampf(maxf(snow_polar, snow_peak), 0.0, 1.0)
+
+		var beach_w := 1.0 - smoothstep(2.6, 8.8, h + patch * 2.0)
+		var rock_alt := smoothstep(60.0, 132.0, h + patch * 18.0)
+
+		var rem := 1.0 - snow_w
+		var rock_w := rem * rock_alt
+		rem -= rock_w
+
+		var sand_w := rem * clampf(maxf(beach_w, desert_w * 0.86), 0.0, 1.0)
+		rem -= sand_w
+
+		# Dirt emerges naturally in dry arid rims, forest floor patches, and alpine treeline collars
+		var treeline_dirt := smoothstep(38.0, 74.0, h) * (1.0 - rock_alt) * 0.55
+		var dry_dirt := desert_w * 0.45 + clampf(-patch * 0.65, 0.0, 0.32)
+		var dirt_frac := clampf(0.14 + treeline_dirt + dry_dirt, 0.10, 0.78)
+		var dirt_w := rem * dirt_frac
+		var grass_w := rem - dirt_w
+		return Color(grass_w, dirt_w, sand_w, snow_w)
+
+	if id == "luna" or id == "laiba":
+		# Cratered airless regolith: fine dust + granular soil + exposed crater bedrock
+		var dust := clampf(0.5 + _noise.get_noise_3d(u.x * 16.0, u.y * 16.0, u.z * 16.0) * 0.8, 0.0, 1.0)
+		var high_rock := smoothstep(22.0, 78.0, h)
+		var dirt_w := (1.0 - high_rock) * lerpf(0.42, 0.66, dust)
+		var sand_w := (1.0 - high_rock) * lerpf(0.28, 0.16, dust)
+		return Color(0.0, dirt_w, sand_w, 0.0)
+
+	if id == "ares":
+		var patch_a := _noise.get_noise_3d(u.x * 8.0, u.y * 8.0, u.z * 8.0)
+		var snow_a := smoothstep(0.87, 0.96, lat + patch_a * 0.08)
+		var rock_a := smoothstep(terrain_amp * 0.18, terrain_amp * 0.62, h + patch_a * 16.0)
+		var rem_a := (1.0 - snow_a) * (1.0 - rock_a)
+		var sand_a := rem_a * clampf(0.56 + patch_a * 0.55, 0.25, 0.88)
+		var dirt_a := rem_a - sand_a
+		return Color(0.0, dirt_a, sand_a, snow_a)
+
+	if id == "cryon":
+		var fissure := absf(_noise.get_noise_3d(u.x * 2.1, u.y * 2.1, u.z * 2.1))
+		var rock_c := smoothstep(0.22, 0.55, fissure) * 0.45
+		var snow_c := clampf(0.92 - rock_c, 0.25, 0.95)
+		return Color(0.0, 0.04, 0.0, snow_c)
+
+	if id == "nehal":
+		var patch_n := _noise.get_noise_3d(u.x * 8.0, u.y * 8.0, u.z * 8.0)
+		if h <= 0.6:
+			return Color(0.0, 0.10, 0.90, 0.0)
+		var snow_n := smoothstep(98.0, 148.0, h + patch_n * 12.0)
+		var beach_n := 1.0 - smoothstep(2.5, 9.5, h)
+		var rock_n := smoothstep(42.0, 95.0, h + patch_n * 15.0)
+		var rem_n := (1.0 - snow_n) * (1.0 - rock_n)
+		var sand_n := rem_n * clampf(maxf(beach_n, 0.35 + patch_n * 0.35), 0.0, 1.0)
+		var dirt_n := rem_n - sand_n
+		return Color(0.0, dirt_n, sand_n, snow_n)
+
+	if id == "veridia":
+		var rock_v := smoothstep(40.0, 115.0, h)
+		var sand_v := (1.0 - smoothstep(1.0, 9.0, h)) * 0.65
+		var rem_v := maxf(1.0 - rock_v - sand_v, 0.0)
+		return Color(0.0, rem_v * 0.85, sand_v, 0.0)
+
+	# Generated worlds (biome_kind >= 0)
+	if biome_kind >= 0:
+		var p := u * 2.4
+		var wet := _noise.get_noise_3d(p.x + 11.0, p.y, p.z) * 1.4 + _noise.get_noise_3d(p.x * 3.0, p.y * 3.0, p.z * 3.0) * 0.5
+		var patch_b := _noise.get_noise_3d(u.x * 9.0, u.y * 9.0 + 4.0, u.z * 9.0)
+		var high := clampf(h / maxf(terrain_amp * 0.6, 1.0), 0.0, 1.0)
+		var rock_b := smoothstep(0.38, 0.74, high + patch_b * 0.2)
+		match biome_kind:
+			Biomes.Kind.TERRAN, Biomes.Kind.OCEAN, Biomes.Kind.TOXIC:
+				if has_ocean and h <= 0.6:
+					return Color(0.0, 0.14, 0.86, 0.0)
+				var temp := 0.38 + warmth * 0.5 - pow(lat, 4.0) * 0.6 - high * 0.35 + patch_b * 0.12
+				var snow_b := smoothstep(0.18, 0.07, temp)
+				var rem_b := (1.0 - snow_b) * (1.0 - rock_b)
+				var beach_b := (1.0 - smoothstep(2.5, 8.0, h)) * smoothstep(0.12, 0.22, temp)
+				var dry_b := smoothstep(-0.05, -0.35, wet)
+				var warm_b := smoothstep(0.42, 0.62, temp)
+				var sand_b := rem_b * clampf(maxf(beach_b, dry_b * warm_b * 0.85), 0.0, 1.0)
+				rem_b -= sand_b
+				var tundra_b := smoothstep(0.32, 0.18, temp)
+				var is_toxic := biome_kind == Biomes.Kind.TOXIC
+				var dirt_frac_b := clampf((0.68 if is_toxic else 0.16) + tundra_b * 0.55 + dry_b * 0.28, 0.12, 0.92)
+				var dirt_b := rem_b * dirt_frac_b
+				var grass_b := rem_b - dirt_b
+				return Color(grass_b, dirt_b, sand_b, snow_b)
+			Biomes.Kind.DESERT:
+				var snow_d := smoothstep(0.92, 0.99, lat + patch_b * 0.08)
+				var rem_d := (1.0 - snow_d) * (1.0 - rock_b)
+				var sand_d := rem_d * clampf(0.62 + patch_b * 0.45, 0.25, 0.92)
+				return Color(0.0, rem_d - sand_d, sand_d, snow_d)
+			Biomes.Kind.ICE:
+				var snow_i := clampf((1.0 - rock_b * (1.0 - lat)) * 0.92, 0.15, 0.95)
+				return Color(0.0, 0.05, 0.0, snow_i)
+			Biomes.Kind.VOLCANIC:
+				var ash_v := (1.0 - rock_b) * 0.65
+				var sulphur_v := (1.0 - rock_b) * smoothstep(0.16, 0.42, patch_b) * 0.35
+				return Color(0.0, ash_v, sulphur_v, 0.0)
+			_:
+				var frost_x := smoothstep(0.92, 0.99, lat + patch_b * 0.08)
+				var rem_x := (1.0 - frost_x) * (1.0 - rock_b)
+				return Color(0.0, rem_x * 0.62, rem_x * 0.38, frost_x)
+
+	return Color(0.0, 0.5, 0.2, 0.0)
+
+
 ## True only on atmospheric worlds that actually possess grassy biomes.
 ## Airless moons, desert/ice/volcanic/toxic/barren worlds always return false.
 func can_have_grass() -> bool:

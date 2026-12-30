@@ -15,12 +15,14 @@ uniform vec3 sea_key = vec3(-1.0, 0.0, 1.0); // which colour difference means wa
 uniform float map_colour = 0.0; // above 0: keep the picture's own colours at this brightness
 uniform bool has_map = false; // a painted picture of the whole planet, for the distance
 uniform sampler2D grass_picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
+uniform sampler2D terrain_detail_tex : filter_linear_mipmap_anisotropic, repeat_enable, hint_default_white;
 
 uniform sampler2D ground_picture : source_color, filter_linear_mipmap_anisotropic, repeat_enable, hint_default_black;
 uniform bool has_ground = false; // this world's own soil, seen close up
 
 varying vec3 planet_pos;
 varying vec3 world_normal;
+varying vec3 local_normal;
 
 // turns the painted picture round the launch axis so its icy poles stay side-on to the sun
 uniform float pole_turn = 0.0; // the world's angle on its way round the sun
@@ -37,6 +39,8 @@ void vertex() {
 		NORMAL = normalize(inverse(mat3(MODEL_MATRIX)) * planet_pos);
 	}
 	world_normal = (MODEL_MATRIX * vec4(NORMAL, 0.0)).xyz;
+	// Planet-local surface normal for stretch-free normal-weighted triplanar mapping
+	local_normal = world_normal;
 }
 
 float hash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
@@ -50,6 +54,24 @@ float detail(vec3 p, float cell, float px) {
 	return (noise(p / cell) - 0.5) * (1.0 - smoothstep(cell * 0.2, cell * 0.6, px));
 }
 
+// 37-degree rotation breaks up any grid periodicity on secondary triplanar octave
+vec2 rot37(vec2 uv) {
+	return vec2(uv.x * 0.7986355 - uv.y * 0.6018150, uv.x * 0.6018150 + uv.y * 0.7986355);
+}
+
+// Surface-normal weighted triplanar fetch (eliminates vertical cliff stretching)
+vec4 triplanar_rgba(sampler2D tex, vec3 p, vec3 w, float inv_scale, bool do_rot) {
+	vec3 q = p * inv_scale;
+	vec2 uvx = do_rot ? rot37(q.yz) + vec2(0.37, 0.71) : q.yz;
+	vec2 uvy = do_rot ? rot37(q.xz) + vec2(0.61, 0.23) : q.xz;
+	vec2 uvz = do_rot ? rot37(q.xy) + vec2(0.19, 0.83) : q.xy;
+	return texture(tex, uvx) * w.x + texture(tex, uvy) * w.y + texture(tex, uvz) * w.z;
+}
+
+vec3 triplanar_rgb(sampler2D tex, vec3 p, vec3 w, float inv_scale, bool do_rot) {
+	return triplanar_rgba(tex, p, w, inv_scale, do_rot).rgb;
+}
+
 void fragment() {
 	vec4 tint = clamp(COLOR, vec4(0.0), vec4(1.0));
 	float px = max(length(fwidth(planet_pos)), 0.001);
@@ -61,53 +83,154 @@ void fragment() {
 	// a soft shore, broken up so it does not follow the triangles
 	float shore = tint.a + (big + mid) * 1.6 * tint.a * (1.0 - tint.a);
 	float water = 1.0 - smoothstep(0.05, 0.95, shore);
-	// from high up the sea must not mirror the sky: flat triangles would flash as bright patches
+
+	vec3 up = normalize(planet_pos);
+	vec3 n_surf = normalize(local_normal);
+	vec3 to_eye = CAMERA_POSITION_WORLD - (planet_center + planet_pos);
+	float dist = length(to_eye);
 	float camera_height = max(length(CAMERA_POSITION_WORLD - planet_center) - planet_radius, 0.0);
 	float from_space = smoothstep(800.0, 5000.0, camera_height);
 
 	// vertex colours are picked by eye (sRGB); the lighting needs them linear or everything washes out
 	vec3 base = pow(max(tint.rgb, vec3(0.0)), vec3(1.75)); // edge smoothing can dip below zero
 
-	// land: patches of darker and dryer ground, grain underfoot, rock where it is steep
-	vec3 land = base * (1.0 + big * 0.4 + mid * 0.22 + small * 0.3 + fine * 0.7);
-	float greenness = clamp((tint.g - max(tint.r, tint.b)) * 9.0, 0.0, 1.0);
-	// close to the ground, green land shows real grass and soil
-	float near = (1.0 - smoothstep(0.08, 0.7, px)) * greenness;
-	if (near > 0.0) {
-		vec3 w = abs(normalize(planet_pos));
-		w = w * w * w * w;
-		w /= w.x + w.y + w.z;
-		// two sizes: large dirt patches, with blades on top
-		vec3 q = planet_pos / 17.0;
-		vec3 turf = texture(grass_picture, q.yz).rgb * w.x + texture(grass_picture, q.xz).rgb * w.y
-				+ texture(grass_picture, q.xy).rgb * w.z;
-		vec3 r = planet_pos / 4.3;
-		vec3 blades = texture(grass_picture, r.yz).rgb * w.x + texture(grass_picture, r.xz).rgb * w.y
-				+ texture(grass_picture, r.xy).rgb * w.z;
-		vec3 mean = textureLod(grass_picture, vec2(0.5), 12.0).rgb;
-		turf = max(mean + (turf - mean) * 1.4, vec3(0.0)) * mix(vec3(1.0), blades / max(mean, vec3(0.01)), 0.5);
-		land = mix(land, turf * (1.0 + big * 0.4 + mid * 0.3), near);
+	// True surface slope: 0 = flat horizontal ground, 1 = vertical cliff
+	float slope = 1.0 - clamp(dot(n_surf, up), 0.0, 1.0);
+	float elev = max(length(planet_pos) - planet_radius, 0.0);
+
+	// Biome ground weights interpolated from PlanetLOD UV (grass, dirt) & UV2 (sand, snow)
+	float w_grass = clamp(UV.x, 0.0, 1.0);
+	float w_dirt  = clamp(UV.y, 0.0, 1.0);
+	float w_sand  = clamp(UV2.x, 0.0, 1.0);
+	float w_snow  = clamp(UV2.y, 0.0, 1.0);
+	float w_rock  = clamp(1.0 - (w_grass + w_dirt + w_sand + w_snow), 0.0, 1.0);
+
+	// Slope-driven geological stratification:
+	// 1. Moderate slopes expose a natural dirt/scree collar under grass
+	float scree_collar = smoothstep(0.06, 0.19, slope + small * 0.08) * w_grass * 0.65;
+	w_grass -= scree_collar;
+	w_dirt += scree_collar;
+
+	// 2. Steep slopes strip away grass, dirt, and sand to expose cliff rock; snow clings slightly steeper
+	float cliff_soft = smoothstep(0.11, 0.29, slope + (small * 0.10 + mid * 0.06));
+	float cliff_snow = smoothstep(0.24, 0.46, slope + small * 0.10);
+	float lost_grass = w_grass * cliff_soft;
+	float lost_dirt  = w_dirt  * cliff_soft;
+	float lost_sand  = w_sand  * cliff_soft;
+	float lost_snow  = w_snow  * cliff_snow;
+	w_grass -= lost_grass;
+	w_dirt  -= lost_dirt;
+	w_sand  -= lost_sand;
+	w_snow  -= lost_snow;
+	w_rock  += lost_grass + lost_dirt + lost_sand + lost_snow;
+
+	// Normalize 5-layer weights cleanly
+	float w_sum = max(w_grass + w_dirt + w_sand + w_snow + w_rock, 0.0001);
+	w_grass /= w_sum; w_dirt /= w_sum; w_sand /= w_sum; w_snow /= w_sum; w_rock /= w_sum;
+
+	// Surface-normal triplanar blend weights (stretch-free on steep cliffs & mountains!)
+	vec3 tri_w = abs(n_surf);
+	tri_w = pow(max(tri_w, vec3(0.0001)), vec3(5.0));
+	tri_w /= (tri_w.x + tri_w.y + tri_w.z);
+
+	// Anti-tiling multi-scale triplanar detail (active inside 3.5 km; zero cost in orbit/20 km!)
+	float tri_active = (1.0 - smoothstep(1400.0, 3600.0, dist)) * (1.0 - water);
+	vec4 det = vec4(0.5);
+	float micro_bump_h = 0.5;
+	float mat_rough = 0.90;
+	float mat_spec = 0.08;
+
+	vec3 land = base * (1.0 + big * 0.36 + mid * 0.22 + small * 0.24 + fine * 0.35);
+
+	if (tri_active > 0.005) {
+		// Subtle organic UV warp breaks straight repeating seams at every scale
+		vec3 warp_p = planet_pos + vec3(big * 4.5 + mid * 1.8, mid * 2.2 - big * 3.1, big * 3.4 - mid * 1.5);
+		// Smoothly transition from close (6.5m + 28m rotated) to mid-altitude (28m + 121m rotated)
+		// Shared 28m rotated octave fetched once -> only 6 texture fetches at near/far distances!
+		float mid_blend = smoothstep(75.0, 420.0, dist);
+		vec4 det_mid_oct = triplanar_rgba(terrain_detail_tex, warp_p, tri_w, 1.0 / 28.0, true);
+		vec4 det_near = det_mid_oct;
+		if (mid_blend < 0.99) {
+			vec4 det_fine_oct = triplanar_rgba(terrain_detail_tex, warp_p, tri_w, 1.0 / 6.5, false);
+			det_near = mix(det_fine_oct, det_mid_oct, 0.44);
+		}
+		vec4 det_far = det_mid_oct;
+		if (mid_blend > 0.01) {
+			vec4 det_broad_oct = triplanar_rgba(terrain_detail_tex, warp_p, tri_w, 1.0 / 121.0, false);
+			det_far = mix(det_mid_oct, det_broad_oct, 0.48);
+		}
+		det = mix(det_near, det_far, mid_blend);
+
+		// Height-sharpened organic blending between layers so transitions feel rocky/earthy, not airbrushed
+		float hg = w_grass > 0.001 ? (w_grass + (det.r - 0.5) * 0.26 * w_grass) : 0.0;
+		float hd = w_dirt  > 0.001 ? (w_dirt  + (det.g - 0.5) * 0.28 * w_dirt)  : 0.0;
+		float hr = w_rock  > 0.001 ? (w_rock  + (det.b - 0.5) * 0.34 * w_rock)  : 0.0;
+		float hs = w_sand  > 0.001 ? (w_sand  + (det.a - 0.5) * 0.24 * w_sand)  : 0.0;
+		float hw = w_snow  > 0.001 ? (w_snow  + (det.a - 0.5) * 0.22 * w_snow)  : 0.0;
+		float hsum = max(hg + hd + hr + hs + hw, 0.0001);
+		w_grass = hg / hsum; w_dirt = hd / hsum; w_rock = hr / hsum; w_sand = hs / hsum; w_snow = hw / hsum;
+
+		// 1. GRASS LAYER: rich velvety non-tiling turf (blends seamlessly under 3D PlanetGrass)
+		float grass_var = 0.86 + det.r * 0.28 + (big * 0.26 + mid * 0.16);
+		vec3 col_grass = base * grass_var;
+		float turf_near = (1.0 - smoothstep(85.0, 290.0, dist)) * step(0.01, w_grass);
+		if (turf_near > 0.005) {
+			vec3 turf_a = triplanar_rgb(grass_picture, warp_p, tri_w, 1.0 / 16.5, false);
+			vec3 turf_b = triplanar_rgb(grass_picture, warp_p, tri_w, 1.0 / 43.0, true);
+			vec3 turf_mean = max(textureLod(grass_picture, vec2(0.5), 10.0).rgb, vec3(0.02));
+			// Preserve biome leaf hue (works for Terra green AND alien violet/gold/crimson flora!)
+			vec3 turf_detail = clamp((turf_a * 0.55 + turf_b * 0.45) / turf_mean, vec3(0.65), vec3(1.45));
+			vec3 turf_tinted = base * mix(vec3(1.0), turf_detail, 0.44) * (0.90 + det.r * 0.20 + big * 0.22 + mid * 0.14);
+			col_grass = mix(col_grass, turf_tinted, turf_near * 0.82);
+		}
+		float dry_patch = smoothstep(0.04, 0.38, mid * 0.55 + big * 0.72 + (det.g - 0.5) * 0.42);
+		col_grass = mix(col_grass, col_grass * vec3(1.24, 1.08, 0.80), dry_patch * 0.34);
+
+		// 2. DIRT / SOIL LAYER: earthy pebble loam (or tinted alien/lunar soil from biome base)
+		vec3 dirt_ref = mix(vec3(0.16, 0.115, 0.075), base * vec3(0.84, 0.74, 0.62), 0.58);
+		vec3 col_dirt = dirt_ref * (0.76 + det.g * 0.48 + mid * 0.22 + small * 0.16);
+
+		// 3. ROCK LAYER: stratified cliff ledges + fractured crevices (tinted by planet geology)
+		float strata_wave = sin(elev * 0.38 + big * 7.5 + det.b * 2.0) * 0.5 + 0.5;
+		float strata_fine = sin(elev * 1.45 + mid * 5.0) * 0.5 + 0.5;
+		float strata = mix(0.80, 1.18, strata_wave * 0.65 + strata_fine * 0.35);
+		float crevice = smoothstep(0.18, 0.62, det.b);
+		vec3 rock_base = mix(vec3(0.16, 0.155, 0.15), base * vec3(0.68, 0.64, 0.60), 0.44);
+		vec3 col_rock = rock_base * strata * mix(0.62, 1.22, crevice) * (1.0 + small * 0.16);
+
+		// 4. SAND LAYER: wind-rippled coastal beaches & desert dunes
+		vec3 sand_ref = mix(vec3(0.46, 0.37, 0.21), base * vec3(1.06, 1.00, 0.88), 0.62);
+		vec3 col_sand = sand_ref * (0.85 + det.a * 0.30 + big * 0.18 + mid * 0.14);
+
+		// 5. SNOW / ICE LAYER: crisp alpine snowfields & glacial frost with cool shadow pockets
+		vec3 snow_shadow = vec3(0.62, 0.72, 0.85);
+		vec3 snow_bright = vec3(0.93, 0.96, 0.99);
+		vec3 col_snow = mix(snow_shadow, snow_bright, clamp(0.54 + (det.a - 0.5) * 0.38 + big * 0.14, 0.0, 1.0));
+
+		vec3 layered = col_grass * w_grass + col_dirt * w_dirt + col_rock * w_rock + col_sand * w_sand + col_snow * w_snow;
+
+		// Preserve custom world ground pictures (Nehal / Laiba) with true anti-tiling normal triplanar
+		if (has_ground) {
+			float close_g = 1.0 - smoothstep(120.0, 620.0, dist);
+			if (close_g > 0.005) {
+				vec3 soil_a = triplanar_rgb(ground_picture, warp_p, tri_w, 1.0 / 6.0, false);
+				vec3 soil_b = triplanar_rgb(ground_picture, warp_p, tri_w, 1.0 / 31.0, true);
+				vec3 gmean = max(textureLod(ground_picture, vec2(0.5), 10.0).rgb, vec3(0.01));
+				vec3 custom_soil = soil_a * mix(vec3(1.0), soil_b / gmean, 0.55) * (1.0 + big * 0.32 + mid * 0.22);
+				layered = mix(layered, custom_soil, close_g * 0.82);
+			}
+		}
+
+		land = mix(land, layered, tri_active);
+
+		// Per-layer PBR roughness, specular & smooth geological normal perturbation strength
+		mat_rough = mix(0.90, w_grass * 0.89 + w_dirt * 0.93 + w_rock * 0.84 + w_sand * 0.78 + w_snow * 0.56, tri_active);
+		mat_spec  = mix(0.08, w_grass * 0.06 + w_dirt * 0.04 + w_rock * 0.15 + w_sand * 0.16 + w_snow * 0.34, tri_active);
+		// Only rocky cliffs, soil & dunes receive subtle relief bump; grass & snow stay velvety smooth!
+		micro_bump_h = w_rock * ((det.b - 0.5) * 0.95 + (strata_wave - 0.5) * 0.65)
+			+ w_dirt * (det.g - 0.5) * 0.42
+			+ w_sand * (det.a - 0.5) * 0.28;
 	}
-	float close_up = 1.0 - smoothstep(0.08, 0.7, px);
-	if (has_ground && close_up > 0.0) {
-		vec3 w = abs(normalize(planet_pos));
-		w = w * w * w * w;
-		w /= w.x + w.y + w.z;
-		vec3 q = planet_pos / 5.0;
-		vec3 soil = texture(ground_picture, q.yz).rgb * w.x + texture(ground_picture, q.xz).rgb * w.y
-				+ texture(ground_picture, q.xy).rgb * w.z;
-		vec3 r = planet_pos / 47.0; // a second, bigger copy hides the repeating
-		vec3 broad = texture(ground_picture, r.yz).rgb * w.x + texture(ground_picture, r.xz).rgb * w.y
-				+ texture(ground_picture, r.xy).rgb * w.z;
-		vec3 mean = max(textureLod(ground_picture, vec2(0.5), 12.0).rgb, vec3(0.01));
-		land = mix(land, soil * mix(vec3(1.0), broad / mean, 0.6) * (1.0 + big * 0.4 + mid * 0.3), close_up);
-	}
-	float dry = smoothstep(0.0, 0.35, mid * 0.6 + big * 0.8 + small * 0.7 + fine * 0.3);
-	land = mix(land, land * vec3(1.55, 1.12, 0.75), dry * greenness * 0.75);
-	vec3 up = normalize(planet_pos);
-	float slope = 1.0 - clamp(dot(normalize(world_normal), up), 0.0, 1.0);
-	float rock = smoothstep(0.10, 0.28, slope + small * 0.18) * (1.0 - smoothstep(0.6, 0.8, tint.g));
-	land = mix(land, vec3(0.17, 0.15, 0.13) * (1.0 + small + fine), rock);
 
 	// sea: deeper in places, with small waves that catch the sun
 	vec3 sea = base * (1.0 + big * 0.35 + mid * 0.2);
@@ -170,9 +293,18 @@ void fragment() {
 			if (map_has_sea) water = mix(water, smoothstep(0.0, 0.06, dot(painted, sea_key)) * (1.0 - smoothstep(0.3, 0.6, painted.r)), far_off);
 		}
 	}
-	ROUGHNESS = mix(1.0, mix(0.16, 0.6, from_space), water);
-	SPECULAR = mix(0.0, mix(0.55, 0.12, from_space), water); // soil has no glancing shine
+	ROUGHNESS = mix(mat_rough, mix(0.16, 0.6, from_space), water);
+	SPECULAR = mix(mat_spec * (1.0 - from_space), mix(0.55, 0.12, from_space), water);
 	RADIANCE = vec4(0.0, 0.0, 0.0, 1.0 - water * (1.0 - from_space)); // only a nearby sea mirrors the sky
+
+	// Smooth analytic relief perturbation (no 2x2 dFdx pixel-quad speckle at grazing angles!)
+	float relief_fade = (1.0 - smoothstep(140.0, 1200.0, dist)) * (1.0 - water) * smoothstep(0.10, 0.35, abs(dot(to_eye / max(dist, 0.001), n_surf)));
+	if (relief_fade > 0.005 && abs(micro_bump_h) > 0.001) {
+		vec3 relief_dir = normalize(vec3(small, micro_bump_h, mid) + vec3(0.0001));
+		vec3 relief_v = (VIEW_MATRIX * vec4(relief_dir, 0.0)).xyz;
+		NORMAL = normalize(NORMAL + relief_v * (0.24 * relief_fade * clamp(abs(micro_bump_h) * 1.6, 0.0, 1.0)));
+	}
+
 	// the sea is level: without this the slope of the shore tilts whole triangles into mirrors
 	NORMAL = normalize(mix(NORMAL, (VIEW_MATRIX * vec4(up, 0.0)).xyz, water));
 	float ripple = (1.0 - smoothstep(1.0, 6.0, px)) * water;
@@ -181,9 +313,7 @@ void fragment() {
 	NORMAL = normalize(NORMAL + (VIEW_MATRIX * vec4(wave, 0.0)).xyz * 0.35 * ripple);
 
 	// haze: the further the eye looks through low air, the bluer and paler the ground
-	vec3 to_eye = CAMERA_POSITION_WORLD - (planet_center + planet_pos);
-	float dist = length(to_eye);
-	float steep = max(abs(dot(to_eye / dist, up)), 0.12);
+	float steep = max(abs(dot(to_eye / max(dist, 0.001), up)), 0.12);
 	float low_path = min(dist, 1100.0 / steep);
 	float thin = mix(1.0, 0.75, smoothstep(1000.0, 8000.0, camera_height));
 	float haze = (1.0 - exp(-low_path * thin / 17000.0)) * haze_amount;
@@ -220,7 +350,7 @@ void fragment() {
 		+ city_lights;
 	// along very thin slivers every blended value can come out broken (not a number), and the
 	// glow then blows that into a glaring white blot: give such pixels plain safe values
-	if (any(isnan(COLOR))) {
+	if (any(isnan(COLOR)) || any(isnan(ALBEDO)) || any(isnan(NORMAL))) {
 		ALBEDO = vec3(0.02, 0.06, 0.14);
 		EMISSION = vec3(0.0);
 		NORMAL = vec3(0.0, 0.0, 1.0);
