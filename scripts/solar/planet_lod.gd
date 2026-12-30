@@ -318,26 +318,32 @@ func _build(c: Chunk) -> void:
 
 	var pos := PackedVector3Array()
 	var col := PackedColorArray()
+	var mw_grid := PackedColorArray()
 	pos.resize(n * n)
 	col.resize(n * n)
+	mw_grid.resize(n * n)
 
 	for j in n:
 		var y_base := fn + fy * (from_y + float(j - 1) * step)
 		var row_off := j * n
+		var inside_j := j >= 1 and j <= side
 		for i in n:
 			var u := (y_base + fx * (from_x + float(i - 1) * step)).normalized()
 			var h := body.get_terrain_height(u)
 			var idx := row_off + i
 			pos[idx] = u * (radius + h) - centre # kept small for float32 precision
-			var sc := body.get_surface_color(u, h)
-			# Smooth land/sea mask (replaces jagged 1-bit binary vertex cutoff that caused sawtooth shores!)
-			if has_ocean:
-				var site_w := smoothstep(0.99968, 0.99980, u.dot(pad_n)) if is_terra else 0.0
-				var elev_land := smoothstep(-0.15, 1.85, h)
-				sc.a = maxf(elev_land, site_w)
-			else:
-				sc.a = 1.0
-			col[idx] = sc
+			if inside_j and i >= 1 and i <= side:
+				# Single-pass unified biome evaluation (color + 5-layer material weights in one shot!)
+				var surf := body.get_vertex_surface(u, h)
+				var sc: Color = surf[0]
+				if has_ocean:
+					var site_w := smoothstep(0.99968, 0.99980, u.dot(pad_n)) if is_terra else 0.0
+					var elev_land := smoothstep(-0.15, 1.85, h)
+					sc.a = maxf(elev_land, site_w)
+				else:
+					sc.a = 1.0
+				col[idx] = sc
+				mw_grid[idx] = surf[1]
 
 	# Pre-allocate vertex/normal/color/material-weight arrays (grid + 4 edge skirts; zero append reallocations!)
 	var grid_verts := side * side
@@ -355,7 +361,6 @@ func _build(c: Chunk) -> void:
 
 	var v_idx := 0
 	for j in side:
-		var y_base_v := fn + fy * (from_y + float(j) * step)
 		var row_at := (j + 1) * n + 1
 		for i in side:
 			var at := row_at + i
@@ -363,9 +368,7 @@ func _build(c: Chunk) -> void:
 			var normal := (pos[at + 1] - pos[at - 1]).cross(pos[at + n] - pos[at - n]).normalized()
 			if normal.dot(p_at + centre) < 0.0:
 				normal = -normal
-			var u_v := (y_base_v + fx * (from_x + float(i) * step)).normalized()
-			var h_v := (p_at + centre).length() - radius
-			var mw := body.get_surface_material_weights(u_v, h_v)
+			var mw := mw_grid[at]
 			verts[v_idx] = p_at
 			norms[v_idx] = normal
 			cols[v_idx] = col[at]

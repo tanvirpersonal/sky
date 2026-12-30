@@ -47,6 +47,14 @@ const Biomes := preload("res://scripts/hyper/biomes.gd")
 var biome_kind: int = -1 # set for generated worlds (see biomes.gd)
 var warmth: float = 0.5
 var leaf_hue: float = 0.28
+var moisture_bias: float = 0.0
+var sea_level_bias: float = 0.0
+var ridge_factor: float = 0.0
+var mesa_factor: float = 0.0
+var crater_factor: float = 0.0
+var fissure_factor: float = 0.0
+var rock_tint: Color = Color.WHITE
+var sand_tint: Color = Color.WHITE
 var is_gas := false # no ground to stand on
 var painted_map: Texture2D # made by the planet texture engine for worlds with no hand-made picture
 
@@ -150,6 +158,9 @@ func get_terrain_height(n: Vector3) -> float:
 		# Ridged icy plains & glacial fissures
 		var fissure: float = absf(_noise.get_noise_3d(u.x * 2.1, u.y * 2.1, u.z * 2.1))
 		h = h_raw * terrain_amp * 0.5 + fissure * terrain_amp * 0.6
+	elif biome_kind >= 0:
+		# Unified deterministic data-driven biome terrain shape (ridges, mesas, craters, fissures!)
+		h = Biomes.terrain_height(self, u)
 	else:
 		h = h_raw * terrain_amp
 		if has_ocean and id.begins_with("x"):
@@ -346,49 +357,37 @@ func get_surface_material_weights(u: Vector3, h: float) -> Color:
 		var rem_v := maxf(1.0 - rock_v - sand_v, 0.0)
 		return Color(0.0, rem_v * 0.85, sand_v, 0.0)
 
-	# Generated worlds (biome_kind >= 0)
+	# Generated worlds (biome_kind >= 0) — routed cleanly through unified data-driven Biomes engine!
 	if biome_kind >= 0:
-		var p := u * 2.4
-		var wet := _noise.get_noise_3d(p.x + 11.0, p.y, p.z) * 1.4 + _noise.get_noise_3d(p.x * 3.0, p.y * 3.0, p.z * 3.0) * 0.5
-		var patch_b := _noise.get_noise_3d(u.x * 9.0, u.y * 9.0 + 4.0, u.z * 9.0)
-		var high := clampf(h / maxf(terrain_amp * 0.6, 1.0), 0.0, 1.0)
-		var rock_b := smoothstep(0.38, 0.74, high + patch_b * 0.2)
-		match biome_kind:
-			Biomes.Kind.TERRAN, Biomes.Kind.OCEAN, Biomes.Kind.TOXIC:
-				if has_ocean and h <= 0.6:
-					return Color(0.0, 0.14, 0.86, 0.0)
-				var temp := 0.38 + warmth * 0.5 - pow(lat, 4.0) * 0.6 - high * 0.35 + patch_b * 0.12
-				var snow_b := smoothstep(0.18, 0.07, temp)
-				var rem_b := (1.0 - snow_b) * (1.0 - rock_b)
-				var beach_b := (1.0 - smoothstep(2.5, 8.0, h)) * smoothstep(0.12, 0.22, temp)
-				var dry_b := smoothstep(-0.05, -0.35, wet)
-				var warm_b := smoothstep(0.42, 0.62, temp)
-				var sand_b := rem_b * clampf(maxf(beach_b, dry_b * warm_b * 0.85), 0.0, 1.0)
-				rem_b -= sand_b
-				var tundra_b := smoothstep(0.32, 0.18, temp)
-				var is_toxic := biome_kind == Biomes.Kind.TOXIC
-				var dirt_frac_b := clampf((0.68 if is_toxic else 0.16) + tundra_b * 0.55 + dry_b * 0.28, 0.12, 0.92)
-				var dirt_b := rem_b * dirt_frac_b
-				var grass_b := rem_b - dirt_b
-				return Color(grass_b, dirt_b, sand_b, snow_b)
-			Biomes.Kind.DESERT:
-				var snow_d := smoothstep(0.92, 0.99, lat + patch_b * 0.08)
-				var rem_d := (1.0 - snow_d) * (1.0 - rock_b)
-				var sand_d := rem_d * clampf(0.62 + patch_b * 0.45, 0.25, 0.92)
-				return Color(0.0, rem_d - sand_d, sand_d, snow_d)
-			Biomes.Kind.ICE:
-				var snow_i := clampf((1.0 - rock_b * (1.0 - lat)) * 0.92, 0.15, 0.95)
-				return Color(0.0, 0.05, 0.0, snow_i)
-			Biomes.Kind.VOLCANIC:
-				var ash_v := (1.0 - rock_b) * 0.65
-				var sulphur_v := (1.0 - rock_b) * smoothstep(0.16, 0.42, patch_b) * 0.35
-				return Color(0.0, ash_v, sulphur_v, 0.0)
-			_:
-				var frost_x := smoothstep(0.92, 0.99, lat + patch_b * 0.08)
-				var rem_x := (1.0 - frost_x) * (1.0 - rock_b)
-				return Color(0.0, rem_x * 0.62, rem_x * 0.38, frost_x)
+		return Biomes.material_weights(self, u, h, lat)
 
 	return Color(0.0, 0.5, 0.2, 0.0)
+
+
+## Single-pass [surface_color, material_weights] lookup for PlanetLOD chunk building
+## (computes climate noise ONCE per vertex instead of twice!).
+func get_vertex_surface(u: Vector3, h: float) -> Array:
+	if biome_kind >= 0 and id != "terra" and id != "luna" and id != "nehal" and id != "laiba" and id != "ares" and id != "veridia" and id != "cryon":
+		var res := Biomes.evaluate(self, u, h, absf(u.z))
+		return [res[0], res[1]]
+	return [get_surface_color(u, h), get_surface_material_weights(u, h)]
+
+
+## Biome-driven rock scatter query: returns [density (0..1), color, scale_mult].
+func get_rock_sample(u: Vector3, h: float) -> Array:
+	if is_star or is_gas or _noise == null:
+		return [0.0, color_high, 1.0]
+	if id == "terra":
+		if SpaceCenter.is_paved_or_built(u, radius, 2.5) or u.dot(LAUNCHPAD_NORMAL) > 0.9994 or h < 2.5:
+			return [0.0, color_high, 1.0]
+		var rock_d := clampf(0.28 + smoothstep(35.0, 120.0, h) * 0.68, 0.0, 1.0)
+		return [rock_d, Color(0.38, 0.36, 0.33), lerpf(0.85, 1.35, rock_d)]
+	if biome_kind >= 0:
+		var ev := Biomes.evaluate(self, u, h, absf(u.z))
+		return [float(ev[4]), ev[5], float(ev[6])]
+	if has_ocean and h < 1.5:
+		return [0.0, color_high, 1.0]
+	return [0.65, color_high.darkened(0.18), 1.0]
 
 
 ## True only on atmospheric worlds that actually possess grassy biomes.
@@ -453,26 +452,10 @@ func get_grass_sample(u: Vector3, h: float, slope: float) -> Vector4:
 		col = col.lerp(Color(0.42, 0.41, 0.18), desert_mask * 0.65)
 		return Vector4(col.r, col.g, col.b, dens)
 
-	# Generated living worlds (TERRAN / OCEAN)
-	if has_ocean and h < 4.8:
+	# Generated living worlds — driven directly by the unified data-driven Biomes engine!
+	var ev := Biomes.evaluate(self, u, h, latitude)
+	var gd := float(ev[2]) * slope_fade
+	if gd <= 0.02:
 		return Vector4.ZERO
-	var beach_f := smoothstep(4.8, 8.5, h)
-	var p := u * 2.4
-	var wet := _noise.get_noise_3d(p.x + 11.0, p.y, p.z) * 1.4 + _noise.get_noise_3d(p.x * 3.0, p.y * 3.0, p.z * 3.0) * 0.5
-	var patch2 := _noise.get_noise_3d(u.x * 9.0, u.y * 9.0 + 4.0, u.z * 9.0)
-	var high := clampf(h / maxf(terrain_amp * 0.6, 1.0), 0.0, 1.0)
-	var temp := 0.38 + warmth * 0.5 - pow(latitude, 4.0) * 0.6 - high * 0.35 + patch2 * 0.12
-	var rock_f := 1.0 - smoothstep(0.32, 0.58, high + patch2 * 0.15)
-	var cold_f := smoothstep(0.26, 0.36, temp) # exclude snow & frozen tundra
-	var dry2 := smoothstep(-0.05, -0.35, wet)
-	var warm2 := smoothstep(0.42, 0.62, temp)
-	var desert_f := 1.0 - smoothstep(0.22, 0.55, dry2 * warm2)
-	var dens2 := beach_f * rock_f * cold_f * desert_f * slope_fade
-	if dens2 <= 0.02:
-		return Vector4.ZERO
-	var lush2 := smoothstep(-0.05, 0.3, wet)
-	var grass_c := Color.from_hsv(leaf_hue, 0.62, 0.42)
-	var sav_c := Color.from_hsv(lerpf(leaf_hue, 0.12, 0.65), 0.56, 0.50)
-	var lush_c := Color.from_hsv(leaf_hue + 0.04, 0.72, 0.27)
-	var col2 := grass_c.lerp(sav_c, warm2 * (1.0 - lush2)).lerp(lush_c, lush2)
-	return Vector4(col2.r, col2.g, col2.b, dens2)
+	var gc: Color = ev[3]
+	return Vector4(gc.r, gc.g, gc.b, gd)

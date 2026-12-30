@@ -300,7 +300,7 @@ func _scatter_boulders(center_u: Vector3) -> void:
 	var t1 := center_u.cross(ref).normalized()
 	var t2 := center_u.cross(t1).normalized()
 
-	# Scatter deterministic boulders/rocks around landing zone (skip Terra Launchpad immediate area!)
+	# Scatter deterministic biome-driven boulders/rocks around landing zone
 	var mm := scatter_rocks.multimesh
 	var count := mm.instance_count
 	for i in range(count):
@@ -308,18 +308,23 @@ func _scatter_boulders(center_u: Vector3) -> void:
 		var dist_m: float = 28.0 + sqrt(float(i + 1) / float(count)) * 310.0
 		var rdir := (center_u + (t1 * cos(a) + t2 * sin(a)) * (dist_m / maxf(body.radius, 500.0))).normalized()
 		var h: float = body.get_terrain_height(rdir)
-		# Keep Terra launchpad apron & ocean clean of boulders
-		if body.id == "terra" and (rdir.dot(CelestialBody.LAUNCHPAD_NORMAL) > 0.9994 or h < 2.0):
+		var rock_info := body.get_rock_sample(rdir, h)
+		var rock_density: float = float(rock_info[0])
+		# Deterministic hash roll vs local biome rock density (keeps beaches/salt-flats/pad/ocean clean!)
+		var roll := fmod(absf(sin(float(i + 1) * 12.9898 + float(body.noise_seed) * 0.017) * 43758.5453), 1.0)
+		if rock_density <= 0.02 or roll > rock_density:
 			mm.set_instance_transform(i, Transform3D(Basis().scaled(Vector3.ZERO), Vector3.ZERO))
 			continue
-		var pos := rdir * (body.radius + h + 0.1)
-		var sc: float = 0.45 + fmod(float(i) * 0.73, 1.85)
+		var pos := rdir * (body.radius + h + 0.08)
+		var r_scale: float = float(rock_info[2])
+		var sc: float = (0.42 + fmod(float(i) * 0.73, 1.75)) * r_scale
 		var up := rdir
 		var right := up.cross(t1 if absf(up.dot(t1)) < 0.9 else t2).normalized()
 		var fwd := right.cross(up).normalized()
 		var b_mat := Basis(right, up, fwd).rotated(up, a).scaled(Vector3(sc * 1.25, sc * 0.72, sc))
 		mm.set_instance_transform(i, Transform3D(b_mat, pos))
-		var rc := body.color_high.darkened(0.18 + fmod(float(i) * 0.17, 0.22))
+		var base_rc: Color = rock_info[1]
+		var rc := base_rc.darkened(0.08 + fmod(float(i) * 0.17, 0.22))
 		mm.set_instance_color(i, rc)
 
 

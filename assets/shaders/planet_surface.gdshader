@@ -194,8 +194,8 @@ void fragment() {
 		float dry_patch = smoothstep(0.04, 0.38, mid * 0.55 + big * 0.72 + (det.g - 0.5) * 0.42);
 		col_grass = mix(col_grass, col_grass * vec3(1.24, 1.08, 0.80), dry_patch * 0.34);
 
-		// 2. DIRT / SOIL LAYER: earthy pebble loam (or tinted alien/lunar soil from biome base)
-		vec3 dirt_ref = mix(vec3(0.16, 0.115, 0.075), base * vec3(0.84, 0.74, 0.62), 0.58);
+		// 2. DIRT / SOIL LAYER: earthy pebble loam (or cool grey lunar regolith when map_grey is true)
+		vec3 dirt_ref = map_grey ? (base * 0.96) : mix(vec3(0.16, 0.115, 0.075), base * vec3(0.84, 0.74, 0.62), 0.58);
 		vec3 col_dirt = dirt_ref * (0.76 + det.g * 0.48 + mid * 0.22 + small * 0.16);
 
 		// 3. ROCK LAYER: stratified cliff ledges + fractured crevices (tinted by planet geology)
@@ -203,11 +203,11 @@ void fragment() {
 		float strata_fine = sin(elev * 1.45 + mid * 5.0) * 0.5 + 0.5;
 		float strata = mix(0.80, 1.18, strata_wave * 0.65 + strata_fine * 0.35);
 		float crevice = smoothstep(0.18, 0.62, det.b);
-		vec3 rock_base = mix(vec3(0.16, 0.155, 0.15), base * vec3(0.68, 0.64, 0.60), 0.44);
+		vec3 rock_base = map_grey ? (base * 0.84) : mix(vec3(0.16, 0.155, 0.15), base * vec3(0.68, 0.64, 0.60), 0.44);
 		vec3 col_rock = rock_base * strata * mix(0.62, 1.22, crevice) * (1.0 + small * 0.16);
 
-		// 4. SAND LAYER: wind-rippled coastal beaches & desert dunes
-		vec3 sand_ref = mix(vec3(0.46, 0.37, 0.21), base * vec3(1.06, 1.00, 0.88), 0.62);
+		// 4. SAND LAYER: wind-rippled coastal beaches & desert dunes (or lunar crater dust when map_grey)
+		vec3 sand_ref = map_grey ? (base * 1.04) : mix(vec3(0.46, 0.37, 0.21), base * vec3(1.06, 1.00, 0.88), 0.62);
 		vec3 col_sand = sand_ref * (0.85 + det.a * 0.30 + big * 0.18 + mid * 0.14);
 
 		// 5. SNOW / ICE LAYER: crisp alpine snowfields & glacial frost with cool shadow pockets
