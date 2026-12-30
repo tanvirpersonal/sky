@@ -245,3 +245,90 @@ func get_atmo_density(alt_m: float) -> float:
 	var clamped_alt := maxf(alt_m, 0.0)
 	var fade: float = clampf(1.0 - (clamped_alt / atmo_height), 0.0, 1.0)
 	return atmo_density_sl * exp(-clamped_alt / maxf(atmo_scale_height, 50.0)) * minf(fade * 4.0, 1.0)
+
+
+## True only on atmospheric worlds that actually possess grassy biomes.
+## Airless moons, desert/ice/volcanic/toxic/barren worlds always return false.
+func can_have_grass() -> bool:
+	if is_star or is_gas or not has_atmosphere:
+		return false
+	if id == "terra":
+		return true
+	if biome_kind >= 0:
+		return biome_kind == Biomes.Kind.TERRAN or biome_kind == Biomes.Kind.OCEAN
+	return false
+
+
+## Returns Vector4(r, g, b, density) for GPU grass at unit normal `u`, height `h`, and
+## surface slope (`1.0 - clamp(normal.dot(u), 0, 1)`). density == 0.0 means NO grass here.
+func get_grass_sample(u: Vector3, h: float, slope: float) -> Vector4:
+	if not can_have_grass() or _noise == null:
+		return Vector4.ZERO
+	# Never grow on steep cliffs or rocky slopes
+	var slope_fade := 1.0 - smoothstep(0.08, 0.20, slope)
+	if slope_fade <= 0.01:
+		return Vector4.ZERO
+
+	var latitude := absf(u.z) # poles are on Z axis
+	if id == "terra":
+		var dot_pad := u.dot(LAUNCHPAD_NORMAL)
+		# Space Center flat launch plateau around +Y: mown grass everywhere EXCEPT paved pads/roads/buildings
+		if dot_pad > 0.99975:
+			if SpaceCenter.is_paved_or_built(u, radius, 1.8):
+				return Vector4.ZERO
+			# Fade out smoothly before the coastal rim so no blade touches the shore
+			var edge_fade := smoothstep(0.999765, 0.99981, dot_pad)
+			if edge_fade <= 0.01:
+				return Vector4.ZERO
+			var n_patch := _noise.get_noise_3d(u.x * 26.0, u.y * 26.0, u.z * 26.0)
+			var lawn := Color(0.19, 0.35, 0.12).lerp(Color(0.28, 0.42, 0.14), clampf(n_patch * 0.8 + 0.5, 0.0, 1.0))
+			return Vector4(lawn.r, lawn.g, lawn.b, edge_fade * slope_fade * 0.92)
+		# Everywhere else on Terra: never on ocean (<=0.6m) or sandy beach (<4.5m)
+		if has_ocean and h < 4.8:
+			return Vector4.ZERO
+		var beach_fade := smoothstep(4.8, 8.5, h)
+		var patch := _noise.get_noise_3d(u.x * 9.0, u.y * 9.0, u.z * 9.0)
+		# Never on polar ice/snow
+		var polar_fade := 1.0 - smoothstep(0.72, 0.84, latitude + patch * 0.12)
+		if polar_fade <= 0.01:
+			return Vector4.ZERO
+		# Never on alpine rock or mountain snow
+		var alt_fade := 1.0 - smoothstep(46.0, 72.0, h)
+		if alt_fade <= 0.01:
+			return Vector4.ZERO
+		# Never on arid desert sand
+		var dry := clampf((_noise.get_noise_3d(u.x * 2.3 + 5.0, u.y * 2.3, u.z * 2.3) - 0.05) * 5.0, 0.0, 1.0)
+		var desert_mask := dry * (1.0 - clampf((latitude - 0.3) * 4.0, 0.0, 1.0))
+		var arid_fade := 1.0 - smoothstep(0.22, 0.55, desert_mask)
+		var dens := beach_fade * polar_fade * alt_fade * arid_fade * slope_fade
+		if dens <= 0.02:
+			return Vector4.ZERO
+		var forest := Color(0.09, 0.24, 0.08)
+		var meadow := Color(0.24, 0.39, 0.12)
+		var col := meadow.lerp(forest, clampf(patch * 3.2 + 0.2, 0.0, 1.0))
+		col = col.lerp(Color(0.42, 0.41, 0.18), desert_mask * 0.65)
+		return Vector4(col.r, col.g, col.b, dens)
+
+	# Generated living worlds (TERRAN / OCEAN)
+	if has_ocean and h < 4.8:
+		return Vector4.ZERO
+	var beach_f := smoothstep(4.8, 8.5, h)
+	var p := u * 2.4
+	var wet := _noise.get_noise_3d(p.x + 11.0, p.y, p.z) * 1.4 + _noise.get_noise_3d(p.x * 3.0, p.y * 3.0, p.z * 3.0) * 0.5
+	var patch2 := _noise.get_noise_3d(u.x * 9.0, u.y * 9.0 + 4.0, u.z * 9.0)
+	var high := clampf(h / maxf(terrain_amp * 0.6, 1.0), 0.0, 1.0)
+	var temp := 0.38 + warmth * 0.5 - pow(latitude, 4.0) * 0.6 - high * 0.35 + patch2 * 0.12
+	var rock_f := 1.0 - smoothstep(0.32, 0.58, high + patch2 * 0.15)
+	var cold_f := smoothstep(0.26, 0.36, temp) # exclude snow & frozen tundra
+	var dry2 := smoothstep(-0.05, -0.35, wet)
+	var warm2 := smoothstep(0.42, 0.62, temp)
+	var desert_f := 1.0 - smoothstep(0.22, 0.55, dry2 * warm2)
+	var dens2 := beach_f * rock_f * cold_f * desert_f * slope_fade
+	if dens2 <= 0.02:
+		return Vector4.ZERO
+	var lush2 := smoothstep(-0.05, 0.3, wet)
+	var grass_c := Color.from_hsv(leaf_hue, 0.62, 0.42)
+	var sav_c := Color.from_hsv(lerpf(leaf_hue, 0.12, 0.65), 0.56, 0.50)
+	var lush_c := Color.from_hsv(leaf_hue + 0.04, 0.72, 0.27)
+	var col2 := grass_c.lerp(sav_c, warm2 * (1.0 - lush2)).lerp(lush_c, lush2)
+	return Vector4(col2.r, col2.g, col2.b, dens2)

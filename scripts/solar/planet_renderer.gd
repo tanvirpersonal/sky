@@ -17,6 +17,7 @@ var aurora: Node3D
 
 # Dynamic close-up high-res landing patch (activates below 2,500m radar altitude!)
 var scatter_rocks: MultiMeshInstance3D
+var planet_grass: PlanetGrass
 var _last_patch_normal: Vector3 = Vector3.ZERO
 var _patch_active: bool = false
 
@@ -181,6 +182,12 @@ func setup(celestial_body: CelestialBody, subdivisions: int = 28) -> void:
 		scatter_rocks.material_override = rmat
 		add_child(scatter_rocks)
 
+		# GPU-instanced grass near the camera only (grassy atmospheric biomes only; never sea/sand/snow/rock/airless/pad)
+		if body.can_have_grass():
+			planet_grass = PlanetGrass.new()
+			add_child(planet_grass)
+			planet_grass.setup(body)
+
 	# Build 3D Roche-Limit Planetary Ring System (Saturn-class icy bands / Uranus slender rings!)
 	if body.has_ring and not body.is_star:
 		var r_pair := make_planetary_ring(body, body.radius)
@@ -223,6 +230,8 @@ func update_sun_direction(sun_dir_world: Vector3) -> void:
 	if surface_mat != null:
 		surface_mat.set_shader_parameter("sun_dir", sun_dir_world)
 		surface_mat.set_shader_parameter("planet_center", global_position)
+	if planet_grass != null:
+		planet_grass.update_lighting(sun_dir_world, global_position)
 	if cloud_mat != null:
 		cloud_mat.set_shader_parameter("sun_dir", sun_dir_world)
 	if ring_mat != null:

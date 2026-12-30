@@ -30,6 +30,68 @@ static func build(terra: CelestialBody = null) -> Node3D:
 	return sc._make()
 
 
+## Exact Space Center paved/building exclusion test on Terra's +Y launch plateau.
+## Used by PlanetGrass & boulder scatter so nothing ever grows through the launch pad, roads, or buildings.
+static func is_paved_or_built(terra_dir: Vector3, planet_radius: float = PLANET_RADIUS, margin_m: float = 1.8) -> bool:
+	if terra_dir.y < 0.9994:
+		return false
+	var p := Vector2(terra_dir.x * planet_radius, terra_dir.z * planet_radius)
+	# 1. LC-39A Launch Pad concrete apron + 34m concrete ring road + outer bollards (R=38.8m)
+	if p.length_squared() < (39.5 + margin_m) * (39.5 + margin_m):
+		return true
+	# 2. Dual-track VAB Crawlerway (16.5m wide)
+	if _dist_to_seg_sq(p, Vector2(-32.0, 0.0), Vector2(-132.0, 0.0)) < (9.2 + margin_m) * (9.2 + margin_m):
+		return true
+	if _dist_to_seg_sq(p, Vector2(-132.0, 0.0), Vector2(-132.0, -30.0)) < (9.2 + margin_m) * (9.2 + margin_m):
+		return true
+	# 3. Paved Space Center roadways + concrete curbs
+	var roads := [
+		[Vector2(0.0, -34.0),     Vector2(0.0, -114.0),   5.4],
+		[Vector2(-115.0, -114.0), Vector2(126.0, -114.0), 5.4],
+		[Vector2(118.0, -114.0),  Vector2(118.0, -56.0),  5.4],
+		[Vector2(36.0, -14.0),    Vector2(102.0, -14.0),  4.9],
+		[Vector2(24.0, 24.0),     Vector2(78.0, 64.0),    4.4],
+		[Vector2(-24.0, 24.0),    Vector2(-66.0, 66.0),   4.4],
+	]
+	for r in roads:
+		var hw: float = float(r[2]) + margin_m
+		if _dist_to_seg_sq(p, r[0], r[1]) < hw * hw:
+			return true
+	# 4. Space Center building complexes & foundation aprons
+	# Rectangular footprints: [center_x, center_z, half_x, half_z]
+	var rects := [
+		[-132.0,  -54.0, 34.0, 34.0], # VAB Complex + Crawler-Transporter apron
+		[ 118.0,  -34.0, 28.0, 24.0], # Launch Control Center (LCC)
+		[ -82.0, -138.0, 23.0, 21.0], # Payload Hangar West
+		[ -26.0, -142.0, 23.0, 21.0], # Payload Hangar Center
+		[  30.0, -138.0, 23.0, 21.0], # Payload Hangar East
+	]
+	for rc in rects:
+		if absf(p.x - rc[0]) < rc[2] + margin_m and absf(p.y - rc[1]) < rc[3] + margin_m:
+			return true
+	# Circular footprints: [center_x, center_z, radius]
+	var discs := [
+		[ 88.0, -92.0, 19.0], # ATC Radar Tower
+		[ 86.0,  72.0, 27.0], # Cryo Tank Farm
+		[-74.0,  76.0, 25.0], # Deep Space Tracking Station
+		[ 66.0, -14.0, 22.0], # Fire Station, Watch Bunker & Helipad
+	]
+	for dc in discs:
+		var rr: float = dc[2] + margin_m
+		if p.distance_squared_to(Vector2(dc[0], dc[1])) < rr * rr:
+			return true
+	return false
+
+
+static func _dist_to_seg_sq(p: Vector2, a: Vector2, b: Vector2) -> float:
+	var ab := b - a
+	var denom := ab.length_squared()
+	if denom < 1e-6:
+		return p.distance_squared_to(a)
+	var t := clampf((p - a).dot(ab) / denom, 0.0, 1.0)
+	return p.distance_squared_to(a + ab * t)
+
+
 func _make() -> Node3D:
 	_build_pbr_materials()
 	_apron_and_crawlerway()
