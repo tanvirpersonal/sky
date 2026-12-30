@@ -1,10 +1,14 @@
 class_name MapView
 extends Node3D
 
-## Interactive 3D Solar System Orbital Map View [M]!
-## Displays Solis, all 5 planets/moons, circular planetary orbits, SOI shells,
-## the rocket's live Keplerian predicted orbit ellipse/hyperbola with AP & PE markers,
-## and Target highlight ring!
+## Interactive KSP-Grade 3D Solar System Orbital Map View [M]!
+## Displays:
+##   - All celestial bodies, circular planetary orbits, 3-axis 3D SOI wireframe shells & planetary rings/belts
+##   - Live Keplerian trajectory (Cyan) + Predicted Post-Maneuver trajectory (Amber-Gold)
+##   - True 2-Patch Patched Conics 2nd-patch curve (Magenta Moon/Planet Encounter OR Violet Solar Escape!)
+##   - Live 3D CommNet signal beam (Ship -> Terra Space Center, color-coded by signal strength)
+##   - Live Closest Approach 3D separation bridge (Orange)
+##   - Planted planetary flag markers + smooth focus cycling (Tab / Shift+Tab / Backspace) + layer filters!
 
 const MAP_SCALE: float = 0.001 # 1 map unit = 1,000 meters (1 km)
 const MAP_LAYER: int = 1 << 10 # the chart has its own render layer
@@ -12,26 +16,61 @@ const MAP_LAYER: int = 1 << 10 # the chart has its own render layer
 var solar: SolarSystem
 var active: bool = false
 var map_camera: Camera3D
+var overlay_handles_markers: bool = true # Crisp 2D interactive MapOverlay draws AP/PE/AN/DN/CA/Gizmo!
+
+# KSP Map Layer Filters (toggled from top filter bar)
+var show_orbits: bool = true
+var show_soi: bool = true
+var show_commnet: bool = true
+var show_nodes: bool = true
+var show_flags: bool = true
 
 var focus_body_id: String = "terra"
 var cam_yaw: float = 0.65
 var cam_pitch: float = -0.58
 var cam_dist: float = 160.0
+var current_origin_d: PackedFloat64Array = PackedFloat64Array([0.0, 0.0, 0.0])
 
-var body_nodes: Dictionary = {} # id -> Node3D
-var _lit_mats: Dictionary = {}  # id -> materials that need the sun direction
-var _ring_mats: Dictionary = {} # id -> { mat, base_r, globe }
+var body_nodes: Dictionary = {}      # id -> Node3D
+var _soi_nodes: Dictionary = {}      # id -> Node3D (3-axis wireframe SOI)
+var _orbit_ring_nodes: Dictionary = {} # id -> MeshInstance3D
+var _lit_mats: Dictionary = {}       # id -> materials that need the sun direction
+var _ring_mats: Dictionary = {}      # id -> { mat, base_r, globe }
 var _auroras: Dictionary = {}
 var _belt_nodes: Array[Node3D] = []
+var _flag_nodes: Array[MeshInstance3D] = []
+
 var ship_marker: MeshInstance3D
 var target_ring: MeshInstance3D
 var ship_orbit_line: MeshInstance3D
 var maneuver_orbit_line: MeshInstance3D
+var patch_orbit_line: MeshInstance3D
+var _patch_mat: StandardMaterial3D
+var ca_bridge_line: MeshInstance3D
+var commnet_line: MeshInstance3D
+var _comm_mat: StandardMaterial3D
+
 var maneuver_marker: MeshInstance3D
 var ap_marker: MeshInstance3D
 var pe_marker: MeshInstance3D
+
 var _orbit_im: ImmediateMesh
 var _maneuver_im: ImmediateMesh
+var _patch_im: ImmediateMesh
+var _ca_im: ImmediateMesh
+var _comm_im: ImmediateMesh
+
+# Cached live astrodynamics data shared cleanly with MapOverlay & Info Panel
+var last_dom_body: CelestialBody
+var last_target_body: CelestialBody
+var last_ship_orb: Dictionary = {}
+var last_maneuver_orb: Dictionary = {}
+var last_an_dn: Dictionary = {}
+var last_ca: Dictionary = {}
+var last_patch: Dictionary = {}
+var last_impact: Dictionary = {}
+var last_dom_map_pos: Vector3 = Vector3.ZERO
+var last_ship_map_pos: Vector3 = Vector3.ZERO
 
 
 func setup(solar_system: SolarSystem) -> void:
@@ -43,22 +82,19 @@ func setup(solar_system: SolarSystem) -> void:
 	map_camera.fov = 52.0
 	map_camera.near = 0.2
 	map_camera.far = 2.0e7
-	# only the chart is drawn: the real rocket, flames and ground share the same space
 	map_camera.cull_mask = MAP_LAYER
 	add_child(map_camera)
 
-	# Build each celestial body icon + orbit ring + faint SOI halo
+	# Build each celestial body globe + label + 3-axis 3D SOI wireframe shell
 	for bid in solar.body_order:
 		var b: CelestialBody = solar.bodies[bid]
 		var holder := Node3D.new()
 		holder.name = "MapBody_" + bid
 		add_child(holder)
 
-		# Slightly exaggerated radius when zoomed out so planets are easy to see, accurate scale close up
 		var r_vis: float = maxf(b.radius * MAP_SCALE, 2.2)
 		holder.add_child(_make_globe(b, r_vis))
 
-		# 3D floating name label above each planet!
 		var lbl := Label3D.new()
 		lbl.text = b.display_name
 		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -69,23 +105,26 @@ func setup(solar_system: SolarSystem) -> void:
 		lbl.outline_size = 6
 		lbl.modulate = b.map_color.lightened(0.25)
 		lbl.position = Vector3(0.0, r_vis + 2.2, 0.0)
-		lbl.offset = Vector2(0.0, 30.0)  # clear of the ship and AP markers
+		lbl.offset = Vector2(0.0, 30.0)
 		holder.add_child(lbl)
 
-		# Faint SOI ring around non-star bodies
 		if not b.is_star:
-			var soi_ring := _make_circle_mesh(b.soi_radius * MAP_SCALE, Color(b.map_color.r, b.map_color.g, b.map_color.b, 0.24), 64)
-			holder.add_child(soi_ring)
+			var soi_wire := _make_soi_wireframe(b.soi_radius * MAP_SCALE, Color(b.map_color.r, b.map_color.g, b.map_color.b, 0.22))
+			soi_wire.name = "SOIWire"
+			holder.add_child(soi_wire)
+			_soi_nodes[bid] = soi_wire
 
 		body_nodes[bid] = holder
 
-	# Build planetary orbital path rings parented to their parent body!
+	# Build planetary & lunar orbital path rings parented to their parent body!
 	for bid in solar.body_order:
 		var b: CelestialBody = solar.bodies[bid]
 		if b.parent_id != "" and body_nodes.has(b.parent_id):
 			var orbit_ring := _make_circle_mesh(b.orbit_radius * MAP_SCALE, Color(b.map_color.r, b.map_color.g, b.map_color.b, 0.55),
 					1440 if b.parent_id == "solis" else 128)
+			orbit_ring.name = "OrbitRing_" + bid
 			body_nodes[b.parent_id].add_child(orbit_ring)
+			_orbit_ring_nodes[bid] = orbit_ring
 
 	# Build system-wide protoplanetary debris belts (Inner Rocky Asteroid Belt & Cold Outer Ice Ring!)
 	if body_nodes.has("solis"):
@@ -95,7 +134,7 @@ func setup(solar_system: SolarSystem) -> void:
 			sol_node.add_child(bn)
 			_belt_nodes.append(bn)
 
-	# Rocket Marker (bright pulsing cyan octahedron/sphere)
+	# Rocket Marker (bright cyan sphere)
 	ship_marker = MeshInstance3D.new()
 	var shm := SphereMesh.new()
 	shm.radius = 0.55
@@ -112,7 +151,7 @@ func setup(solar_system: SolarSystem) -> void:
 	target_ring = _make_circle_mesh(16.0, Color(1.0, 0.25, 0.88, 0.95), 48)
 	add_child(target_ring)
 
-	# Live Keplerian Predicted Orbit Trajectory Line
+	# 1. Live Keplerian Predicted Orbit Trajectory Line (Cyan)
 	ship_orbit_line = MeshInstance3D.new()
 	_orbit_im = ImmediateMesh.new()
 	ship_orbit_line.mesh = _orbit_im
@@ -123,7 +162,7 @@ func setup(solar_system: SolarSystem) -> void:
 	ship_orbit_line.material_override = lmat
 	add_child(ship_orbit_line)
 
-	# Predicted Post-Burn Maneuver Trajectory Line (Amber-Gold!)
+	# 2. Predicted Post-Burn Maneuver Trajectory Line (Amber-Gold!)
 	maneuver_orbit_line = MeshInstance3D.new()
 	_maneuver_im = ImmediateMesh.new()
 	maneuver_orbit_line.mesh = _maneuver_im
@@ -134,16 +173,129 @@ func setup(solar_system: SolarSystem) -> void:
 	maneuver_orbit_line.material_override = mmat
 	add_child(maneuver_orbit_line)
 
-	maneuver_marker = _make_marker_dot("NODE", Color(1.0, 0.80, 0.20))
-	add_child(maneuver_marker)
+	# 3. True 2nd-Patch Patched Conics Curve (Magenta Moon/Planet Encounter OR Violet Solar Escape!)
+	patch_orbit_line = MeshInstance3D.new()
+	_patch_im = ImmediateMesh.new()
+	patch_orbit_line.mesh = _patch_im
+	_patch_mat = StandardMaterial3D.new()
+	_patch_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_patch_mat.albedo_color = Color(0.92, 0.36, 1.0)
+	_patch_mat.no_depth_test = true
+	patch_orbit_line.material_override = _patch_mat
+	add_child(patch_orbit_line)
 
-	# AP & PE Markers
+	# 4. Closest Approach 3D Separation Bridge (Orange)
+	ca_bridge_line = MeshInstance3D.new()
+	_ca_im = ImmediateMesh.new()
+	ca_bridge_line.mesh = _ca_im
+	var camat := StandardMaterial3D.new()
+	camat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	camat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	camat.albedo_color = Color(1.0, 0.56, 0.16, 0.85)
+	camat.no_depth_test = true
+	ca_bridge_line.material_override = camat
+	add_child(ca_bridge_line)
+
+	# 5. Live 3D CommNet Radio Link Beam (Ship -> Terra Space Center)
+	commnet_line = MeshInstance3D.new()
+	_comm_im = ImmediateMesh.new()
+	commnet_line.mesh = _comm_im
+	_comm_mat = StandardMaterial3D.new()
+	_comm_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_comm_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_comm_mat.albedo_color = Color(0.24, 0.96, 0.45, 0.78)
+	_comm_mat.no_depth_test = true
+	commnet_line.material_override = _comm_mat
+	add_child(commnet_line)
+
+	# Fallback 3D dots (automatically hidden when crisp interactive MapOverlay is active)
+	maneuver_marker = _make_marker_dot("NODE", Color(1.0, 0.80, 0.20))
 	ap_marker = _make_marker_dot("AP", Color(0.35, 0.85, 1.0))
 	pe_marker = _make_marker_dot("PE", Color(1.0, 0.72, 0.22))
+	add_child(maneuver_marker)
 	add_child(ap_marker)
 	add_child(pe_marker)
+
 	for node in find_children("*", "VisualInstance3D", true, false):
 		(node as VisualInstance3D).layers = MAP_LAYER
+
+
+func _make_soi_wireframe(radius: float, col: Color) -> Node3D:
+	var root_w := Node3D.new()
+	var im := ImmediateMesh.new()
+	var segs := 64
+	# Equatorial XZ ring
+	im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	for i in range(segs + 1):
+		var a := TAU * float(i) / float(segs)
+		im.surface_add_vertex(Vector3(cos(a) * radius, 0.0, -sin(a) * radius))
+	im.surface_end()
+	# Vertical XY meridian ring
+	im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	for i in range(segs + 1):
+		var a := TAU * float(i) / float(segs)
+		im.surface_add_vertex(Vector3(cos(a) * radius, sin(a) * radius, 0.0))
+	im.surface_end()
+	# Vertical YZ meridian ring
+	im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+	for i in range(segs + 1):
+		var a := TAU * float(i) / float(segs)
+		im.surface_add_vertex(Vector3(0.0, sin(a) * radius, cos(a) * radius))
+	im.surface_end()
+	var mi := MeshInstance3D.new()
+	mi.mesh = im
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.albedo_color = col
+	mi.material_override = mat
+	mi.layers = MAP_LAYER
+	root_w.add_child(mi)
+	return root_w
+
+
+## Cycles Map Camera focus forward (+1 = Tab) or backward (-1 = Shift+Tab) through Ship + all celestial bodies!
+func cycle_focus(dir: int) -> String:
+	var seq: Array[String] = ["ship"]
+	for bid in solar.body_order:
+		seq.append(bid)
+	var idx: int = seq.find(focus_body_id)
+	if idx < 0:
+		idx = 0
+	idx = posmod(idx + dir, seq.size())
+	var next_id: String = seq[idx]
+	focus_body(next_id)
+	return next_id
+
+
+## Resets Map Camera focus directly back to active vessel (KSP Backspace hotkey!).
+func reset_focus_to_ship() -> void:
+	focus_body("ship")
+
+
+## Returns currently focused body (or dominant_body when focused on "ship").
+func get_focused_body(fallback_dom: CelestialBody) -> CelestialBody:
+	if focus_body_id != "ship" and solar != null and solar.bodies.has(focus_body_id):
+		return solar.bodies[focus_body_id]
+	return fallback_dom
+
+
+## Returns map-space 3D position & apparent visual radius of any celestial body for click picking!
+func get_body_visual_info(bid: String) -> Dictionary:
+	if not body_nodes.has(bid) or not solar.bodies.has(bid):
+		return {"valid": false}
+	var node: Node3D = body_nodes[bid]
+	if not node.visible:
+		return {"valid": false}
+	var b: CelestialBody = solar.bodies[bid]
+	var globe: Node3D = node.get_child(0)
+	var base_r: float = maxf(b.radius * MAP_SCALE, 2.2)
+	return {
+		"valid": true,
+		"pos": node.position,
+		"vis_radius": base_r * globe.scale.x,
+		"body": b,
+	}
 
 
 # Seen from one planet's neighbourhood, everything outside it is only a point of
@@ -158,10 +310,9 @@ func _shrink_far_bodies(focus_id: String) -> void:
 		var globe: Node3D = node.get_child(0)
 		var label: Label3D = node.get_child(1)
 		var far: bool = centre.id != "solis" and bid != centre.id and b.parent_id != centre.id
-		# moons of far planets cannot be made out at all
 		node.visible = not (far and not b.is_star and b.parent_id != "solis")
 		if centre.id == "solis" and not b.is_star and b.parent_id != "solis":
-			node.visible = false  # moons would sit on top of their planets at this distance
+			node.visible = false
 		var r_vis: float = maxf(b.radius * MAP_SCALE, 2.2)
 		var shown := r_vis
 		if centre.id == "solis" and not b.is_star:
@@ -173,14 +324,19 @@ func _shrink_far_bodies(focus_id: String) -> void:
 		label.position.y = shown + (0.0 if far else 2.2)
 		label.font_size = 17 if far else 24
 		label.modulate.a = 0.65 if far else 1.0
-		# its sphere of influence and moon orbits (the sun keeps the planet orbits)
-		if not b.is_star:
-			for i in range(2, node.get_child_count()):
-				(node.get_child(i) as Node3D).visible = not far
-		else:
-			# from a planet's neighbourhood these rings are only stray lines across the view
-			for i in range(2, node.get_child_count()):
-				(node.get_child(i) as Node3D).visible = centre.id == "solis"
+
+		# Respect KSP layer toggles (SOI wireframes & orbital path rings!)
+		if _soi_nodes.has(bid):
+			(_soi_nodes[bid] as Node3D).visible = (not far) and show_soi
+		if _orbit_ring_nodes.has(bid):
+			var ring_n: Node3D = _orbit_ring_nodes[bid]
+			if b.parent_id == "solis":
+				ring_n.visible = (centre.id == "solis") and show_orbits
+			else:
+				ring_n.visible = (not far) and show_orbits
+		if b.is_star:
+			for bn in _belt_nodes:
+				bn.visible = (centre.id == "solis") and show_orbits
 
 
 # A lit, coloured globe for the chart; the sun itself just glows
@@ -224,7 +380,6 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 		mat.set_shader_parameter("has_map", true)
 		globe.mesh = sm
 	else:
-		# paint each corner with the colour the real ground has there
 		var arrays := sm.get_mesh_arrays()
 		var colors := PackedColorArray()
 		for v: Vector3 in arrays[Mesh.ARRAY_VERTEX]:
@@ -244,7 +399,6 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 	if b.has_atmosphere:
 		var halo := MeshInstance3D.new()
 		var hm := SphereMesh.new()
-		# Scale map atmosphere halo proportionally to each world's real physical atmosphere thickness ratio!
 		var atmo_ratio: float = clampf((b.atmo_height / maxf(b.radius, 1.0)) * 0.34, 0.045, 0.145)
 		hm.radius = r * (1.0 + atmo_ratio)
 		hm.height = hm.radius * 2.0
@@ -259,7 +413,6 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 		globe.add_child(halo)
 		_lit_mats[b.id].append(glow)
 
-	# Add 3D Roche-limit planetary ring system scaled to globe radius!
 	if b.has_ring:
 		var r_pair := PlanetRenderer.make_planetary_ring(b, r)
 		var ring_mi: MeshInstance3D = r_pair[0]
@@ -269,7 +422,6 @@ func _make_globe(b: CelestialBody, r: float) -> Node3D:
 	return globe
 
 
-## Builds a shimmering annular belt disk + orbiting MultiMesh rocky/icy asteroid specks for Map View!
 func _make_system_belt(belt: Dictionary) -> Node3D:
 	var holder := Node3D.new()
 	holder.name = "Belt_" + str(belt.get("kind", "belt"))
@@ -293,7 +445,6 @@ func _make_system_belt(belt: Dictionary) -> Node3D:
 	disk.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	holder.add_child(disk)
 
-	# 360 deterministic orbiting asteroid / icy comet chunks scattered through the belt band!
 	var mm_inst := MultiMeshInstance3D.new()
 	var mm := MultiMesh.new()
 	mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -310,7 +461,7 @@ func _make_system_belt(belt: Dictionary) -> Node3D:
 	var span := maxf(r_out - r_in, 1000.0)
 	var dot_size := clampf(span * 0.012, 120.0, 2600.0)
 	for i in 360:
-		var u := (rng.randf() + rng.randf()) * 0.5 # bell-shaped concentration near belt core
+		var u := (rng.randf() + rng.randf()) * 0.5
 		var rad := lerpf(r_in, r_out, u)
 		var ang := rng.randf() * TAU
 		var y_off := (rng.randf() - 0.5) * span * 0.08
@@ -381,17 +532,18 @@ func focus_body(bid: String) -> void:
 	focus_body_id = bid
 	if bid == "solis":
 		cam_dist = 1.1e6
+	elif bid == "ship":
+		cam_dist = 95.0
 	elif solar.bodies.has(bid) and solar.bodies[bid].is_gas:
 		cam_dist = 600.0
 	elif bid == "terra" or bid == "nehal":
-		cam_dist = 560.0
+		cam_dist = 320.0
 	elif bid == "luna" or bid == "laiba":
-		cam_dist = 60.0
+		cam_dist = 42.0
 	else:
-		cam_dist = 160.0
+		cam_dist = 140.0
 
 
-# Names that would sit on top of one another are hidden, the less important one first.
 func _declutter_labels(dominant: CelestialBody, target_body: CelestialBody) -> void:
 	var order: Array = []
 	if solar.bodies.has(focus_body_id):
@@ -401,7 +553,6 @@ func _declutter_labels(dominant: CelestialBody, target_body: CelestialBody) -> v
 	order.append(dominant.id)
 	order.append("solis")
 	order.append_array(solar.body_order)
-	# screen pixels per font pixel for a fixed-size Label3D
 	var k: float = 0.0012 * map_camera.get_viewport().get_visible_rect().size.y / (2.0 * tan(deg_to_rad(map_camera.fov) * 0.5))
 	var taken: Array[Rect2] = []
 	var seen := {}
@@ -423,16 +574,31 @@ func _declutter_labels(dominant: CelestialBody, target_body: CelestialBody) -> v
 			label.visible = true
 
 
-func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
-		target_body: CelestialBody, orb: Dictionary, maneuver_orb: Dictionary = {}, maneuver_rel_pos: Vector3 = Vector3.ZERO) -> void:
+func update_map(
+		ship_pos_d: PackedFloat64Array,
+		dominant: CelestialBody,
+		target_body: CelestialBody,
+		orb: Dictionary,
+		maneuver_orb: Dictionary = {},
+		maneuver_rel_pos: Vector3 = Vector3.ZERO,
+		sim_time: float = 0.0,
+		maneuver_time_s: float = -1.0,
+		comm_strength: float = 1.0,
+		comm_occluded: bool = false,
+		planted_flags: Array = []) -> void:
 	if not active:
 		return
 
-	# Everything is placed relative to what is being looked at, and the camera range follows
-	# the zoom, so the same code works 30 km from a moon and a billion metres from the sun.
+	last_dom_body = dominant
+	last_target_body = target_body
+	last_ship_orb = orb
+	last_maneuver_orb = maneuver_orb
+
 	var origin: PackedFloat64Array = ship_pos_d
 	if focus_body_id != "ship" and solar.bodies.has(focus_body_id):
 		origin = solar.bodies[focus_body_id].pos_d
+	current_origin_d = origin.duplicate()
+
 	map_camera.near = maxf(cam_dist * 0.002, 0.2)
 	map_camera.far = cam_dist * 30.0 + 4000.0
 
@@ -456,9 +622,8 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 			rmat.set_shader_parameter("planet_center", node.position)
 			rmat.set_shader_parameter("planet_radius", float(rd["base_r"]) * gnode.scale.x)
 
-	_declutter_labels(dominant, target_body)
-
 	var ship_map_pos := OrbitalMath.to_vec3(OrbitalMath.sub64(ship_pos_d, origin)) * MAP_SCALE
+	last_ship_map_pos = ship_map_pos
 	ship_marker.position = ship_map_pos
 	var marker_sc: float = clampf(cam_dist * 0.0085, 0.65, 9.0)
 	ship_marker.scale = Vector3(marker_sc, marker_sc, marker_sc)
@@ -471,9 +636,10 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 	else:
 		target_ring.visible = false
 
-	# Redraw live Keplerian predicted trajectory
+	# 1. Redraw Live Keplerian Orbit Line (Cyan)
 	_orbit_im.clear_surfaces()
 	var dom_pos := OrbitalMath.to_vec3(OrbitalMath.sub64(dominant.pos_d, origin)) * MAP_SCALE
+	last_dom_map_pos = dom_pos
 	var pts := OrbitalMath.sample_orbit_points(orb, dominant.soi_radius, dominant.radius, 128)
 	if pts.size() >= 2:
 		_orbit_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
@@ -481,16 +647,86 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 			_orbit_im.surface_add_vertex(dom_pos + pt * MAP_SCALE)
 		_orbit_im.surface_end()
 
-	# Redraw Predicted Post-Burn Maneuver Trajectory (amber-gold) if maneuver plan is active!
+	# 2. Redraw Post-Burn Maneuver Trajectory Line (Amber-Gold)
 	_maneuver_im.clear_surfaces()
-	if maneuver_orb.get("valid", false):
+	var has_man: bool = maneuver_orb.get("valid", false)
+	if has_man:
 		var mpts := OrbitalMath.sample_orbit_points(maneuver_orb, dominant.soi_radius, dominant.radius, 128)
 		if mpts.size() >= 2:
 			_maneuver_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
 			for pt in mpts:
 				_maneuver_im.surface_add_vertex(dom_pos + pt * MAP_SCALE)
 			_maneuver_im.surface_end()
-		if maneuver_rel_pos.length() > 1.0:
+
+	# 3. Compute Live KSP Astrodynamics: Impact, AN/DN, Closest Approach & 2nd-Patch Patched Conics!
+	# When a maneuver node is planned, evaluate AN/DN, CA & Patched Conics on the POST-MANEUVER orbit so
+	# dragging the 6-axis maneuver handles lets you dial in Luna/Ares encounters LIVE on the map!
+	var eval_orb: Dictionary = maneuver_orb if has_man else orb
+	var eval_t0: float = maneuver_time_s if (has_man and maneuver_time_s >= sim_time) else sim_time
+
+	last_impact = OrbitalMath.compute_impact_point(orb, dominant.mu, dominant.radius)
+	if target_body != null and target_body != dominant and eval_orb.get("valid", false):
+		# Target orbital plane normal: all moons/planets orbit in the XZ plane (+Y normal)!
+		last_an_dn = OrbitalMath.compute_an_dn(eval_orb, dominant.mu, Vector3.UP, dominant.radius, dominant.soi_radius)
+		last_ca = OrbitalMath.compute_closest_approach(eval_orb, dominant, target_body, eval_t0)
+	else:
+		last_an_dn = {"valid": false}
+		last_ca = {"valid": false}
+
+	last_patch = OrbitalMath.compute_patched_conics(eval_orb, dominant, solar, target_body, eval_t0)
+
+	# 4. Draw 2nd-Patch Patched Conics Curve (KSP Conic Mode 3: drawn relative to target/parent globe!)
+	_patch_im.clear_surfaces()
+	if last_patch.get("has_patch", false):
+		var p_body: CelestialBody = last_patch["patch_body"]
+		var p_orb: Dictionary = last_patch["patch_orb"]
+		var is_enc: bool = str(last_patch.get("kind", "")) == "ENCOUNTER"
+		_patch_mat.albedo_color = Color(0.95, 0.36, 1.0) if is_enc else Color(0.45, 0.62, 1.0)
+		var p_anchor: Vector3 = OrbitalMath.to_vec3(OrbitalMath.sub64(p_body.pos_d, origin)) * MAP_SCALE
+		var p_pts := OrbitalMath.sample_orbit_points(p_orb, p_body.soi_radius, p_body.radius, 96)
+		if p_pts.size() >= 2:
+			_patch_im.surface_begin(Mesh.PRIMITIVE_LINE_STRIP)
+			for pt in p_pts:
+				_patch_im.surface_add_vertex(p_anchor + pt * MAP_SCALE)
+			_patch_im.surface_end()
+
+	# 5. Draw Closest Approach Orange Separation Bridge Line!
+	_ca_im.clear_surfaces()
+	if show_nodes and last_ca.get("valid", false) and not bool(last_ca.get("has_encounter", false)):
+		var sp_w: Vector3 = dom_pos + (last_ca["ship_pos_rel"] as Vector3) * MAP_SCALE
+		var tp_w: Vector3 = dom_pos + (last_ca["target_pos_rel"] as Vector3) * MAP_SCALE
+		_ca_im.surface_begin(Mesh.PRIMITIVE_LINES)
+		_ca_im.surface_add_vertex(sp_w)
+		_ca_im.surface_add_vertex(tp_w)
+		_ca_im.surface_end()
+
+	# 6. Draw Live 3D CommNet Radio Link Beam (Ship -> Terra Space Center!)
+	_comm_im.clear_surfaces()
+	var terra_b: CelestialBody = solar.get_body("terra")
+	if show_commnet and terra_b != null:
+		var ksc_d := OrbitalMath.add64(terra_b.pos_d, OrbitalMath.v64(0.0, terra_b.radius, 0.0))
+		var ksc_map := OrbitalMath.to_vec3(OrbitalMath.sub64(ksc_d, origin)) * MAP_SCALE
+		if comm_occluded or comm_strength <= 0.01:
+			_comm_mat.albedo_color = Color(0.95, 0.25, 0.22, 0.42)
+		elif comm_strength < 0.55:
+			_comm_mat.albedo_color = Color(1.0, 0.72, 0.18, 0.72)
+		else:
+			_comm_mat.albedo_color = Color(0.22, 0.96, 0.48, 0.80)
+		_comm_im.surface_begin(Mesh.PRIMITIVE_LINES)
+		_comm_im.surface_add_vertex(ship_map_pos)
+		_comm_im.surface_add_vertex(ksc_map)
+		_comm_im.surface_end()
+
+	# 7. Sync Planted Planetary Flags on the Map Globe
+	_sync_flag_markers(planted_flags, origin)
+
+	# Fallback 3D marker dots only if 2D interactive MapOverlay is disabled
+	if overlay_handles_markers:
+		ap_marker.visible = false
+		pe_marker.visible = false
+		maneuver_marker.visible = false
+	else:
+		if has_man and maneuver_rel_pos.length() > 1.0:
 			var nm_sc: float = clampf(cam_dist * 0.008, 0.55, 6.5)
 			maneuver_marker.visible = true
 			maneuver_marker.position = dom_pos + maneuver_rel_pos * MAP_SCALE
@@ -498,30 +734,25 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 			(maneuver_marker.get_child(0) as Node3D).scale = Vector3.ONE / nm_sc
 		else:
 			maneuver_marker.visible = false
-	else:
-		maneuver_marker.visible = false
-
-	if orb.get("valid", false) and cam_dist < 3000.0:
-		var msc: float = clampf(cam_dist * 0.007, 0.5, 6.0)
-		if is_finite(orb["ap_alt"]) and orb["ap_alt"] > 250.0 and float(orb["r_ap"]) <= dominant.soi_radius * 1.02:
-			ap_marker.visible = true
-			ap_marker.position = dom_pos + orb["ap_pos"] * MAP_SCALE
-			ap_marker.scale = Vector3(msc, msc, msc)
-			(ap_marker.get_child(0) as Node3D).scale = Vector3.ONE / msc  # the text keeps its size
+		if orb.get("valid", false) and cam_dist < 3000.0:
+			var msc: float = clampf(cam_dist * 0.007, 0.5, 6.0)
+			if is_finite(orb["ap_alt"]) and orb["ap_alt"] > 250.0 and float(orb["r_ap"]) <= dominant.soi_radius * 1.02:
+				ap_marker.visible = true
+				ap_marker.position = dom_pos + orb["ap_pos"] * MAP_SCALE
+				ap_marker.scale = Vector3(msc, msc, msc)
+				(ap_marker.get_child(0) as Node3D).scale = Vector3.ONE / msc
+			else:
+				ap_marker.visible = false
+			if float(orb["pe_alt"]) >= 0.0:
+				pe_marker.visible = true
+				pe_marker.position = dom_pos + orb["pe_pos"] * MAP_SCALE
+				pe_marker.scale = Vector3(msc, msc, msc)
+				(pe_marker.get_child(0) as Node3D).scale = Vector3.ONE / msc
+			else:
+				pe_marker.visible = false
 		else:
 			ap_marker.visible = false
-
-		# Only display PE marker when periapsis is actually above the planet's surface (no underground PE dot!)
-		if float(orb["pe_alt"]) >= 0.0:
-			pe_marker.visible = true
-			pe_marker.position = dom_pos + orb["pe_pos"] * MAP_SCALE
-			pe_marker.scale = Vector3(msc, msc, msc)
-			(pe_marker.get_child(0) as Node3D).scale = Vector3.ONE / msc  # the text keeps its size
-		else:
 			pe_marker.visible = false
-	else:
-		ap_marker.visible = false
-		pe_marker.visible = false
 
 	# Update Map Orbit Camera around focus body or ship
 	var focus_pos: Vector3 = ship_map_pos
@@ -533,3 +764,33 @@ func update_map(ship_pos_d: PackedFloat64Array, dominant: CelestialBody,
 	map_camera.look_at(focus_pos, Vector3.UP)
 
 	_shrink_far_bodies(focus_body_id if body_nodes.has(focus_body_id) else dominant.id)
+	_declutter_labels(dominant, target_body)
+
+
+func _sync_flag_markers(planted_flags: Array, origin: PackedFloat64Array) -> void:
+	while _flag_nodes.size() < planted_flags.size():
+		var fm := MeshInstance3D.new()
+		var bm := BoxMesh.new()
+		bm.size = Vector3(0.6, 0.9, 0.15)
+		fm.mesh = bm
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.albedo_color = Color(0.28, 0.85, 1.0)
+		mat.no_depth_test = true
+		fm.material_override = mat
+		fm.layers = MAP_LAYER
+		add_child(fm)
+		_flag_nodes.append(fm)
+	for i in range(_flag_nodes.size()):
+		var fn := _flag_nodes[i]
+		if i < planted_flags.size() and show_flags:
+			var fl: Dictionary = planted_flags[i]
+			var fb: CelestialBody = fl["body"]
+			var nrm: Vector3 = fl["normal"]
+			var f_d := OrbitalMath.add64(fb.pos_d, OrbitalMath.v64(nrm.x * fb.radius, nrm.y * fb.radius, nrm.z * fb.radius))
+			fn.position = OrbitalMath.to_vec3(OrbitalMath.sub64(f_d, origin)) * MAP_SCALE
+			var sc := clampf(cam_dist * 0.008, 0.5, 4.0)
+			fn.scale = Vector3(sc, sc, sc)
+			fn.visible = true
+		else:
+			fn.visible = false

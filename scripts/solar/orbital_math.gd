@@ -362,8 +362,8 @@ static func sample_orbit_points(orb: Dictionary, soi_radius: float, body_radius:
 	var cos_soi: float = clampf((p / maxf(max_r, body_radius * 1.1) - 1.0) / maxf(ecc, 1e-6), -1.0, 1.0)
 	var nu_soi: float = acos(cos_soi)
 	if is_hyp:
-		var asymp: float = acos(clampf(-1.0 / maxf(ecc, 1.0001), -0.999, 0.999)) * 0.97
-		nu_soi = minf(nu_soi, asymp)
+		var asymp: float = acos(clampf(-1.0 / maxf(ecc, 1.0001), -0.99999, 0.99999)) - 0.002
+		nu_soi = minf(nu_soi, maxf(asymp, 0.05))
 	var nu_cur: float = clampf(float(orb["true_anom"]), -nu_soi, nu_soi)
 	var nu_stop: float = nu_soi
 	# If periapsis is underground and we are approaching it, stop right at surface impact!
@@ -520,4 +520,432 @@ static func compute_transfer_guidance(ship_pos_d: PackedFloat64Array, ship_vel_d
 		"burn_dir": aim_vec,
 		"dist": dist_surface,
 		"est_dv": inter_dv,
+	}
+
+
+# =============================================================================
+# KSP MAP VIEW ASTRODYNAMICS: AN/DN, IMPACT, CLOSEST APPROACH, PATCHED CONICS
+# =============================================================================
+
+## Exact forward time (seconds >= 0) from current `orb["true_anom"]` to any `target_nu` on the conic.
+## Returns INF if unreachable (e.g., already passed on a hyperbolic escape).
+static func time_to_true_anomaly(orb: Dictionary, mu: float, target_nu: float) -> float:
+	if not orb.get("valid", false) or mu <= 0.0:
+		return INF
+	var ecc: float = float(orb["ecc"])
+	var sma: float = float(orb["sma"])
+	var nu0: float = float(orb["true_anom"])
+	if not bool(orb["is_hyperbolic"]) and sma > 0.0 and is_finite(sma):
+		var period: float = float(orb.get("period", 0.0))
+		if period <= 0.0 or not is_finite(period):
+			return INF
+		var ec: float = minf(ecc, 0.9999)
+		var sq: float = sqrt(maxf(1.0 - ec * ec, 0.0))
+		var E0: float = atan2(sq * sin(nu0), ec + cos(nu0))
+		var M0: float = fposmod(E0 - ec * sin(E0), TAU)
+		var E1: float = atan2(sq * sin(target_nu), ec + cos(target_nu))
+		var M1: float = fposmod(E1 - ec * sin(E1), TAU)
+		var dM: float = fposmod(M1 - M0, TAU)
+		return dM * (period / TAU)
+	elif bool(orb["is_hyperbolic"]) and sma < 0.0 and is_finite(sma) and ecc > 1.0001:
+		var asymp: float = acos(clampf(-1.0 / ecc, -0.999999, 0.999999)) - 1e-5
+		if absf(target_nu) >= asymp or target_nu < nu0 - 1e-4:
+			return INF
+		var n_hyp: float = sqrt(mu / pow(-sma, 3.0))
+		var k_h: float = sqrt((ecc - 1.0) / (ecc + 1.0))
+		var th0: float = clampf(tan(clampf(nu0 * 0.5, -1.55, 1.55)) * k_h, -0.999999, 0.999999)
+		var th1: float = clampf(tan(clampf(target_nu * 0.5, -1.55, 1.55)) * k_h, -0.999999, 0.999999)
+		var H0: float = 2.0 * atanh(th0)
+		var H1: float = 2.0 * atanh(th1)
+		var dt_h: float = ((ecc * sinh(H1) - H1) - (ecc * sinh(H0) - H0)) / n_hyp
+		return dt_h if dt_h >= 0.0 else INF
+	return INF
+
+
+## Computes exact surface impact point and ETA on suborbital or direct-impact hyperbolic trajectories.
+static func compute_impact_point(orb: Dictionary, mu: float, body_radius: float) -> Dictionary:
+	if not orb.get("valid", false) or float(orb["pe_alt"]) >= 0.0 or float(orb["ap_alt"]) <= 15.0:
+		return {"valid": false}
+	var ecc: float = float(orb["ecc"])
+	var p: float = float(orb["p"])
+	var p_hat: Vector3 = orb["p_hat"]
+	var q_hat: Vector3 = orb["q_hat"]
+	if p < 10.0:
+		var t_ap: float = float(orb.get("time_to_ap", 0.0))
+		var t_pe: float = float(orb.get("time_to_pe", INF))
+		return {
+			"valid": is_finite(t_pe),
+			"pos": (-p_hat) * body_radius,
+			"dt": t_pe if is_finite(t_pe) else t_ap * 2.0,
+		}
+	var cos_hit: float = clampf((p / maxf(body_radius, 1.0) - 1.0) / maxf(ecc, 1e-6), -1.0, 1.0)
+	var nu_hit: float = acos(cos_hit) # in [0, PI]: ascent crossing; -nu_hit (== TAU - nu_hit) is descent impact!
+	var nu_imp: float = -nu_hit if bool(orb["is_hyperbolic"]) else (TAU - nu_hit)
+	var dt_imp: float = time_to_true_anomaly(orb, mu, nu_imp)
+	if not is_finite(dt_imp):
+		return {"valid": false}
+	var imp_pos: Vector3 = (p_hat * cos(nu_imp) + q_hat * sin(nu_imp)) * body_radius
+	return {
+		"valid": true,
+		"pos": imp_pos,
+		"dt": dt_imp,
+		"nu": nu_imp,
+	}
+
+
+## Computes KSP Ascending Node (AN), Descending Node (DN), and Relative Inclination (deg)
+## between the vessel's orbital plane and a target orbital plane normal (default +Y ecliptic/moon plane).
+static func compute_an_dn(
+		orb: Dictionary,
+		mu: float,
+		target_normal: Vector3,
+		body_radius: float,
+		soi_radius: float) -> Dictionary:
+	if not orb.get("valid", false) or float(orb["p"]) < 10.0:
+		return {"valid": false}
+	var h_hat: Vector3 = (orb["h_hat"] as Vector3).normalized()
+	var t_n: Vector3 = target_normal.normalized() if target_normal.length_squared() > 1e-6 else Vector3.UP
+	var rel_inc_deg: float = rad_to_deg(acos(clampf(h_hat.dot(t_n), -1.0, 1.0)))
+
+	# Line of nodes: AN = t_n x h_hat (crossing from south to north of target plane!)
+	var node_line: Vector3 = t_n.cross(h_hat)
+	if node_line.length() < 1e-4:
+		# Virtually coplanar (0° or 180°): show rel_inc cleanly without spurious nodes
+		return {
+			"valid": true,
+			"rel_inc_deg": rel_inc_deg,
+			"an_valid": false,
+			"dn_valid": false,
+		}
+	var an_dir: Vector3 = node_line.normalized()
+	var dn_dir: Vector3 = -an_dir
+	var p_hat: Vector3 = orb["p_hat"]
+	var q_hat: Vector3 = orb["q_hat"]
+	var p: float = float(orb["p"])
+	var ecc: float = float(orb["ecc"])
+
+	var nu_an: float = atan2(an_dir.dot(q_hat), an_dir.dot(p_hat))
+	var nu_dn: float = atan2(dn_dir.dot(q_hat), dn_dir.dot(p_hat))
+	var denom_an: float = 1.0 + ecc * cos(nu_an)
+	var denom_dn: float = 1.0 + ecc * cos(nu_dn)
+	var r_an: float = (p / denom_an) if denom_an > 0.02 else INF
+	var r_dn: float = (p / denom_dn) if denom_dn > 0.02 else INF
+
+	var max_r: float = soi_radius * 1.02
+	var an_ok: bool = is_finite(r_an) and r_an >= body_radius and r_an <= max_r
+	var dn_ok: bool = is_finite(r_dn) and r_dn >= body_radius and r_dn <= max_r
+	var t_an: float = time_to_true_anomaly(orb, mu, nu_an) if an_ok else INF
+	var t_dn: float = time_to_true_anomaly(orb, mu, nu_dn) if dn_ok else INF
+	if bool(orb["is_hyperbolic"]):
+		an_ok = an_ok and is_finite(t_an)
+		dn_ok = dn_ok and is_finite(t_dn)
+
+	return {
+		"valid": true,
+		"rel_inc_deg": rel_inc_deg,
+		"an_valid": an_ok,
+		"dn_valid": dn_ok,
+		"an_pos": an_dir * r_an if an_ok else Vector3.ZERO,
+		"dn_pos": dn_dir * r_dn if dn_ok else Vector3.ZERO,
+		"time_to_an": t_an,
+		"time_to_dn": t_dn,
+	}
+
+
+## Pure O(1) analytical evaluation of any celestial body's 64-bit universal (pos_d, vel_d) at time `t`
+## without mutating live SolarSystem state (used for Closest Approach & Patched Conics prediction!).
+static func body_state_at_time(body: CelestialBody, solar: SolarSystem, t: float) -> Dictionary:
+	if body == null:
+		return {"pos_d": v64(0.0, 0.0, 0.0), "vel_d": v64(0.0, 0.0, 0.0)}
+	if body.parent_id == "" or solar == null or not solar.bodies.has(body.parent_id):
+		return {"pos_d": v64(0.0, 0.0, 0.0), "vel_d": v64(0.0, 0.0, 0.0)}
+	var p_st := body_state_at_time(solar.bodies[body.parent_id], solar, t)
+	var p_pos: PackedFloat64Array = p_st["pos_d"]
+	var p_vel: PackedFloat64Array = p_st["vel_d"]
+	var ang: float = body.orbit_angle_0 + body.orbit_angular_speed * t
+	var r: float = body.orbit_radius
+	var v: float = r * body.orbit_angular_speed
+	return {
+		"pos_d": v64(p_pos[0] + cos(ang) * r, p_pos[1], p_pos[2] - sin(ang) * r),
+		"vel_d": v64(p_vel[0] - sin(ang) * v, p_vel[1], p_vel[2] - cos(ang) * v),
+	}
+
+
+## Evaluates a child body's position & velocity RELATIVE to its direct parent at time `t`.
+static func child_rel_state_at_time(child: CelestialBody, t: float) -> Dictionary:
+	var ang: float = child.orbit_angle_0 + child.orbit_angular_speed * t
+	var r: float = child.orbit_radius
+	var v: float = r * child.orbit_angular_speed
+	return {
+		"pos": Vector3(cos(ang) * r, 0.0, -sin(ang) * r),
+		"vel": Vector3(-sin(ang) * v, 0.0, -cos(ang) * v),
+	}
+
+
+## Computes exact time until ship exits `soi_radius` (returns INF if bound orbit stays inside SOI).
+static func time_to_soi_exit(orb: Dictionary, mu: float, soi_radius: float) -> float:
+	if not orb.get("valid", false) or mu <= 0.0:
+		return INF
+	var is_hyp: bool = bool(orb["is_hyperbolic"])
+	var r_ap: float = float(orb["r_ap"])
+	if not is_hyp and is_finite(r_ap) and r_ap <= soi_radius:
+		return INF
+	var ecc: float = float(orb["ecc"])
+	var p: float = float(orb["p"])
+	if ecc < 1e-5 or p < 1.0:
+		return INF
+	var cos_soi: float = clampf((p / maxf(soi_radius, 100.0) - 1.0) / ecc, -1.0, 1.0)
+	var nu_soi: float = acos(cos_soi)
+	return time_to_true_anomaly(orb, mu, nu_soi)
+
+
+## KSP Closest Approach solver (coarse scan + 14-step Golden-Section refinement) between the vessel's
+## orbit around `dom_body` and `target_body` (when target orbits `dom_body`, e.g., Terra->Luna or Solis->Ares).
+static func compute_closest_approach(
+		orb: Dictionary,
+		dom_body: CelestialBody,
+		target_body: CelestialBody,
+		t0: float) -> Dictionary:
+	if not orb.get("valid", false) or dom_body == null or target_body == null:
+		return {"valid": false}
+	if target_body.parent_id != dom_body.id:
+		return {"valid": false}
+
+	var t_max: float = time_to_soi_exit(orb, dom_body.mu, dom_body.soi_radius)
+	if not is_finite(t_max):
+		var per: float = float(orb.get("period", 0.0))
+		if per <= 1.0 or not is_finite(per):
+			return {"valid": false}
+		# If suborbital, cap search before impact!
+		var imp := compute_impact_point(orb, dom_body.mu, dom_body.radius)
+		t_max = minf(per, float(imp["dt"])) if imp.get("valid", false) else per
+	t_max = clampf(t_max, 1.0, 1.5e7)
+
+	# Coarse scan across 84 evenly spaced time points along the orbit
+	const SAMPLES: int = 84
+	var best_i: int = -1
+	var best_d: float = INF
+	var dt_step: float = t_max / float(SAMPLES)
+	for i in range(1, SAMPLES + 1):
+		var dt_s: float = dt_step * float(i)
+		var st := propagate_orbit_state(orb, dom_body.mu, dt_s)
+		if not st.get("valid", false):
+			continue
+		var tgt_st := child_rel_state_at_time(target_body, t0 + dt_s)
+		var d: float = (st["r_vec"] as Vector3).distance_to(tgt_st["pos"] as Vector3)
+		if d < best_d:
+			best_d = d
+			best_i = i
+	if best_i < 0:
+		return {"valid": false}
+
+	# Golden-Section refinement inside [lo, hi] bracketing best_i
+	var a: float = maxf(0.0, dt_step * float(best_i - 1))
+	var b: float = minf(t_max, dt_step * float(best_i + 1))
+	const INV_PHI: float = 0.618033988749895
+	var c: float = b - (b - a) * INV_PHI
+	var d_pt: float = a + (b - a) * INV_PHI
+	var fc: float = _ca_dist(orb, dom_body.mu, target_body, t0, c)
+	var fd: float = _ca_dist(orb, dom_body.mu, target_body, t0, d_pt)
+	for _it in range(14):
+		if fc < fd:
+			b = d_pt
+			d_pt = c
+			fd = fc
+			c = b - (b - a) * INV_PHI
+			fc = _ca_dist(orb, dom_body.mu, target_body, t0, c)
+		else:
+			a = c
+			c = d_pt
+			fc = fd
+			d_pt = a + (b - a) * INV_PHI
+			fd = _ca_dist(orb, dom_body.mu, target_body, t0, d_pt)
+
+	var dt_ca: float = 0.5 * (a + b)
+	var st_ca := propagate_orbit_state(orb, dom_body.mu, dt_ca)
+	if not st_ca.get("valid", false):
+		return {"valid": false}
+	var tgt_ca := child_rel_state_at_time(target_body, t0 + dt_ca)
+	var ship_p: Vector3 = st_ca["r_vec"]
+	var tgt_p: Vector3 = tgt_ca["pos"]
+	var sep_center: float = ship_p.distance_to(tgt_p)
+	return {
+		"valid": true,
+		"dt_ca": dt_ca,
+		"sep_center_m": sep_center,
+		"sep_alt_m": maxf(sep_center - target_body.radius, 0.0),
+		"ship_pos_rel": ship_p,
+		"target_pos_rel": tgt_p,
+		"has_encounter": sep_center <= target_body.soi_radius * 0.995,
+		"target_body": target_body,
+	}
+
+
+static func _ca_dist(orb: Dictionary, mu: float, target_body: CelestialBody, t0: float, dt_s: float) -> float:
+	var st := propagate_orbit_state(orb, mu, dt_s)
+	if not st.get("valid", false):
+		return INF
+	var tgt_st := child_rel_state_at_time(target_body, t0 + dt_s)
+	return (st["r_vec"] as Vector3).distance_to(tgt_st["pos"] as Vector3)
+
+
+## True KSP 2-Patch Patched Conics Predictor!
+## Detects EITHER:
+##   - "ENCOUNTER": trajectory enters a moon/planet's SOI -> returns exact capture hyperbola inside target SOI!
+##   - "ESCAPE": trajectory exits dominant_body's SOI -> returns exact post-escape parent/solar orbit!
+static func compute_patched_conics(
+		orb: Dictionary,
+		dom_body: CelestialBody,
+		solar: SolarSystem,
+		target_body: CelestialBody,
+		t0: float) -> Dictionary:
+	if not orb.get("valid", false) or dom_body == null or solar == null:
+		return {"has_patch": false}
+
+	# 1. Check SOI Encounter with Target (if child of dom_body) or any other child moon/planet of dom_body!
+	var candidates: Array[CelestialBody] = []
+	if target_body != null and target_body.parent_id == dom_body.id:
+		candidates.append(target_body)
+	for bid in solar.body_order:
+		var b: CelestialBody = solar.bodies[bid]
+		if b.parent_id == dom_body.id and b != target_body:
+			candidates.append(b)
+
+	var best_enc: Dictionary = {"has_patch": false}
+	var best_enc_dt: float = INF
+
+	for child in candidates:
+		var ca := compute_closest_approach(orb, dom_body, child, t0)
+		if not ca.get("valid", false) or not bool(ca.get("has_encounter", false)):
+			continue
+		var dt_ca: float = float(ca["dt_ca"])
+		if dt_ca >= best_enc_dt:
+			continue
+		# Find exact SOI entry time by stepping backward from dt_ca until outside SOI, then bisecting 18 times!
+		var hi: float = dt_ca
+		var lo: float = 0.0
+		var probe_steps: int = 24
+		for k in range(1, probe_steps + 1):
+			var t_try: float = dt_ca * float(probe_steps - k) / float(probe_steps)
+			if _ca_dist(orb, dom_body.mu, child, t0, t_try) > child.soi_radius:
+				lo = t_try
+				break
+		for _it in range(18):
+			var mid: float = 0.5 * (lo + hi)
+			if _ca_dist(orb, dom_body.mu, child, t0, mid) <= child.soi_radius:
+				hi = mid
+			else:
+				lo = mid
+		var dt_enc: float = hi
+		var st_enc := propagate_orbit_state(orb, dom_body.mu, dt_enc)
+		if not st_enc.get("valid", false):
+			continue
+		var ch_st := child_rel_state_at_time(child, t0 + dt_enc)
+		var r_in_child: Vector3 = (st_enc["r_vec"] as Vector3) - (ch_st["pos"] as Vector3)
+		var v_in_child: Vector3 = (st_enc["v_vec"] as Vector3) - (ch_st["vel"] as Vector3)
+		var enc_orb := compute_orbit64(
+			v64(r_in_child.x, r_in_child.y, r_in_child.z),
+			v64(v_in_child.x, v_in_child.y, v_in_child.z),
+			child.mu, child.radius, child.atmo_height, body_north_pole(child)
+		)
+		if enc_orb.get("valid", false):
+			best_enc_dt = dt_enc
+			best_enc = {
+				"has_patch": true,
+				"kind": "ENCOUNTER",
+				"patch_body": child,
+				"dt_transition": dt_enc,
+				"transition_pos_rel": st_enc["r_vec"],
+				"child_pos_rel_at_enc": ch_st["pos"],
+				"patch_orb": enc_orb,
+				"ca_info": ca,
+			}
+
+	if best_enc.get("has_patch", false):
+		return best_enc
+
+	# 2. Check Parent SOI Escape (e.g., escaping Terra -> Solis heliocentric orbit, or Luna -> Terra!)
+	if not dom_body.is_star and dom_body.parent_id != "" and solar.bodies.has(dom_body.parent_id):
+		var dt_esc: float = time_to_soi_exit(orb, dom_body.mu, dom_body.soi_radius)
+		if is_finite(dt_esc) and dt_esc > 0.1 and dt_esc < 1.0e8:
+			var st_esc := propagate_orbit_state(orb, dom_body.mu, dt_esc)
+			if st_esc.get("valid", false):
+				var parent_b: CelestialBody = solar.bodies[dom_body.parent_id]
+				var dom_future := body_state_at_time(dom_body, solar, t0 + dt_esc)
+				var par_future := body_state_at_time(parent_b, solar, t0 + dt_esc)
+				var r_esc: Vector3 = st_esc["r_vec"]
+				var v_esc: Vector3 = st_esc["v_vec"]
+				var r_par_d := add64(sub64(dom_future["pos_d"], par_future["pos_d"]), v64(r_esc.x, r_esc.y, r_esc.z))
+				var v_par_d := add64(sub64(dom_future["vel_d"], par_future["vel_d"]), v64(v_esc.x, v_esc.y, v_esc.z))
+				var esc_orb := compute_orbit64(
+					r_par_d, v_par_d, parent_b.mu, parent_b.radius, parent_b.atmo_height, body_north_pole(parent_b)
+				)
+				if esc_orb.get("valid", false):
+					return {
+						"has_patch": true,
+						"kind": "ESCAPE",
+						"patch_body": parent_b,
+						"dt_transition": dt_esc,
+						"transition_pos_rel": r_esc,
+						"patch_orb": esc_orb,
+					}
+
+	return {"has_patch": false}
+
+
+## Finds the nearest point along the sampled Keplerian orbit to a 2D screen coordinate `screen_pos`.
+## Powers KSP's interactive orbit hover cursor & click-to-Add-Maneuver / Warp-Here!
+static func find_nearest_orbit_point(
+		orb: Dictionary,
+		mu: float,
+		soi_radius: float,
+		body_radius: float,
+		map_cam: Camera3D,
+		dom_map_pos: Vector3,
+		map_scale: float,
+		screen_pos: Vector2,
+		max_px: float = 20.0) -> Dictionary:
+	if not orb.get("valid", false) or map_cam == null:
+		return {"hit": false}
+	var pts := sample_orbit_points(orb, soi_radius, body_radius, 128)
+	if pts.size() < 2:
+		return {"hit": false}
+	var p_hat: Vector3 = orb["p_hat"]
+	var q_hat: Vector3 = orb["q_hat"]
+	var best_px: float = max_px
+	var best_pt := Vector3.ZERO
+	var best_scr := Vector2.ZERO
+	var hit_any := false
+
+	for i in range(pts.size() - 1):
+		var w0: Vector3 = dom_map_pos + pts[i] * map_scale
+		var w1: Vector3 = dom_map_pos + pts[i + 1] * map_scale
+		if map_cam.is_position_behind(w0) or map_cam.is_position_behind(w1):
+			continue
+		var s0: Vector2 = map_cam.unproject_position(w0)
+		var s1: Vector2 = map_cam.unproject_position(w1)
+		var seg := s1 - s0
+		var seg_l2 := seg.length_squared()
+		var t: float = clampf((screen_pos - s0).dot(seg) / seg_l2, 0.0, 1.0) if seg_l2 > 1e-4 else 0.0
+		var proj := s0 + seg * t
+		var d_px := screen_pos.distance_to(proj)
+		if d_px < best_px:
+			best_px = d_px
+			best_pt = pts[i].lerp(pts[i + 1], t)
+			best_scr = proj
+			hit_any = true
+
+	if not hit_any:
+		return {"hit": false}
+	var nu_hit: float = atan2(best_pt.dot(q_hat), best_pt.dot(p_hat))
+	var dt_ahead: float = time_to_true_anomaly(orb, mu, nu_hit)
+	if not is_finite(dt_ahead):
+		return {"hit": false}
+	return {
+		"hit": true,
+		"rel_pos": best_pt,
+		"screen_pos": best_scr,
+		"dist_px": best_px,
+		"dt_ahead": dt_ahead,
+		"alt_m": best_pt.length() - body_radius,
 	}

@@ -12,6 +12,7 @@ const Hud := preload("res://scripts/ui/hud_widgets.gd")
 const KSPPhysics := preload("res://scripts/flight/ksp_physics.gd")
 const WaterFXScript := preload("res://scripts/fx/water_fx.gd")
 const FlightPAWScript := preload("res://scripts/ui/flight_paw.gd")
+const MapOverlayScript := preload("res://scripts/ui/map_overlay.gd")
 const LAUNCHPAD_GLB: String = "res://assets/models/env/env_launchpad.glb"
 const WARP_LEVELS: Array[float] = [1.0, 2.0, 5.0, 15.0, 50.0, 200.0, 1000.0, 2500.0, 10000.0, 50000.0, 200000.0]
 
@@ -24,6 +25,7 @@ var fx_world_root: Node3D
 var water_fx: Node3D
 var debris_root: Node3D
 var map_view: MapView
+var map_overlay: CanvasLayer
 var maneuver_planner: CanvasLayer
 var _belt_field: MultiMeshInstance3D
 var _belt_field_kind: String = ""
@@ -153,6 +155,10 @@ func _ready() -> void:
 	maneuver_planner = preload("res://scripts/flight/maneuver_planner.gd").new()
 	add_child(maneuver_planner)
 	maneuver_planner.setup(self)
+
+	map_overlay = MapOverlayScript.new()
+	add_child(map_overlay)
+	map_overlay.setup(self, map_view, maneuver_planner)
 	_setup_local_belt_field()
 
 	_sync_world_transforms(true)
@@ -526,8 +532,8 @@ func _hud_cluster() -> void:
 	_place(alt_box_r, 0.0, 0.38, Vector2(42, 52))
 
 	# one bar along the bottom: mission time, orbit, time warp
-	var bar := _panel(Vector2(24, -12), 0.5, 1.0, 16, 8)
-	var line := _hbox(bar, 16)
+	var bar := _panel(Vector2(-8, -12), 0.5, 1.0, 12, 8)
+	var line := _hbox(bar, 10)
 	mission_lbl = _text(line, "MET 00:00:00", 15, Hud.TEXT, true)
 	mission_lbl.custom_minimum_size = Vector2(112, 0)
 	mission_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
@@ -667,7 +673,7 @@ func _hud_menu() -> void:
 		tb.pressed.connect(_select_target_body.bind(bid))
 		grid.add_child(tb)
 		target_buttons[bid] = tb
-	_text(mv, "Shift/Ctrl throttle · Z full · X cut · Right-Click part to tweak\nW A S D Q E steer · R RCS · H/B/Arrows translate\nC antennas · G gear · U solar/scan · P chutes · , . warp · M map · T SAS", 11, Hud.DIM)
+	_text(mv, "Shift/Ctrl throttle · Z full · X cut · Right-Click part to tweak\nW A S D Q E steer · R RCS · H/B/Arrows translate\nC antennas · G gear · U solar/scan · P chutes · , . warp · T SAS\nM Map · Click orbit/planet · Tab/Bksp focus · I body info", 11, Hud.DIM)
 	var acts := _hbox(mv, 6)
 	var rev := Hud.chip("Revert launch", Hud.AMBER, 11)
 	rev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -827,8 +833,26 @@ func _unhandled_input(event: InputEvent) -> void:
 				_change_warp(1)
 			KEY_COMMA:
 				_change_warp(-1)
+			KEY_TAB:
+				if map_mode and map_overlay != null:
+					map_overlay._cycle_focus(-1 if event.shift_pressed else 1)
+					get_viewport().set_input_as_handled()
+			KEY_BACKSPACE:
+				if map_mode and map_overlay != null:
+					map_view.reset_focus_to_ship()
+					map_overlay._refresh_focus_label()
+					SoundManager.play_sfx("click", -10.0)
+					get_viewport().set_input_as_handled()
+			KEY_I:
+				if map_mode and map_overlay != null:
+					map_overlay.set_info_open(not map_overlay.info_open)
+					SoundManager.play_sfx("click", -10.0)
 			KEY_ESCAPE:
-				if flight_paw != null and flight_paw.visible:
+				if map_mode and map_overlay != null:
+					map_overlay.close_popup()
+					if map_overlay.info_open:
+						map_overlay.set_info_open(false)
+				elif flight_paw != null and flight_paw.visible:
 					flight_paw.close_paw()
 
 	elif event is InputEventMouseButton:
@@ -1007,7 +1031,13 @@ func _physics_process(delta: float) -> void:
 	if map_mode:
 		var m_orb: Dictionary = maneuver_planner.predicted_orb if maneuver_planner != null else {}
 		var m_pos: Vector3 = maneuver_planner.node_rel_pos if maneuver_planner != null else Vector3.ZERO
-		map_view.update_map(vessel.pos_d, dominant_body, target_body, _orbit_info, m_orb, m_pos)
+		var m_time: float = maneuver_planner.node_sim_time if (maneuver_planner != null and maneuver_planner.has_node) else -1.0
+		map_view.update_map(
+			vessel.pos_d, dominant_body, target_body, _orbit_info, m_orb, m_pos,
+			sim_time, m_time, vessel.comm_signal_strength, vessel.comm_occluded, planted_flags
+		)
+		if map_overlay != null:
+			map_overlay.update_overlay(delta)
 
 	if _toast_timer > 0.0:
 		_toast_timer -= delta
@@ -1387,9 +1417,10 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 		guidance_lbl.text = "TARGET: %s  [%.1f km]   •   %s" % [target_body.display_name.to_upper(), float(_guidance_info["dist"]) / 1000.0, _guidance_info["status"]]
 	orbit_box.visible = guided
 
-	# the chart stays clear of anything that is only about flying the craft
+	# In Map View, player can toggle Navball & burn controls via the KSP NAV filter button!
+	var show_burn_map: bool = (map_overlay == null or map_overlay.show_navball_in_map) and vessel.state == RocketVessel.VesselState.FLYING
 	for panel in _burn_panels:
-		panel.visible = not map_mode or vessel.state == RocketVessel.VesselState.FLYING
+		panel.visible = (not map_mode) or show_burn_map
 	speed_box.visible = not map_mode
 	alt_box_r.visible = not map_mode
 	solar_btn.visible = not map_mode
@@ -1516,6 +1547,14 @@ func _select_target_body(bid: String) -> void:
 	_show_toast("Target locked: %s! Follow the magenta TGT diamond on your Navball or Map [M]." % target_body.display_name)
 
 
+func clear_target_body() -> void:
+	SoundManager.play_sfx("click", -9.0, 0.85)
+	target_body = null
+	GameState.target_body_id = ""
+	_refresh_target_buttons()
+	_show_toast("Target cleared.")
+
+
 func _refresh_target_buttons() -> void:
 	for bid in target_buttons:
 		var b: Button = target_buttons[bid]
@@ -1529,10 +1568,14 @@ func _toggle_map_view() -> void:
 	SoundManager.play_sfx("click", -8.0)
 	map_mode = not map_mode
 	map_view.set_active(map_mode)
-	map_focus_bar.visible = map_mode
+	map_focus_bar.visible = false # Superseded cleanly by KSP MapOverlay focus + layer filter toolbar!
+	if map_overlay != null:
+		map_overlay.set_map_active(map_mode)
 	if map_mode:
 		toast_lbl.text = "" # the launch pad hint does not belong on the chart
 		map_view.focus_body(dominant_body.id if dominant_body.id != "solis" else "solis")
+		if map_overlay != null:
+			map_overlay._refresh_focus_label()
 		map_btn.text = "BACK  M"
 	else:
 		flight_camera.make_current()

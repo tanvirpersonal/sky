@@ -250,6 +250,8 @@ func clear_node() -> void:
 	burn_dir_world = Vector3.ZERO
 	predicted_orb = {}
 	node_rel_pos = Vector3.ZERO
+	if _burn_panel != null:
+		_burn_panel.visible = false
 	cancel_warp()
 	if flight != null and flight.vessel != null and flight.vessel.sas_mode == RocketVessel.SASMode.MANEUVER:
 		flight.vessel.sas_mode = RocketVessel.SASMode.STAB
@@ -286,6 +288,47 @@ func _adjust_dv(dp: float, dn: float, dr: float) -> void:
 	dv_rad += dr
 	initial_dv_mag = maxf(Vector3(dv_pro, dv_norm, dv_rad).length(), 1.0)
 	SoundManager.play_sfx("click", -12.0)
+
+
+## Called directly by MapOverlay's interactive 6-handle 3D Maneuver Gizmo (drag & scroll micro-tuning!).
+func adjust_dv_direct(dp: float, dn: float, dr: float) -> void:
+	if not has_node:
+		return
+	dv_pro += dp
+	dv_norm += dn
+	dv_rad += dr
+	initial_dv_mag = maxf(initial_dv_mag, Vector3(dv_pro, dv_norm, dv_rad).length())
+
+
+## Creates a fresh maneuver node at an exact clicked point (`target_sim_t`) on the ship's orbit!
+func create_node_at_time(target_sim_t: float) -> void:
+	var orb: Dictionary = flight._orbit_info
+	if not orb.get("valid", false) or flight.vessel.state != RocketVessel.VesselState.FLYING:
+		flight._show_toast("Launch into flight first before placing a maneuver node!")
+		return
+	has_node = true
+	node_body_id = flight.dominant_body.id
+	node_sim_time = maxf(flight.sim_time + 2.0, target_sim_t)
+	dv_pro = 0.0
+	dv_norm = 0.0
+	dv_rad = 0.0
+	initial_dv_mag = 1.0
+	flight._show_toast("Maneuver node placed! Drag the 6 handles (or scroll wheel on handles) to plan burn.")
+
+
+## Slides an active maneuver node smoothly along the orbit curve (central gizmo ring drag!).
+func set_node_time(new_sim_t: float) -> void:
+	if not has_node:
+		return
+	node_sim_time = maxf(flight.sim_time + 2.0, new_sim_t)
+
+
+## KSP +Orbit / -Orbit stepping for hitting lunar or interplanetary phase windows!
+func step_node_orbit(delta_orbits: int, period_s: float) -> void:
+	if not has_node or period_s <= 1.0 or not is_finite(period_s):
+		return
+	node_sim_time = maxf(flight.sim_time + 2.0, node_sim_time + period_s * float(delta_orbits))
+	flight._show_toast("Maneuver node shifted %+d orbit (T-%s)" % [delta_orbits, _fmt_t(node_sim_time - flight.sim_time).trim_prefix("T-")])
 
 
 func _adjust_time(dt_s: float) -> void:
@@ -398,6 +441,24 @@ func warp_to_pe() -> void:
 	_warp_target_time = flight.sim_time + t_pe - 15.0
 	_warp_label = "PE"
 	flight._show_toast("Auto-warping to Periapsis...")
+
+
+## KSP Click-on-Orbit "Warp Here" auto-warp to any future sim_time!
+func warp_to_sim_time(target_sim_t: float, label: String = "ORBIT POINT") -> void:
+	if flight.vessel.state != RocketVessel.VesselState.FLYING:
+		flight._show_toast("Launch into flight first before warping!")
+		return
+	if flight.vessel.current_atmo_density > 0.004 or flight.vessel.current_altitude_agl < 950.0:
+		flight._show_toast("Leave atmosphere before using Warp Here!")
+		return
+	var lead: float = maxf(target_sim_t - flight.sim_time, 0.0)
+	if lead < 4.0:
+		flight._show_toast("Already at that point on your orbit!")
+		return
+	flight.vessel.throttle = 0.0
+	_warp_target_time = target_sim_t - minf(5.0, lead * 0.2)
+	_warp_label = label
+	flight._show_toast("Warping to %s (T-%s)..." % [label, _fmt_t(lead).trim_prefix("T-")])
 
 
 func _lock_sas_maneuver() -> void:
