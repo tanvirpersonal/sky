@@ -182,6 +182,8 @@ func _upgrade_tree_materials(node: Node) -> void:
 	if node is MeshInstance3D:
 		var mi := node as MeshInstance3D
 		if mi.mesh != null:
+			if String(mi.name) == "LP_PadBase":
+				mi.mesh = _flat_shaded(mi.mesh)
 			for si in range(mi.mesh.get_surface_count()):
 				var orig_mat := mi.mesh.surface_get_material(si)
 				if orig_mat != null and _shader_mats.has(orig_mat.resource_name):
@@ -196,6 +198,43 @@ func _upgrade_tree_materials(node: Node) -> void:
 		if c.name == "SpaceCenter":
 			continue
 		_upgrade_tree_materials(c)
+
+
+# The pad model was exported with normals smoothed across its slabs' edges, so flat concrete was lit as
+# if it were curved: big dark wedges and hatched patches that crawled as the camera moved. Give the
+# concrete surfaces one true normal per face.
+static func _flat_shaded(mesh: Mesh) -> ArrayMesh:
+	var out := ArrayMesh.new()
+	for si in mesh.get_surface_count():
+		var arrays := mesh.surface_get_arrays(si)
+		var mat := mesh.surface_get_material(si)
+		if mat != null and mat.resource_name in ["LP_ConcretePad", "LP_ScorchedConcrete"]:
+			var verts: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var old_normals: PackedVector3Array = arrays[Mesh.ARRAY_NORMAL]
+			var index := PackedInt32Array()
+			if arrays[Mesh.ARRAY_INDEX] != null:
+				index = arrays[Mesh.ARRAY_INDEX]
+			else:
+				index = PackedInt32Array(range(verts.size()))
+			var flat_verts := PackedVector3Array()
+			var flat_normals := PackedVector3Array()
+			for t in range(0, index.size(), 3):
+				var a := verts[index[t]]
+				var b := verts[index[t + 1]]
+				var c := verts[index[t + 2]]
+				var n := (c - a).cross(b - a).normalized()
+				if n.dot(old_normals[index[t]] + old_normals[index[t + 1]] + old_normals[index[t + 2]]) < 0.0:
+					n = -n
+				flat_verts.append_array([a, b, c])
+				flat_normals.append_array([n, n, n])
+			# the concrete shader maps by position, so no UVs or tangents are needed
+			arrays = []
+			arrays.resize(Mesh.ARRAY_MAX)
+			arrays[Mesh.ARRAY_VERTEX] = flat_verts
+			arrays[Mesh.ARRAY_NORMAL] = flat_normals
+		out.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, arrays)
+		out.surface_set_material(si, mat)
+	return out
 
 
 func _discover_and_fit_arms(vessel: RocketVessel) -> void:
