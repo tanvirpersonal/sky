@@ -448,6 +448,11 @@ void fragment() {
 		+ city_lights;
 	// along very thin slivers every blended value can come out broken (not a number), and the
 	// glow then blows that into a glaring white blot: give such pixels plain safe values
+	// with a low sun the open sky still lights the fields, so grassland does not turn black at sunset
+	float sun_h = dot(up, s_norm);
+	float low_sun = smoothstep(-0.05, 0.12, sun_h) * (1.0 - smoothstep(0.2, 0.6, sun_h));
+	float green = smoothstep(0.0, 0.03, ALBEDO.g - max(ALBEDO.r, ALBEDO.b));
+	EMISSION += ALBEDO * 0.55 * low_sun * green * (1.0 - water) * (1.0 - from_space);
 	if (any(isnan(COLOR)) || any(isnan(ALBEDO)) || any(isnan(NORMAL))) {
 		ALBEDO = vec3(0.02, 0.06, 0.14);
 		EMISSION = vec3(0.0);
