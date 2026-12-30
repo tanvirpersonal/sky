@@ -36,11 +36,20 @@ var sky_mat: ShaderMaterial
 var space_panorama_tex: Texture2D
 var world_env: WorldEnvironment
 
-# Flight Camera (Sunlit 3/4 LC-39A heroic framing showcasing BOTH sunlit rocket + full 15-story Red LUT & Hammerhead Crane!)
+# Flight Camera (Heroic Golden-Hour Orbital Pad framing: full rocket + tower + flanking floodlight masts + coastal sunset!)
 var flight_camera: Camera3D
-var cam_yaw: float = -2.25
-var cam_pitch: float = 0.12
-var cam_dist: float = 27.5
+var cam_yaw: float = 3.10
+var cam_pitch: float = 0.055
+var cam_dist: float = 35.5
+var _pad_lighting_mode: int = 0 # 0=Golden-Hour Sunset, 1=Bright Morning, 2=Twilight Night Launch
+var _pad_light_boost: float = 1.0
+var _pad_look_lift: float = 4.5
+var _sky_cache_sun: Vector3 = Vector3.ZERO
+var _sky_cache_up: Vector3 = Vector3.ZERO
+var _sky_cache_zen: Color = Color.BLACK
+var _sky_cache_hor: Color = Color.BLACK
+var _sky_cache_params: Vector4 = Vector4(-1.0, -1.0, -1.0, -1.0) # atmo, clouds, sunset_glow, sky_brightness
+var _sky_cache_dim: float = -1.0
 var _cam_orbiting: bool = false
 var _vel_mode_orbit: bool = false
 var cinematic_camera_active: bool = false
@@ -130,7 +139,7 @@ func _ready() -> void:
 	_setup_local_belt_field()
 
 	_sync_world_transforms(true)
-	_show_toast("On Terra Launchpad! Hold [Shift] or press [Z] for Full Throttle, then press [SPACE] to Launch!")
+	_show_toast("On Terra Launchpad! [Z]/[Shift] Throttle, [SPACE] Launch, [L] Cycle Dynamic Lighting.")
 
 
 # the first picture in assets/textures/sky, whatever its file name
@@ -157,50 +166,56 @@ func _setup_lighting_and_sky() -> void:
 	sky_mat.set_shader_parameter("space_turn", Basis.IDENTITY)
 	sky_mat.set_shader_parameter("space_tint", Vector3.ONE)
 	sky.sky_material = sky_mat
+	# Fast 64x64 incremental sky radiance cubemap (real sky PBR reflections with ZERO per-frame cubemap stalls!)
+	sky.radiance_size = Sky.RADIANCE_SIZE_64
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
 	env.sky = sky
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.24, 0.34, 0.52)
+	# Hangar-grade dynamic PBR reflections & directional sky fill (crisp sunlit highlights + deep cool shadows!)
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_color = Color(0.18, 0.28, 0.48)
+	env.ambient_light_sky_contribution = 0.52
 	env.ambient_light_energy = 0.28
+	env.reflected_light_source = Environment.REFLECTION_SOURCE_SKY
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.tonemap_exposure = 0.88
-	env.tonemap_white = 6.0
+	env.tonemap_exposure = 0.98
+	env.tonemap_white = 6.5
 
 	var preset: int = GameState.quality_preset_index
 	env.glow_enabled = preset > 0
-	env.glow_hdr_threshold = 1.35
-	env.glow_hdr_scale = 1.4
-	env.glow_intensity = 0.36
-	env.glow_strength = 0.78
-	env.glow_bloom = 0.05
+	env.glow_hdr_threshold = 1.12
+	env.glow_hdr_scale = 1.55
+	env.glow_intensity = 0.44
+	env.glow_strength = 0.86
+	env.glow_bloom = 0.08
 	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
-	env.set_glow_level(1, 0.30)
-	env.set_glow_level(2, 0.65)
-	env.set_glow_level(3, 0.72)
-	env.set_glow_level(4, 0.35)
-	env.set_glow_level(5, 0.14)
+	env.set_glow_level(1, 0.34)
+	env.set_glow_level(2, 0.72)
+	env.set_glow_level(3, 0.78)
+	env.set_glow_level(4, 0.42)
+	env.set_glow_level(5, 0.18)
 
 	env.adjustment_enabled = true
-	env.adjustment_contrast = 1.12
-	env.adjustment_saturation = 1.08
+	env.adjustment_contrast = 1.15
+	env.adjustment_saturation = 1.10
 
 	if preset >= 2:
 		env.ssao_enabled = true
-		env.ssao_radius = 0.85
-		env.ssao_intensity = 1.25
+		env.ssao_radius = 0.90
+		env.ssao_intensity = 1.35
 
 	world_env.environment = env
 	add_child(world_env)
 
 	sun_light = DirectionalLight3D.new()
 	sun_light.name = "SolisDirectionalLight"
-	sun_light.light_color = Color(1.0, 0.985, 0.955)
-	sun_light.light_energy = 2.6
+	sun_light.light_color = Color(1.0, 0.76, 0.48)
+	sun_light.light_energy = 3.05
 	sun_light.shadow_enabled = true
 	sun_light.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
-	sun_light.directional_shadow_max_distance = 140.0
+	sun_light.directional_shadow_max_distance = 160.0
 	sun_light.shadow_bias = 0.03
-	sun_light.shadow_normal_bias = 1.2
-	sun_light.shadow_blur = 1.2
+	sun_light.shadow_normal_bias = 1.15
+	sun_light.shadow_blur = 1.15
 	add_child(sun_light)
 
 	# Shadowless planetary albedo bounce light (casts soft Earthshine/Moonshine onto rocket shadow side!)
@@ -740,6 +755,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				_run_solar_and_science()
 			KEY_M:
 				_toggle_map_view()
+			KEY_L:
+				_pad_lighting_mode = (_pad_lighting_mode + 1) % 3
+				SoundManager.play_sfx("click", -9.0)
+				var mode_names := ["Golden-Hour Sunset", "Bright Morning", "Twilight Night Launch"]
+				_show_toast("Dynamic Pad Lighting: %s [L]" % mode_names[_pad_lighting_mode])
 			KEY_PERIOD:
 				_change_warp(1)
 			KEY_COMMA:
@@ -854,7 +874,7 @@ func _physics_process(delta: float) -> void:
 
 	_sync_world_transforms(false)
 	if launch_tower != null and launchpad_node != null and launchpad_node.visible:
-		launch_tower.update_from_vessel(vessel, delta)
+		launch_tower.update_from_vessel(vessel, delta, _pad_light_boost)
 
 	if map_mode:
 		var m_orb: Dictionary = maneuver_planner.predicted_orb if maneuver_planner != null else {}
@@ -896,9 +916,56 @@ func _sync_world_transforms(force_patch: bool) -> void:
 	var sun_dir := OrbitalMath.to_vec3(OrbitalMath.sub64(sun_body.pos_d, vessel.pos_d)).normalized()
 	if sun_dir.length() < 0.1:
 		sun_dir = Vector3(1.0, 0.4, 0.3).normalized()
-	# Slight elevation tilt so Terra's North Pole Space Center has gorgeous golden sunlight at launch!
-	var lit_dir := (sun_dir + Vector3(0.0, 0.48, 0.15)).normalized()
-	sun_light.look_at_from_position(vessel.position + lit_dir * 60.0, vessel.position, Vector3.UP)
+	var orbital_lit_dir := (sun_dir + Vector3(0.0, 0.48, 0.15)).normalized()
+
+	# Dynamic Hangar-grade Pad Lighting on Terra (raking golden-hour sunset, bright morning, or dramatic twilight!)
+	# Smoothly transitions into true orbital Solis illumination as the rocket climbs out of Terra's atmosphere.
+	var is_terra_atmo := (dominant_body.id == "terra" and not map_mode)
+	var terra_atmo_k: float = 0.0
+	if is_terra_atmo:
+		terra_atmo_k = 1.0 - smoothstep(4500.0, 24000.0, vessel.current_altitude_agl)
+
+	var pad_sun_dir := Vector3(-0.83, 0.105, -0.55).normalized()
+	var pad_sun_col := Color(1.0, 0.70, 0.38)
+	var pad_sun_energy: float = 3.25
+	var pad_amb_col := Color(0.16, 0.26, 0.48)
+	var pad_amb_energy: float = 0.28
+	var pad_zenith := Color(0.020, 0.085, 0.28)
+	var pad_horizon := Color(0.84, 0.44, 0.20)
+	var pad_clouds: float = 0.68
+	var pad_sunset_glow: float = 1.0
+	var pad_sky_bright: float = 1.0
+	_pad_light_boost = 0.96
+	if _pad_lighting_mode == 1:
+		# Bright Coastal Morning
+		pad_sun_dir = Vector3(-0.54, 0.54, -0.64).normalized()
+		pad_sun_col = Color(1.0, 0.96, 0.88)
+		pad_sun_energy = 3.05
+		pad_amb_col = Color(0.30, 0.44, 0.68)
+		pad_amb_energy = 0.42
+		pad_zenith = Color(0.06, 0.24, 0.62)
+		pad_horizon = Color(0.54, 0.78, 0.96)
+		pad_clouds = 0.46
+		pad_sunset_glow = 0.0
+		pad_sky_bright = 1.05
+		_pad_light_boost = 0.28
+	elif _pad_lighting_mode == 2:
+		# Dramatic Twilight / Night Launch (deep midnight navy sky — stadium floodlights & flame trench dominate!)
+		pad_sun_dir = Vector3(-0.84, 0.015, -0.54).normalized()
+		pad_sun_col = Color(1.0, 0.40, 0.16)
+		pad_sun_energy = 0.32
+		pad_amb_col = Color(0.06, 0.10, 0.24)
+		pad_amb_energy = 0.16
+		pad_zenith = Color(0.008, 0.020, 0.072)
+		pad_horizon = Color(0.24, 0.13, 0.12)
+		pad_clouds = 0.35
+		pad_sunset_glow = 0.28
+		pad_sky_bright = 0.26
+		_pad_light_boost = 1.28
+
+	var lit_dir := orbital_lit_dir.lerp(pad_sun_dir, terra_atmo_k).normalized()
+	var sun_up := Vector3.UP if absf(lit_dir.y) < 0.96 else Vector3.RIGHT
+	sun_light.look_at_from_position(vessel.position + lit_dir * 60.0, vessel.position, sun_up)
 
 	# Position all planets relative to Floating Origin
 	for bid in solar.body_order:
@@ -952,26 +1019,58 @@ func _sync_world_transforms(force_patch: bool) -> void:
 	# Update local 3D Asteroid / Cold Ice Crystal field if ship is flying inside a protoplanetary belt!
 	_update_local_belt_field()
 
-	# Update Sky Shader atmospheric scattering & starfield transition
+	# Update Sky Shader atmospheric scattering, sunlit cumulus clouds & starfield transition
+	# (Only push shader uniforms when changed > epsilon so Godot never rebakes sky radiance cubemap every frame!)
 	var rel_dom := OrbitalMath.to_vec3(OrbitalMath.sub64(vessel.pos_d, dominant_body.pos_d))
 	var planet_up := rel_dom.normalized() if rel_dom.length() > 1.0 else Vector3.UP
 	var atmo_blend: float = 0.0
+	var zen_col: Color = dominant_body.sky_zenith_color
+	var hor_col: Color = dominant_body.sky_horizon_color
 	if dominant_body.has_atmosphere:
 		atmo_blend = clampf(vessel.current_atmo_density / maxf(dominant_body.atmo_density_sl, 0.1), 0.0, 1.0)
 		atmo_blend = pow(atmo_blend, 0.58)
-		sky_mat.set_shader_parameter("sky_zenith", dominant_body.sky_zenith_color)
-		sky_mat.set_shader_parameter("sky_horizon", dominant_body.sky_horizon_color)
-	sky_mat.set_shader_parameter("planet_up", planet_up)
-	sky_mat.set_shader_parameter("sun_dir", lit_dir)
-	sky_mat.set_shader_parameter("atmo_blend", 0.0 if map_mode else atmo_blend)
-	sky_mat.set_shader_parameter("space_dim", 0.45 if map_mode else 1.0)
+		zen_col = dominant_body.sky_zenith_color.lerp(pad_zenith, terra_atmo_k)
+		hor_col = dominant_body.sky_horizon_color.lerp(pad_horizon, terra_atmo_k)
+	var eff_atmo_p: float = 0.0 if map_mode else atmo_blend
+	var eff_clouds_p: float = pad_clouds * terra_atmo_k if is_terra_atmo else (0.35 if dominant_body.has_atmosphere else 0.0)
+	var eff_sunset_p: float = pad_sunset_glow * terra_atmo_k if is_terra_atmo else 0.0
+	var eff_bright_p: float = lerpf(1.0, pad_sky_bright, terra_atmo_k) if is_terra_atmo else 1.0
+	var eff_dim_p: float = 0.45 if map_mode else 1.0
+	var sky_vec := Vector4(eff_atmo_p, eff_clouds_p, eff_sunset_p, eff_bright_p)
+	var sky_changed: bool = force_patch \
+		or _sky_cache_sun.distance_squared_to(lit_dir) > 1e-5 \
+		or _sky_cache_up.distance_squared_to(planet_up) > 1e-5 \
+		or absf(_sky_cache_zen.r - zen_col.r) + absf(_sky_cache_zen.g - zen_col.g) + absf(_sky_cache_zen.b - zen_col.b) > 0.004 \
+		or absf(_sky_cache_hor.r - hor_col.r) + absf(_sky_cache_hor.g - hor_col.g) + absf(_sky_cache_hor.b - hor_col.b) > 0.004 \
+		or _sky_cache_params.distance_squared_to(sky_vec) > 1e-4 \
+		or absf(_sky_cache_dim - eff_dim_p) > 1e-3
+	if sky_changed:
+		_sky_cache_sun = lit_dir
+		_sky_cache_up = planet_up
+		_sky_cache_zen = zen_col
+		_sky_cache_hor = hor_col
+		_sky_cache_params = sky_vec
+		_sky_cache_dim = eff_dim_p
+		sky_mat.set_shader_parameter("sky_zenith", zen_col)
+		sky_mat.set_shader_parameter("sky_horizon", hor_col)
+		sky_mat.set_shader_parameter("planet_up", planet_up)
+		sky_mat.set_shader_parameter("sun_dir", lit_dir)
+		sky_mat.set_shader_parameter("atmo_blend", eff_atmo_p)
+		sky_mat.set_shader_parameter("cloud_cover", eff_clouds_p)
+		sky_mat.set_shader_parameter("sunset_glow", eff_sunset_p)
+		sky_mat.set_shader_parameter("sky_brightness", eff_bright_p)
+		sky_mat.set_shader_parameter("space_dim", eff_dim_p)
 
-	# Dynamic high-contrast orbital lighting + colored planetshine bounce (Ref Images 1, 2 & 3!)
+	# Dynamic high-contrast Hangar-grade launchpad lighting -> seamless orbital lighting & planetshine bounce!
 	if not hide_worlds_for_transit:
 		if world_env != null and world_env.environment != null:
-			world_env.environment.ambient_light_energy = lerpf(0.032, 0.44, atmo_blend)
+			var base_amb_e := lerpf(0.032, 0.36, atmo_blend)
+			world_env.environment.ambient_light_energy = lerpf(base_amb_e, pad_amb_energy, terra_atmo_k)
+			world_env.environment.ambient_light_color = Color(0.20, 0.32, 0.52).lerp(pad_amb_col, terra_atmo_k)
 		if sun_light != null:
-			sun_light.light_energy = lerpf(2.05, 1.85, atmo_blend)
+			var base_sun_e := lerpf(2.15, 2.05, atmo_blend)
+			sun_light.light_energy = lerpf(base_sun_e, pad_sun_energy, terra_atmo_k)
+			sun_light.light_color = Color(1.0, 0.985, 0.955).lerp(pad_sun_col, terra_atmo_k)
 		if planetshine_light != null:
 			if dominant_body.is_star:
 				planetshine_light.light_energy = 0.0
@@ -1000,7 +1099,11 @@ func _sync_world_transforms(force_patch: bool) -> void:
 		var cam_north := cam_up.cross(cam_east).normalized()
 		var horiz_dir := cam_east * sin(cam_yaw) + cam_north * cos(cam_yaw)
 		var cam_dir := (horiz_dir * cos(cam_pitch) - cam_up * sin(cam_pitch)).normalized()
-		var look_target := vessel.position
+		# On the Terra Launchpad, lift look target slightly so the entire rocket, umbilical tower spire & flanking floodlight masts frame heroically!
+		var on_pad_framing := (vessel.state == RocketVessel.VesselState.LANDED and dominant_body.id == "terra" and vessel.current_altitude_agl < 25.0)
+		var goal_lift: float = 4.5 if on_pad_framing else 0.0
+		_pad_look_lift = goal_lift if force_patch else lerpf(_pad_look_lift, goal_lift, 0.08)
+		var look_target := vessel.position + cam_up * _pad_look_lift
 		var desired_cam := look_target + cam_dir * cam_dist
 		# Keep camera cleanly above planetary hills/crater rims during low-altitude flight & landing!
 		if not dominant_body.is_star and vessel.current_altitude_agl < 400.0:

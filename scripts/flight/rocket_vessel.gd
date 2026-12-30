@@ -372,6 +372,24 @@ func get_lowest_local_y() -> float:
 	return _bottom_y_no_legs
 
 
+const LAUNCHPAD_DECK_Y: float = 3.24 # Elevated battered concrete launch table height in env_launchpad.glb
+const LAUNCHPAD_APRON_Y: float = 0.06
+
+
+## Returns elevated concrete launchpad deck height above Terra terrain at unit direction `u`.
+## Only active inside the 29m LC-39A concrete pad on Terra; 0.0 everywhere else in the universe!
+static func launchpad_deck_offset(body: CelestialBody, unit_dir: Vector3) -> float:
+	if body == null or body.id != "terra":
+		return 0.0
+	var d := unit_dir.dot(CelestialBody.LAUNCHPAD_NORMAL)
+	# Central elevated concrete launch pedestal (R <= 9.6m on Terra R=12000m -> cos(9.6/12000) = 0.99999968)
+	if d > 0.99999968:
+		return LAUNCHPAD_DECK_Y
+	if d > 0.9999970:
+		return LAUNCHPAD_APRON_Y
+	return 0.0
+
+
 ## Places the rocket standing upright on Terra's Launch Pad deck!
 func place_on_launchpad(terra: CelestialBody) -> void:
 	state = VesselState.LANDED
@@ -382,7 +400,7 @@ func place_on_launchpad(terra: CelestialBody) -> void:
 	ang_vel = Vector3.ZERO
 	ship_basis = Basis.IDENTITY # +Y straight up matching Terra's North Pole Launchpad!
 
-	var pad_surf_r: float = terra.get_surface_radius(landed_local_dir) + 0.04
+	var pad_surf_r: float = terra.get_surface_radius(landed_local_dir) + LAUNCHPAD_DECK_Y
 	var bottom_clearance: float = -get_lowest_local_y()
 	var r_vec := landed_local_dir * (pad_surf_r + bottom_clearance)
 	pos_d = OrbitalMath.add64(terra.pos_d, OrbitalMath.v64(r_vec.x, r_vec.y, r_vec.z))
@@ -798,7 +816,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 			emit_signal("status_message", "LIFTOFF from %s!" % dominant_body.display_name)
 		else:
 			# Keep locked to surface smoothly (also accommodates deploying/retracting legs!)
-			var pad_extra: float = 0.04 if (dominant_body.id == "terra" and landed_local_dir.dot(CelestialBody.LAUNCHPAD_NORMAL) > 0.9997) else 0.0
+			var pad_extra: float = launchpad_deck_offset(dominant_body, landed_local_dir)
 			var target_r: float = dominant_body.get_surface_radius(landed_local_dir) + pad_extra - get_lowest_local_y()
 			var r_v := landed_local_dir * target_r
 			pos_d = OrbitalMath.add64(dominant_body.pos_d, OrbitalMath.v64(r_v.x, r_v.y, r_v.z))
@@ -894,7 +912,7 @@ func step_physics(dt: float, warp: float, dominant_body: CelestialBody, target_b
 	var new_rel := OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, dominant_body.pos_d))
 	var new_dist: float = new_rel.length()
 	var new_up := new_rel / maxf(new_dist, 1.0)
-	var pad_h: float = 0.04 if (dominant_body.id == "terra" and new_up.dot(CelestialBody.LAUNCHPAD_NORMAL) > 0.9997) else 0.0
+	var pad_h: float = launchpad_deck_offset(dominant_body, new_up)
 	var ground_r: float = dominant_body.get_surface_radius(new_up) + pad_h
 	var lowest_r: float = new_dist + get_lowest_local_y()
 

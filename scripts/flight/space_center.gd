@@ -44,11 +44,11 @@ static func is_paved_or_built(terra_dir: Vector3, planet_radius: float = PLANET_
 		return true
 	if _dist_to_seg_sq(p, Vector2(-132.0, 0.0), Vector2(-132.0, -30.0)) < (9.2 + margin_m) * (9.2 + margin_m):
 		return true
-	# 3. Paved Space Center roadways + concrete curbs
+	# 3. Paved Space Center roadways + concrete curbs (keeps -Z coastal ocean sunset horizon completely unobstructed!)
 	var roads := [
-		[Vector2(0.0, -34.0),     Vector2(0.0, -114.0),   5.4],
-		[Vector2(-115.0, -114.0), Vector2(126.0, -114.0), 5.4],
-		[Vector2(118.0, -114.0),  Vector2(118.0, -56.0),  5.4],
+		[Vector2(0.0,  34.0),     Vector2(0.0,  112.0),   5.4],
+		[Vector2(-106.0, 112.0),  Vector2(106.0, 112.0),  5.4],
+		[Vector2(118.0, -76.0),   Vector2(118.0, 32.0),   5.4],
 		[Vector2(36.0, -14.0),    Vector2(102.0, -14.0),  4.9],
 		[Vector2(24.0, 24.0),     Vector2(78.0, 64.0),    4.4],
 		[Vector2(-24.0, 24.0),    Vector2(-66.0, 66.0),   4.4],
@@ -62,16 +62,16 @@ static func is_paved_or_built(terra_dir: Vector3, planet_radius: float = PLANET_
 	var rects := [
 		[-132.0,  -54.0, 34.0, 34.0], # VAB Complex + Crawler-Transporter apron
 		[ 118.0,  -34.0, 28.0, 24.0], # Launch Control Center (LCC)
-		[ -82.0, -138.0, 23.0, 21.0], # Payload Hangar West
-		[ -26.0, -142.0, 23.0, 21.0], # Payload Hangar Center
-		[  30.0, -138.0, 23.0, 21.0], # Payload Hangar East
+		[ -76.0,  134.0, 23.0, 21.0], # Payload Hangar West (South Avenue — unobstructed ocean behind pad!)
+		[ -20.0,  136.0, 23.0, 21.0], # Payload Hangar Center
+		[  36.0,  134.0, 23.0, 21.0], # Payload Hangar East
 	]
 	for rc in rects:
 		if absf(p.x - rc[0]) < rc[2] + margin_m and absf(p.y - rc[1]) < rc[3] + margin_m:
 			return true
 	# Circular footprints: [center_x, center_z, radius]
 	var discs := [
-		[ 88.0, -92.0, 19.0], # ATC Radar Tower
+		[112.0, -82.0, 19.0], # ATC Radar Tower (far East flank)
 		[ 86.0,  72.0, 27.0], # Cryo Tank Farm
 		[-74.0,  76.0, 25.0], # Deep Space Tracking Station
 		[ 66.0, -14.0, 22.0], # Fire Station, Watch Bunker & Helipad
@@ -118,12 +118,13 @@ func _make() -> Node3D:
 	_spawn_complex(complexes_root, "base_vab_complex.glb",      Vector2(-132.0,  -54.0),   0.0, true)
 	# Iconic 4-Story Slanted-Glass NASA Launch Control Center (LCC) + Crew Quarters facing -X Launch Pad!
 	_spawn_complex(complexes_root, "base_launch_control.glb",   Vector2( 118.0,  -34.0),   0.0, true)
-	# 38m Sculpted Aerospace Range Control & ATC Radar Tower w/ Geodesic Radome!
-	_spawn_complex(complexes_root, "base_atc_radar_tower.glb",  Vector2(  88.0,  -92.0), -22.0, true)
-	# 3x Ribbed Arched Payload Integration & Booster Processing Hangars along Northern Avenue!
-	_spawn_complex(complexes_root, "base_payload_hangar.glb",   Vector2( -82.0, -138.0),   0.0, false)
-	_spawn_complex(complexes_root, "base_payload_hangar.glb",   Vector2( -26.0, -142.0),   0.0, false)
-	_spawn_complex(complexes_root, "base_payload_hangar.glb",   Vector2(  30.0, -138.0),   0.0, false)
+	# 38m Sculpted Aerospace Range Control & ATC Radar Tower w/ Geodesic Radome (far East flank)!
+	_spawn_complex(complexes_root, "base_atc_radar_tower.glb",  Vector2( 112.0,  -82.0), -22.0, true)
+	# 3x Ribbed Arched Payload Integration & Booster Processing Hangars along Southern Industrial Avenue
+	# (keeps the northern -Z coastal ocean horizon behind the Launch Pad completely clear & scenic!)
+	_spawn_complex(complexes_root, "base_payload_hangar.glb",   Vector2( -76.0,  134.0), 180.0, false)
+	_spawn_complex(complexes_root, "base_payload_hangar.glb",   Vector2( -20.0,  136.0), 180.0, false)
+	_spawn_complex(complexes_root, "base_payload_hangar.glb",   Vector2(  36.0,  134.0), 180.0, false)
 	# Industrial Cryogenic LOX/LH2 Propellant Storage Farm (3x 12m Hortonspheres + Silos + Flare)!
 	_spawn_complex(complexes_root, "base_cryo_tank_farm.glb",   Vector2(  86.0,   72.0), 145.0, false)
 	# Deep Space Network (DSN) 18m Parabolic Tracking Dish & Twin Geodesic Radomes!
@@ -430,9 +431,9 @@ func _apron_and_crawlerway() -> void:
 
 func _roads() -> void:
 	var lines := [
-		[Vector2(0.0, -34.0),    Vector2(0.0, -114.0),   9.0],   # North Spine to Payload Hangars
-		[Vector2(-115.0, -114.0), Vector2(126.0, -114.0), 9.0],   # Northern Hangar & ATC Avenue
-		[Vector2(118.0, -114.0), Vector2(118.0, -56.0),  9.0],   # Launch Control Center Drive
+		[Vector2(0.0,   34.0),   Vector2(0.0,  112.0),   9.0],   # South Spine to Payload Hangars (keeps -Z ocean view pure!)
+		[Vector2(-106.0, 112.0), Vector2(106.0, 112.0),  9.0],   # Southern Hangar Avenue
+		[Vector2(118.0, -76.0),  Vector2(118.0, 32.0),   9.0],   # Launch Control Center & ATC Drive
 		[Vector2(36.0, -14.0),   Vector2(102.0, -14.0),  8.0],   # Direct East Emergency / LCC Link past Helipad!
 		[Vector2(24.0, 24.0),    Vector2(78.0, 64.0),    7.0],   # South-East Cryo Tank Farm Service Road
 		[Vector2(-24.0, 24.0),   Vector2(-66.0, 66.0),   7.0],   # South-West Deep Space Tracking Station Road
