@@ -102,6 +102,7 @@ func build_from_blueprint(blueprint: Dictionary) -> void:
 		vessel_root.queue_free()
 	vessel_root = Node3D.new()
 	vessel_root.name = "VesselPartsRoot"
+	vessel_root.scale = Vector3.ONE * VESSEL_SCALE
 	add_child(vessel_root)
 
 	live_parts.clear()
@@ -368,11 +369,12 @@ func _recompute_mass_and_bounds(recenter_parts: bool = false) -> void:
 
 func get_lowest_local_y() -> float:
 	if has_landing_legs and gear_anim > 0.55:
-		return _bottom_y_with_legs
-	return _bottom_y_no_legs
+		return _bottom_y_with_legs * VESSEL_SCALE
+	return _bottom_y_no_legs * VESSEL_SCALE
 
 
-const LAUNCHPAD_DECK_Y: float = 3.24 # Elevated battered concrete launch table height in env_launchpad.glb
+const VESSEL_SCALE: float = 2.65 # True Saturn-V / Falcon-Heavy megascale matching the VAB Hangar's enormous rocket presence!
+const LAUNCHPAD_DECK_Y: float = 3.84 # Elevated battered concrete launch table height in env_launchpad.glb
 const LAUNCHPAD_APRON_Y: float = 0.06
 
 
@@ -517,6 +519,10 @@ func _detach_radial_boosters(rdec_uids: Array[int], debris_parent: Node3D, origi
 		droot.position = OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, origin_d))
 		droot.basis = ship_basis
 		debris_parent.add_child(droot)
+		# Child scale holder preserves exact VESSEL_SCALE even while _step_debris orthonormalizes droot.basis!
+		var dscale := Node3D.new()
+		dscale.scale = Vector3.ONE * VESSEL_SCALE
+		droot.add_child(dscale)
 
 		var mean_local := Vector3.ZERO
 		for sp in subtree:
@@ -527,7 +533,7 @@ func _detach_radial_boosters(rdec_uids: Array[int], debris_parent: Node3D, origi
 			mean_local += sp["local_pos"]
 			var pn: Node3D = sp["node"]
 			vessel_root.remove_child(pn)
-			droot.add_child(pn)
+			dscale.add_child(pn)
 		mean_local /= float(subtree.size())
 		var radial_out := Vector3(mean_local.x, -0.25, mean_local.z).normalized()
 		var push_world := (ship_basis * radial_out) * 5.2
@@ -551,6 +557,9 @@ func _detach_lower_stage(cut_y: float, debris_parent: Node3D, origin_d: PackedFl
 	debris_root.position = OrbitalMath.to_vec3(OrbitalMath.sub64(pos_d, origin_d))
 	debris_root.basis = ship_basis
 	debris_parent.add_child(debris_root)
+	var debris_scale := Node3D.new()
+	debris_scale.scale = Vector3.ONE * VESSEL_SCALE
+	debris_root.add_child(debris_scale)
 
 	var moved_any: bool = false
 	for p in live_parts:
@@ -563,7 +572,7 @@ func _detach_lower_stage(cut_y: float, debris_parent: Node3D, origin_d: PackedFl
 				p["exhaust_fx"].update_exhaust(0.0, 0.0)
 			var pnode: Node3D = p["node"]
 			vessel_root.remove_child(pnode)
-			debris_root.add_child(pnode)
+			debris_scale.add_child(pnode)
 			moved_any = true
 
 	if moved_any:

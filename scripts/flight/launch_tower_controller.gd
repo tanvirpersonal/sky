@@ -250,52 +250,53 @@ func _discover_and_fit_arms(vessel: RocketVessel) -> void:
 	_arms.clear()
 	_retracted = false
 
-	# Measure active rocket's exact pad-relative height above the elevated +3.24m concrete launch pedestal!
+	# Measure active megascale rocket's exact pad-relative height above the +3.84m concrete launch pedestal!
 	var deck_y: float = RocketVessel.LAUNCHPAD_DECK_Y
-	var rocket_top_y: float = deck_y + 15.0
-	var pod_y: float = deck_y + 13.5
+	var vscale: float = RocketVessel.VESSEL_SCALE
+	var rocket_top_y: float = deck_y + 22.0
+	var pod_y: float = deck_y + 20.0
 	var has_pod: bool = false
-	var lowest_y: float = vessel.get_lowest_local_y() if vessel != null else 0.0
+	var lowest_y: float = vessel.get_lowest_local_y() if vessel != null else 0.0 # Already scaled by VESSEL_SCALE!
 	var parts_arr: Array = vessel.live_parts if vessel != null else []
 	if not parts_arr.is_empty():
-		rocket_top_y = deck_y + 2.0
+		rocket_top_y = deck_y + 4.0
 		for p in parts_arr:
 			if p.get("decoupled", false):
 				continue
 			var def: Dictionary = p.get("def", {})
-			var py: float = float(p["local_pos"].y) - lowest_y + deck_y
-			var hh: float = float(def.get("height", 1.0)) * 0.5
+			var py: float = float(p["local_pos"].y) * vscale - lowest_y + deck_y
+			var hh: float = float(def.get("height", 1.0)) * 0.5 * vscale
 			rocket_top_y = maxf(rocket_top_y, py + hh)
 			if def.get("is_pod", false) and (not has_pod or py > pod_y):
 				pod_y = py
 				has_pod = true
 
-	# 1. Configure the 3 horizontal swing-back open-truss umbilical access bridges (hinged at X = +5.00m)
+	# 1. Configure the 3 horizontal swing-back open-truss umbilical access bridges (hinged at X = +6.85m)
 	var specs := [
-		{"name": "LP_Arm_CrewAccess", "stow_deg": -82.0, "speed": 1.35, "base_reach": 3.80, "is_crew": true},
-		{"name": "LP_Arm_CryoUpper",  "stow_deg":  82.0, "speed": 2.35, "base_reach": 3.75, "is_crew": false},
-		{"name": "LP_Arm_CryoCore",   "stow_deg": -82.0, "speed": 2.55, "base_reach": 3.65, "is_crew": false},
+		{"name": "LP_Arm_CrewAccess", "stow_deg": -82.0, "speed": 1.35, "base_reach": 5.05, "is_crew": true},
+		{"name": "LP_Arm_CryoUpper",  "stow_deg":  82.0, "speed": 2.35, "base_reach": 5.00, "is_crew": false},
+		{"name": "LP_Arm_CryoCore",   "stow_deg": -82.0, "speed": 2.55, "base_reach": 4.90, "is_crew": false},
 	]
 	for sp in specs:
 		var arm_node := _pad_root.find_child(sp["name"], true, false) as Node3D
 		if arm_node == null:
 			continue
 		if sp["is_crew"] and has_pod:
-			arm_node.position.y = clampf(pod_y, deck_y + 3.5, 22.0)
+			arm_node.position.y = clampf(pod_y, deck_y + 6.0, 22.4)
 
 		var arm_y: float = arm_node.position.y
-		var is_active: bool = (arm_y <= rocket_top_y - 0.35) or (sp["is_crew"] and has_pod and arm_y <= rocket_top_y + 0.8)
+		var is_active: bool = (arm_y <= rocket_top_y - 0.5) or (sp["is_crew"] and has_pod and arm_y <= rocket_top_y + 1.2)
 
-		# Measure rocket radial clearance at arm_y so bridge never clips wide fairings or side boosters
-		var hull_r: float = _sample_rocket_radius_at_y(parts_arr, lowest_y, deck_y, arm_y, 1.35)
+		# Measure scaled rocket radial clearance strictly within this bridge's vertical envelope (half-height 0.38m)
+		var hull_r: float = _sample_rocket_radius_at_y(parts_arr, lowest_y, deck_y, arm_y, 0.38)
 		var deploy_deg: float = 0.0
 		if is_active:
 			var hinge_x: float = absf(arm_node.position.x)
-			var target_gap: float = hull_r + (0.34 if sp["is_crew"] else 0.28)
-			var needed_reach: float = maxf(hinge_x - target_gap, 0.9)
+			var target_gap: float = hull_r + (0.42 if sp["is_crew"] else 0.34)
+			var needed_reach: float = maxf(hinge_x - target_gap, 1.0)
 			var reach_diff: float = float(sp["base_reach"]) - needed_reach
 			if reach_diff > 0.05:
-				var extra_deg: float = clampf(rad_to_deg(acos(clampf(needed_reach / float(sp["base_reach"]), 0.25, 1.0))) * 0.72, 0.0, 52.0)
+				var extra_deg: float = clampf(rad_to_deg(acos(clampf(needed_reach / float(sp["base_reach"]), 0.22, 1.0))) * 0.78, 0.0, 58.0)
 				deploy_deg = extra_deg * signf(float(sp["stow_deg"]))
 
 		var stow_rad: float = deg_to_rad(float(sp["stow_deg"]))
@@ -313,18 +314,18 @@ func _discover_and_fit_arms(vessel: RocketVessel) -> void:
 			"active": is_active,
 		})
 
-	# 2. Configure the 2 massive angled Hold-Down Strongback Clamps (tilt outward around Z on liftoff!)
+	# 2. Configure the 2 massive angled Hold-Down Strongback Clamps (hinged at X = +-8.05m, gripping giant side boosters!)
 	var clamp_specs := [
-		{"name": "LP_Arm_ClampLeft",  "stow_deg":  26.0, "speed": 2.4}, # tilts outward toward -X
-		{"name": "LP_Arm_ClampRight", "stow_deg": -26.0, "speed": 2.4}, # tilts outward toward +X
+		{"name": "LP_Arm_ClampLeft",  "stow_deg":  28.0, "speed": 2.4}, # tilts outward toward -X
+		{"name": "LP_Arm_ClampRight", "stow_deg": -28.0, "speed": 2.4}, # tilts outward toward +X
 	]
 	for cs in clamp_specs:
 		var cn := _pad_root.find_child(cs["name"], true, false) as Node3D
 		if cn == null:
 			continue
-		# Auto-clear wide boosters if rocket lower radius exceeds 2.2m
-		var low_r := _sample_rocket_radius_at_y(parts_arr, lowest_y, deck_y, deck_y + 4.5, 2.5)
-		var base_tilt_deg := clampf((low_r - 2.1) * 7.5, 0.0, 14.0) * signf(float(cs["stow_deg"]))
+		# Auto-clear extra-wide heavy cores if rocket lower radius exceeds 5.5m
+		var low_r := _sample_rocket_radius_at_y(parts_arr, lowest_y, deck_y, deck_y + 7.5, 3.8)
+		var base_tilt_deg := clampf((low_r - 5.45) * 6.5, 0.0, 16.0) * signf(float(cs["stow_deg"]))
 		var deploy_r := deg_to_rad(base_tilt_deg)
 		var stow_r := deg_to_rad(float(cs["stow_deg"]))
 		cn.rotation.z = deploy_r
@@ -342,16 +343,17 @@ func _discover_and_fit_arms(vessel: RocketVessel) -> void:
 
 
 func _sample_rocket_radius_at_y(parts_arr: Array, lowest_y: float, deck_y: float, target_y: float, band_half_h: float) -> float:
-	var max_r: float = 0.65
+	var vscale: float = RocketVessel.VESSEL_SCALE
+	var max_r: float = 0.65 * vscale
 	for p in parts_arr:
 		if p.get("decoupled", false):
 			continue
 		var def: Dictionary = p.get("def", {})
-		var lp: Vector3 = p["local_pos"]
+		var lp: Vector3 = p["local_pos"] * vscale
 		var py: float = lp.y - lowest_y + deck_y
-		var hh: float = float(def.get("height", 1.0)) * 0.5
+		var hh: float = float(def.get("height", 1.0)) * 0.5 * vscale
 		if py + hh >= target_y - band_half_h and py - hh <= target_y + band_half_h:
-			var pr: float = float(def.get("radius", 0.625))
+			var pr: float = float(def.get("radius", 0.625)) * vscale
 			var extent_t: float = maxf(absf(lp.x) + pr, sqrt(lp.x * lp.x + lp.z * lp.z) + pr * 0.65)
 			max_r = maxf(max_r, extent_t)
 	return max_r
@@ -391,15 +393,15 @@ func _setup_cryo_vents() -> void:
 		Color(0.90, 0.94, 1.00, 0.0),
 	])
 
-	# Cryo LOX wisps drifting gently off the +3.24m blast table hold-downs & upper umbilical bridge
+	# Cryo LOX wisps drifting gently off the +3.84m blast table hold-downs & upper umbilical bridge
 	var vent_positions: Array[Vector3] = [
-		Vector3( 2.8, 3.85,  0.0),
-		Vector3(-2.8, 3.85,  0.0),
+		Vector3( 4.6, 4.45,  0.0),
+		Vector3(-4.6, 4.45,  0.0),
 	]
 	for a in _arms:
 		if a["active"] and String(a["name"]) == "LP_Arm_CryoUpper":
 			var an: Node3D = a["node"]
-			vent_positions.append(Vector3(2.2, an.position.y + 0.2, 0.0))
+			vent_positions.append(Vector3(2.8, an.position.y + 0.2, 0.0))
 
 	for vp in vent_positions:
 		var cp := CPUParticles3D.new()
@@ -445,13 +447,12 @@ func _setup_dynamic_pad_lights() -> void:
 			g_img.set_pixel(gx, gy, Color(1.0, 0.98, 0.92, a))
 	var glow_tex := ImageTexture.create_from_image(g_img)
 
-	# 1. Twin Flanking Stadium Floodlight SpotLight3Ds (positioned slightly front-flanking so they crisply light
-	#    the front face of the rocket, battered concrete pedestal, 45-deg hazard chevrons & forecourt target box!)
-	# Blender hero floodlight heads: (-17.8, -3.2, 21.25) -> Godot (-17.3, 21.25, +3.4)
-	# and (+18.2, -0.5, 19.85) -> Godot (+17.7, 19.85, +0.7)
+	# 1. Twin Flanking Stadium Floodlight SpotLight3Ds matching the 2 hero masts:
+	# Blender heads: (-18.6, -2.6, 18.25) -> Godot (-18.1, 18.25, +2.8)
+	# and (+19.8, -0.8, 16.65) -> Godot (+19.3, 16.65, +1.0)
 	var flood_specs := [
-		{"pos": Vector3(-17.3, 21.2, 8.2), "head": Vector3(-17.3, 21.25, 3.4), "target": Vector3( 0.5, 6.2, 3.2), "energy": 14.5, "col": Color(0.98, 0.96, 0.92)},
-		{"pos": Vector3( 17.7, 19.8, 8.2), "head": Vector3( 17.7, 19.85, 0.7), "target": Vector3(-0.5, 6.2, 3.2), "energy": 13.5, "col": Color(0.96, 0.97, 1.00)},
+		{"pos": Vector3(-18.1, 18.4, 8.6), "head": Vector3(-18.1, 18.25, 2.8), "target": Vector3( 0.5, 9.5, 2.6), "energy": 14.5, "col": Color(0.98, 0.96, 0.92)},
+		{"pos": Vector3( 19.3, 16.8, 8.6), "head": Vector3( 19.3, 16.65, 1.0), "target": Vector3(-0.5, 9.5, 2.6), "energy": 13.5, "col": Color(0.96, 0.97, 1.00)},
 	]
 
 	for fs in flood_specs:
@@ -495,18 +496,18 @@ func _setup_dynamic_pad_lights() -> void:
 
 	# 2. Warm Glowing Under-Pad Blast Flame-Trench OmniLight3D (casts rich red-orange ember light onto rocket nozzles!)
 	if preset >= 1:
-		_blast_ember_light = _add_omni(Vector3(0.0, 1.55, 1.2), Color(1.0, 0.22, 0.03), 9.5, 14.5, 1.05)
+		_blast_ember_light = _add_omni(Vector3(0.0, 1.90, 1.4), Color(1.0, 0.22, 0.03), 10.5, 16.5, 1.05)
 
 	# 3. Warm Industrial Tungsten Gantry Work Lights, Blockhouse Doorway Strips & Forecourt Amber Glow (High/Ultra)
 	if preset >= 2:
-		_tower_omnis.append(_add_omni(Vector3( 6.2, 10.6, -0.3), Color(1.0, 0.82, 0.54), 4.2, 22.0, 1.15))
-		_tower_omnis.append(_add_omni(Vector3( 6.2, 18.4, -0.3), Color(1.0, 0.84, 0.58), 4.0, 22.0, 1.15))
+		_tower_omnis.append(_add_omni(Vector3( 8.2, 11.2, -0.3), Color(1.0, 0.82, 0.54), 4.4, 24.0, 1.15))
+		_tower_omnis.append(_add_omni(Vector3( 8.2, 19.0, -0.3), Color(1.0, 0.84, 0.58), 4.2, 24.0, 1.15))
 		# Warm ember uplight right inside the rocket hold-down ring so red-orange glow licks the lower engine bells!
-		_tower_omnis.append(_add_omni(Vector3( 0.0, 3.65,  0.0), Color(1.0, 0.25, 0.03), 4.6,  8.5, 1.20))
+		_tower_omnis.append(_add_omni(Vector3( 0.0, 4.35,  0.0), Color(1.0, 0.25, 0.03), 5.6, 10.5, 1.15))
 		# Crisp warm-white architectural doorway lights illuminating the Right Blast Blockhouse & Left Shelter fronts!
-		_tower_omnis.append(_add_omni(Vector3( 17.6, 4.1, 7.6), Color(1.0, 0.92, 0.78), 3.6, 14.5, 1.10))
-		_tower_omnis.append(_add_omni(Vector3(-18.7, 3.2, 9.2), Color(1.0, 0.90, 0.74), 2.6, 12.5, 1.15))
-		_apron_bounce_light = _add_omni(Vector3(0.0, 2.8, 11.2), Color(1.0, 0.62, 0.24), 3.2, 24.0, 1.10)
+		_tower_omnis.append(_add_omni(Vector3( 19.2, 3.8, 7.6), Color(1.0, 0.92, 0.78), 3.6, 14.5, 1.10))
+		_tower_omnis.append(_add_omni(Vector3(-19.7, 3.0, 9.2), Color(1.0, 0.90, 0.74), 2.6, 12.5, 1.15))
+		_apron_bounce_light = _add_omni(Vector3(0.0, 2.8, 11.6), Color(1.0, 0.62, 0.24), 3.4, 26.0, 1.10)
 
 
 func _add_omni(pos: Vector3, col: Color, energy: float, rng: float, atten: float = 1.25) -> OmniLight3D:

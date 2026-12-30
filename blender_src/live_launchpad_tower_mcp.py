@@ -26,7 +26,7 @@ BLEND_OUT = os.path.join(SCRIPT_DIR, "sky_launchpad_tower.blend")
 
 os.makedirs(os.path.dirname(OUT_GLB), exist_ok=True)
 
-DECK_Z = 3.20  # Elevated concrete launch table deck height (matches RocketVessel LAUNCHPAD_DECK_Y!)
+DECK_Z = 3.80  # Elevated concrete launch table deck height (matches RocketVessel LAUNCHPAD_DECK_Y!)
 
 
 def clear_scene():
@@ -305,34 +305,34 @@ def build_pad_apron(mats: dict, col: bpy.types.Collection):
         add_box_clean(bms["grating"], (x_t, -12.0, 0.13), (0.52, 11.2, 0.04))
 
     # Central dark painted Target / Positioning Box right in front of the launch pedestal (Reference centerpiece!)
-    box_y = -10.6
-    add_box_clean(bms["scorch"], (0.0, box_y, 0.135), (11.2, 5.8, 0.03))
+    box_y = -11.4
+    add_box_clean(bms["scorch"], (0.0, box_y, 0.135), (12.2, 5.8, 0.03))
     # Crisp Yellow Safety Frame Borders around the target box
-    add_box_clean(bms["yellow"], (0.0, box_y - 2.95, 0.145), (11.6, 0.24, 0.025))
-    add_box_clean(bms["yellow"], (0.0, box_y + 2.95, 0.145), (11.6, 0.24, 0.025))
-    add_box_clean(bms["yellow"], (-5.70, box_y, 0.145), (0.24, 6.0, 0.025))
-    add_box_clean(bms["yellow"], ( 5.70, box_y, 0.145), (0.24, 6.0, 0.025))
+    add_box_clean(bms["yellow"], (0.0, box_y - 2.95, 0.145), (12.6, 0.24, 0.025))
+    add_box_clean(bms["yellow"], (0.0, box_y + 2.95, 0.145), (12.6, 0.24, 0.025))
+    add_box_clean(bms["yellow"], (-6.20, box_y, 0.145), (0.24, 6.0, 0.025))
+    add_box_clean(bms["yellow"], ( 6.20, box_y, 0.145), (0.24, 6.0, 0.025))
     # Bold White Aerospace Pad Emblem inside target box (clean geometric H / Launchpad stencil!)
-    add_box_clean(bms["white"], (-1.8, box_y, 0.15), (0.52, 2.7, 0.02))
-    add_box_clean(bms["white"], ( 1.8, box_y, 0.15), (0.52, 2.7, 0.02))
-    add_box_clean(bms["white"], ( 0.0, box_y, 0.15), (3.6, 0.54, 0.02))
-    add_box_clean(bms["white"], ( 0.0, box_y, 0.15), (0.52, 3.8, 0.02))
+    add_box_clean(bms["white"], (-1.9, box_y, 0.15), (0.54, 2.7, 0.02))
+    add_box_clean(bms["white"], ( 1.9, box_y, 0.15), (0.54, 2.7, 0.02))
+    add_box_clean(bms["white"], ( 0.0, box_y, 0.15), (3.8, 0.56, 0.02))
+    add_box_clean(bms["white"], ( 0.0, box_y, 0.15), (0.54, 3.8, 0.02))
 
     # Heavy industrial concrete curbing & yellow safety guardrails along front-right & front-left deck edges
-    add_railing_run(bms["yellow"], (10.5, -14.8, 0.12), (22.8, -14.8, 0.12), 0.90)
-    add_railing_run(bms["yellow"], (-22.8, -14.8, 0.12), (-10.5, -14.8, 0.12), 0.90)
+    add_railing_run(bms["yellow"], (10.8, -15.4, 0.12), (23.6, -15.4, 0.12), 0.90)
+    add_railing_run(bms["yellow"], (-23.6, -15.4, 0.12), (-10.8, -15.4, 0.12), 0.90)
 
     # Low concrete blast wall & utility junction boxes on foreground corners (exact bottom-left/right framing!)
-    add_box_clean(bms["conc_wall"], (-18.8, -13.6, 0.95), (3.4, 2.2, 1.9), bevel_w=0.06)
-    add_box_clean(bms["dark"],      (-18.8, -14.72, 0.95), (1.8, 0.08, 1.25))
-    add_box_clean(bms["conc_wall"], ( 19.2, -14.2, 0.65), (3.8, 2.4, 1.3), bevel_w=0.06)
+    add_box_clean(bms["conc_wall"], (-19.6, -14.0, 0.95), (3.4, 2.2, 1.9), bevel_w=0.06)
+    add_box_clean(bms["dark"],      (-19.6, -15.12, 0.95), (1.8, 0.08, 1.25))
+    add_box_clean(bms["conc_wall"], ( 20.4, -14.4, 0.65), (3.8, 2.4, 1.3), bevel_w=0.06)
 
     # 14 Warm Glowing Amber Recessed Deck Perimeter Marker Bollards (iconic golden-hour apron sparkle!)
     amber_pts = [
-        (-13.2, -16.2), (-7.6, -16.2), (7.6, -16.2), (13.2, -16.2),
-        (-15.5, -11.0), (-15.5, -5.8), (15.5, -11.0), (15.5, -5.8),
-        (-10.2,  -7.8), ( 10.2, -7.8), (-12.5,  6.5), ( 12.5,  6.5),
-        (-21.5,  -2.0), ( 21.5, -2.0),
+        (-13.8, -16.8), (-7.8, -16.8), (7.8, -16.8), (13.8, -16.8),
+        (-16.2, -11.5), (-16.2, -6.0), (16.2, -11.5), (16.2, -6.0),
+        (-10.8,  -8.2), ( 10.8, -8.2), (-13.0,  6.8), ( 13.0,  6.8),
+        (-22.0,  -2.0), ( 22.0, -2.0),
     ]
     for ax, ay in amber_pts:
         add_box_clean(bms["dark"], (ax, ay, 0.34), (0.34, 0.34, 0.62), bevel_w=0.03)
@@ -353,49 +353,47 @@ def build_launch_pedestal(mats: dict, col: bpy.types.Collection):
     )}
 
     # Twin massive battered reinforced-concrete side piers flanking the central exhaust flame tunnel!
-    # Left pier (X = -8.6..-2.2) & Right pier (X = +2.2..+8.6), height 0 -> DECK_Z (3.20m)
-    add_trapezoid(bms["conc_wall"], (-5.5, 0.0), -0.4, DECK_Z - 0.16, (6.8, 12.4), (5.2, 9.6), bevel_w=0.08)
-    add_trapezoid(bms["conc_wall"], ( 5.5, 0.0), -0.4, DECK_Z - 0.16, (6.8, 12.4), (5.2, 9.6), bevel_w=0.08)
+    # Sized muscularly for 2.65x megascale Saturn/Falcon-Heavy rockets (17.6m wide top deck, 5.4m blast tunnel!)
+    add_trapezoid(bms["conc_wall"], (-6.0, 0.0), -0.4, DECK_Z - 0.18, (7.4, 13.0), (5.8, 10.2), bevel_w=0.08)
+    add_trapezoid(bms["conc_wall"], ( 6.0, 0.0), -0.4, DECK_Z - 0.18, (7.4, 13.0), (5.8, 10.2), bevel_w=0.08)
 
     # Heavy reinforced concrete bridge lintels spanning front & back above the flame tunnel
-    add_box_clean(bms["conc_wall"], (0.0, -3.7, DECK_Z - 0.55), (5.4, 2.2, 1.10), bevel_w=0.06)
-    add_box_clean(bms["conc_wall"], (0.0,  3.7, DECK_Z - 0.55), (5.4, 2.2, 1.10), bevel_w=0.06)
+    add_box_clean(bms["conc_wall"], (0.0, -3.9, DECK_Z - 0.62), (6.4, 2.3, 1.24), bevel_w=0.06)
+    add_box_clean(bms["conc_wall"], (0.0,  3.9, DECK_Z - 0.62), (6.4, 2.3, 1.24), bevel_w=0.06)
 
     # Heavy sloped outer buttress ribs (6 pairs on front & rear faces for brutalist monumental shadow catch!)
     for side_y in (-1.0, 1.0):
-        for rx in (-8.2, -5.5, -2.5, 2.5, 5.5, 8.2):
-            add_trapezoid(bms["concrete"], (rx, side_y * 5.65), 0.0, DECK_Z - 0.10, (0.95, 1.6), (0.72, 0.65), bevel_w=0.04)
+        for rx in (-9.0, -6.2, -2.8, 2.8, 6.2, 9.0):
+            add_trapezoid(bms["concrete"], (rx, side_y * 5.95), 0.0, DECK_Z - 0.12, (0.98, 1.65), (0.74, 0.68), bevel_w=0.04)
 
     # BOLD DIAGONAL YELLOW/BLACK HAZARD CHEVRON BAYS inset cleanly into the battered concrete front & rear faces!
-    # (Matches the exact signature twin yellow-black hazard panels flanking the blast tunnel in the reference!)
     tilt_rad = math.atan2(1.4, DECK_Z)
     for side_y in (-1.0, 1.0):
-        for cx in (-4.1, 4.1):
+        for cx in (-4.5, 4.5):
             add_box_clean(
                 bms["hazard"],
-                (cx, side_y * 5.56, DECK_Z * 0.46),
-                (2.72, 0.16, DECK_Z * 0.84),
+                (cx, side_y * 5.86, DECK_Z * 0.46),
+                (2.95, 0.16, DECK_Z * 0.84),
                 rot_euler=(side_y * tilt_rad, 0.0, 0.0),
                 bevel_w=0.025,
             )
             # Heavy steel recessed frame border around each chevron bay
             add_box_clean(
                 bms["dark"],
-                (cx, side_y * 5.45, DECK_Z * 0.46),
-                (2.94, 0.16, DECK_Z * 0.90),
+                (cx, side_y * 5.75, DECK_Z * 0.46),
+                (3.18, 0.16, DECK_Z * 0.90),
                 rot_euler=(side_y * tilt_rad, 0.0, 0.0),
             )
 
-    # Top reinforced blast table deck slab at Z = DECK_Z (with central circular exhaust aperture R = 2.15m!)
-    # 4 heavy deck slabs framing the central 4.3m x 4.3m exhaust opening cleanly
-    add_box_clean(bms["concrete"], (-5.2,  0.0, DECK_Z - 0.16), (6.4, 10.2, 0.32), bevel_w=0.05)
-    add_box_clean(bms["concrete"], ( 5.2,  0.0, DECK_Z - 0.16), (6.4, 10.2, 0.32), bevel_w=0.05)
-    add_box_clean(bms["concrete"], ( 0.0, -3.6, DECK_Z - 0.16), (4.6,  3.0, 0.32), bevel_w=0.05)
-    add_box_clean(bms["concrete"], ( 0.0,  3.6, DECK_Z - 0.16), (4.6,  3.0, 0.32), bevel_w=0.05)
+    # Top reinforced blast table deck slab at Z = DECK_Z (with generous 5.4m x 4.8m central exhaust aperture!)
+    add_box_clean(bms["concrete"], (-5.8,  0.0, DECK_Z - 0.18), (6.4, 10.6, 0.36), bevel_w=0.05)
+    add_box_clean(bms["concrete"], ( 5.8,  0.0, DECK_Z - 0.18), (6.4, 10.6, 0.36), bevel_w=0.05)
+    add_box_clean(bms["concrete"], ( 0.0, -3.85, DECK_Z - 0.18), (5.8,  2.9, 0.36), bevel_w=0.05)
+    add_box_clean(bms["concrete"], ( 0.0,  3.85, DECK_Z - 0.18), (5.8,  2.9, 0.36), bevel_w=0.05)
 
-    # Armored steel launch mount ring + blast grating collar right around rocket nozzle base at Z = DECK_Z
-    segs = 20
-    r_in, r_out = 1.95, 2.85
+    # Armored steel launch mount ring + blast grating collar right around rocket nozzle cluster at Z = DECK_Z
+    segs = 22
+    r_in, r_out = 2.65, 3.55
     for i in range(segs):
         a0 = i * (2.0 * math.pi / segs)
         a1 = (i + 1) * (2.0 * math.pi / segs)
@@ -410,37 +408,34 @@ def build_launch_pedestal(mats: dict, col: bpy.types.Collection):
         )
 
     # Recessed Central Refractory Blast Tunnel & Steel V-Deflector Wedge glowing warm orange under rocket nozzles!
-    add_box_clean(bms["scorch"], (0.0, 0.0, 0.12), (4.5, 11.8, 0.24))
-    # Angled dark steel exhaust diverter wedge right under the rocket engines
-    add_trapezoid(bms["dark"], (0.0, 0.0), 0.22, 1.85, (4.0, 6.2), (3.8, 0.35), bevel_w=0.05)
-    # Subtle glowing red-orange blast pit ember strips inside the recessed tunnel (warm under-engine glow!)
-    add_box_clean(bms["blast_ember"], (-1.65, 0.0, 1.95), (0.22, 3.6, 0.36))
-    add_box_clean(bms["blast_ember"], ( 1.65, 0.0, 1.95), (0.22, 3.6, 0.36))
-    add_box_clean(bms["blast_ember"], ( 0.0, 0.0, 1.75), (2.4, 0.35, 0.22))
+    add_box_clean(bms["scorch"], (0.0, 0.0, 0.12), (5.6, 12.6, 0.24))
+    add_trapezoid(bms["dark"], (0.0, 0.0), 0.22, 2.05, (5.0, 6.8), (4.6, 0.35), bevel_w=0.05)
+    add_box_clean(bms["blast_ember"], (-2.15, 0.0, 2.25), (0.24, 4.0, 0.42))
+    add_box_clean(bms["blast_ember"], ( 2.15, 0.0, 2.25), (0.24, 4.0, 0.42))
+    add_box_clean(bms["blast_ember"], ( 0.0, 0.0, 2.00), (3.2, 0.38, 0.24))
 
     # Steel maintenance catwalk platforms + continuous OSHA Yellow Perimeter Railings all around the Y = DECK_Z rim!
-    add_box_clean(bms["grating"], (0.0, -5.15, DECK_Z - 0.05), (16.4, 0.85, 0.10))
-    add_box_clean(bms["grating"], (0.0,  5.15, DECK_Z - 0.05), (16.4, 0.85, 0.10))
-    add_railing_run(bms["yellow"], (-8.2, -5.50, DECK_Z), ( 8.2, -5.50, DECK_Z), 0.92)
-    add_railing_run(bms["yellow"], (-8.2,  5.50, DECK_Z), ( 8.2,  5.50, DECK_Z), 0.92)
-    add_railing_run(bms["yellow"], (-8.2, -5.50, DECK_Z), (-8.2,  5.50, DECK_Z), 0.92)
-    add_railing_run(bms["yellow"], ( 8.2, -5.50, DECK_Z), ( 8.2,  5.50, DECK_Z), 0.92)
+    add_box_clean(bms["grating"], (0.0, -5.45, DECK_Z - 0.05), (17.8, 0.85, 0.10))
+    add_box_clean(bms["grating"], (0.0,  5.45, DECK_Z - 0.05), (17.8, 0.85, 0.10))
+    add_railing_run(bms["yellow"], (-8.9, -5.80, DECK_Z), ( 8.9, -5.80, DECK_Z), 0.92)
+    add_railing_run(bms["yellow"], (-8.9,  5.80, DECK_Z), ( 8.9,  5.80, DECK_Z), 0.92)
+    add_railing_run(bms["yellow"], (-8.9, -5.80, DECK_Z), (-8.9,  5.80, DECK_Z), 0.92)
+    add_railing_run(bms["yellow"], ( 8.9, -5.80, DECK_Z), ( 8.9,  5.80, DECK_Z), 0.92)
 
     # Diagonal access stairway climbing up front-left corner of the pedestal
-    for s in range(10):
-        t = s / 9.0
-        add_box_clean(bms["grating"], (-9.05, -4.6 + t * 3.8, 0.32 + t * (DECK_Z - 0.42)), (1.1, 0.36, 0.08))
-    add_strut(bms["yellow"], (-9.55, -4.7, 0.9), (-9.55, -0.7, DECK_Z + 0.9), 0.055)
+    for s in range(11):
+        t = s / 10.0
+        add_box_clean(bms["grating"], (-9.85, -4.8 + t * 4.0, 0.32 + t * (DECK_Z - 0.42)), (1.1, 0.36, 0.08))
+    add_strut(bms["yellow"], (-10.35, -4.9, 0.9), (-10.35, -0.7, DECK_Z + 0.9), 0.055)
 
-    # 4 Armored Base Hold-Down Clamp Piers & Water Deluge Ring Pipes around rocket skirt
-    for ang_deg in (45, 135, 225, 315):
-        a = math.radians(ang_deg)
-        px, py = math.cos(a) * 3.15, math.sin(a) * 3.15
-        add_box_clean(bms["steel"], (px, py, DECK_Z + 0.55), (0.85, 0.72, 1.10), rot_euler=(0, 0, a), bevel_w=0.04)
-        add_box_clean(bms["dark"],  (math.cos(a) * 2.55, math.sin(a) * 2.55, DECK_Z + 1.02), (0.75, 0.42, 0.34), rot_euler=(0, 0, a))
+    # 4 Armored Base Hold-Down Clamp Piers positioned cleanly outside triple-core megascale boosters!
+    for sx_p, sy_p in ((-4.2, -3.4), (4.2, -3.4), (-4.2, 3.4), (4.2, 3.4)):
+        ang_p = math.atan2(sy_p, sx_p)
+        add_box_clean(bms["steel"], (sx_p, sy_p, DECK_Z + 0.65), (0.95, 0.82, 1.30), rot_euler=(0, 0, ang_p), bevel_w=0.04)
+        add_box_clean(bms["dark"],  (sx_p * 0.88, sy_p * 0.88, DECK_Z + 1.18), (0.80, 0.46, 0.36), rot_euler=(0, 0, ang_p))
     # Pedestal top work LED bollards lighting the rocket skirt
-    for lx in (-6.2, 6.2):
-        add_box_clean(bms["work_led"], (lx, -4.6, DECK_Z + 0.45), (0.45, 0.14, 0.18))
+    for lx in (-6.8, 6.8):
+        add_box_clean(bms["work_led"], (lx, -4.9, DECK_Z + 0.45), (0.45, 0.14, 0.18))
 
     make_multi_mat_obj(
         "LP_PadPedestal", bms, mats, col,
@@ -452,40 +447,39 @@ def build_launch_pedestal(mats: dict, col: bpy.types.Collection):
 # 3. MASSIVE ANGLED STEEL HOLD-DOWN STRONGBACK CLAMPS (Articulated Left & Right!)
 # ---------------------------------------------------------------------------
 def build_strongback_clamps(mats: dict, col: bpy.types.Collection):
-    """Iconic heavy angled industrial lattice launch hold-down strongbacks leaning inward from the pedestal!"""
+    """Iconic heavy angled industrial lattice launch hold-down strongbacks leaning inward onto the giant side boosters!"""
     for side, name in ((-1.0, "LP_Arm_ClampLeft"), (1.0, "LP_Arm_ClampRight")):
         bms = {k: bmesh.new() for k in ("steel", "dark", "alu", "yellow")}
-        # Local origin sits right on the pedestal hinge pier at (side * 5.45, 0.0, DECK_Z)
-        # Reaches inward cleanly to side-booster shoulder height (Y = DECK_Z + 4.55 = 7.75m, |X| = 2.45m!)
-        tip_x = -side * 3.00
-        tip_z = 4.55
+        # Local origin sits on outer pedestal hinge pier at (side * 8.05, 0.0, DECK_Z)
+        # Reaches inward cleanly onto giant 2.65x side boosters (|X| = 5.60m, Y = DECK_Z + 7.80 = 11.60m!)
+        tip_x = -side * 2.45
+        tip_z = 7.80
         # Wide-flange twin structural A-frame legs (wider at base, tapering toward booster cradle!)
-        for dy_b, dy_t in ((-0.52, -0.30), (0.52, 0.30)):
-            add_strut(bms["steel"], (0.0, dy_b, 0.15), (tip_x, dy_t, tip_z), 0.36)
-            add_strut(bms["dark"],  (side * 0.38, dy_b * 0.85, 0.15), (tip_x + side * 0.28, dy_t * 0.85, tip_z - 0.12), 0.22)
+        for dy_b, dy_t in ((-0.65, -0.36), (0.65, 0.36)):
+            add_strut(bms["steel"], (0.0, dy_b, 0.18), (tip_x, dy_t, tip_z), 0.42)
+            add_strut(bms["dark"],  (side * 0.48, dy_b * 0.85, 0.18), (tip_x + side * 0.34, dy_t * 0.85, tip_z - 0.15), 0.26)
         # Heavy cross-plate gussets & truss web diagonals connecting front & back chords
-        for k in range(5):
-            t0 = k / 5.0
-            t1 = (k + 1) / 5.0
-            y0 = 0.52 + (0.30 - 0.52) * t0
-            y1 = 0.52 + (0.30 - 0.52) * t1
-            p_a0 = Vector((tip_x * t0, -y0, 0.15 + tip_z * t0))
-            p_b0 = Vector((tip_x * t0,  y0, 0.15 + tip_z * t0))
-            p_b1 = Vector((tip_x * t1,  y1, 0.15 + tip_z * t1))
-            add_strut(bms["dark"], p_a0, p_b0, 0.15)
-            add_strut(bms["dark"], p_a0, p_b1, 0.11)
-            # Side depth strut connecting main beam to rear chord
-            add_strut(bms["steel"], p_a0, p_a0 + Vector((side * 0.34, 0.0, -0.08)), 0.14)
-            add_strut(bms["steel"], p_b0, p_b0 + Vector((side * 0.34, 0.0, -0.08)), 0.14)
+        for k in range(6):
+            t0 = k / 6.0
+            t1 = (k + 1) / 6.0
+            y0 = 0.65 + (0.36 - 0.65) * t0
+            y1 = 0.65 + (0.36 - 0.65) * t1
+            p_a0 = Vector((tip_x * t0, -y0, 0.18 + tip_z * t0))
+            p_b0 = Vector((tip_x * t0,  y0, 0.18 + tip_z * t0))
+            p_b1 = Vector((tip_x * t1,  y1, 0.18 + tip_z * t1))
+            add_strut(bms["dark"], p_a0, p_b0, 0.18)
+            add_strut(bms["dark"], p_a0, p_b1, 0.13)
+            add_strut(bms["steel"], p_a0, p_a0 + Vector((side * 0.42, 0.0, -0.10)), 0.16)
+            add_strut(bms["steel"], p_b0, p_b0 + Vector((side * 0.42, 0.0, -0.10)), 0.16)
         # Heavy forged hydraulic actuator cylinders & base trunnion housing
-        add_box_clean(bms["dark"], (0.0, 0.0, 0.38), (1.35, 1.45, 0.88), bevel_w=0.05)
-        for dy_h in (-0.28, 0.28):
-            add_cylinder(bms["alu"], (-side * 0.85, dy_h, 0.35), (tip_x * 0.56, dy_h * 0.8, tip_z * 0.48), 0.12, 0.10, segs=10)
-        # Sleek tapered upper clamp jaw & yellow cushioning bumper gripping rocket cleanly (no blocky cube!)
-        add_box_clean(bms["dark"],   (tip_x - side * 0.06, 0.0, tip_z - 0.08), (0.48, 0.82, 0.52), bevel_w=0.04)
-        add_box_clean(bms["yellow"], (tip_x - side * 0.26, 0.0, tip_z - 0.08), (0.12, 0.72, 0.40))
+        add_box_clean(bms["dark"], (0.0, 0.0, 0.45), (1.55, 1.65, 1.05), bevel_w=0.05)
+        for dy_h in (-0.34, 0.34):
+            add_cylinder(bms["alu"], (-side * 0.95, dy_h, 0.42), (tip_x * 0.56, dy_h * 0.8, tip_z * 0.48), 0.15, 0.12, segs=10)
+        # Sleek tapered upper clamp jaw & yellow cushioning bumper gripping rocket cleanly!
+        add_box_clean(bms["dark"],   (tip_x - side * 0.06, 0.0, tip_z - 0.10), (0.58, 0.96, 0.64), bevel_w=0.04)
+        add_box_clean(bms["yellow"], (tip_x - side * 0.30, 0.0, tip_z - 0.10), (0.14, 0.84, 0.48))
 
-        make_multi_mat_obj(name, bms, mats, col, location=(side * 5.45, 0.0, DECK_Z))
+        make_multi_mat_obj(name, bms, mats, col, location=(side * 8.05, 0.0, DECK_Z))
 
 
 # ---------------------------------------------------------------------------
@@ -496,14 +490,14 @@ def build_umbilical_tower(mats: dict, col: bpy.types.Collection):
         "steel", "dark", "conc_wall", "concrete", "grating", "yellow", "alu", "white", "glass", "work_led", "red_beacon"
     )}
 
-    tx = 7.0    # Tower lattice center X (tight sculptural composition beside rocket!)
+    tx = 9.0    # Tower lattice center X (clears 11.1m-wide megascale triple-booster rockets cleanly!)
     ty = 0.6    # Slightly behind rocket centerline (Blender +Y = Godot -Z)
-    hw = 2.00   # Lattice half-width X (total 4.0m)
-    hd = 2.00   # Lattice half-depth Y (total 4.0m)
+    hw = 2.15   # Lattice half-width X (total 4.3m; rocket-facing hinge edge at X = +6.85m!)
+    hd = 2.10   # Lattice half-depth Y (total 4.2m)
     z0 = 0.0
     levels = 10
-    lvl_h = 2.35
-    z_top = levels * lvl_h  # 23.5m steel gantry top + 8.0m spire = 31.5m!
+    lvl_h = 2.30
+    z_top = levels * lvl_h  # 23.0m steel gantry roof -> giant 27.3m rocket TOWERS ABOVE gantry just like reference!
 
     # Heavy cast-concrete tower foundation block tying seamlessly into the launch pedestal
     add_box_clean(bms["conc_wall"], (tx + 0.6, ty, 1.6), (6.4, 5.4, 3.6), bevel_w=0.08)
@@ -559,10 +553,10 @@ def build_umbilical_tower(mats: dict, col: bpy.types.Collection):
     # Rooftop Machinery Penthouse, Lightning Arrester Spire (Z = 24.0 -> 32.5m) & Pulsing Red FAA Beacon!
     add_box_clean(bms["dark"], (tx + 0.4, ty, z_top + 1.05), (4.6, 3.8, 1.9), bevel_w=0.06)
     add_railing_run(bms["yellow"], (tx - hw, ty - hd, z_top + 0.08), (tx + hw, ty - hd, z_top + 0.08), 0.90)
-    # Tapered lightning mast rising cleanly above the gantry (matches towering spire in reference!)
-    add_cylinder(bms["steel"], (tx - 0.4, ty, z_top + 1.8), (tx - 0.4, ty, z_top + 5.8), 0.24, 0.12, segs=12)
-    add_cylinder(bms["white"], (tx - 0.4, ty, z_top + 5.8), (tx - 0.4, ty, z_top + 8.6), 0.10, 0.04, segs=10)
-    add_sphere(bms["red_beacon"], (tx - 0.4, ty, z_top + 8.75), 0.24, segs=14, rings=10)
+    # Tapered lightning mast rising cleanly above the gantry (just taller than rocket tip, exact reference silhouette!)
+    add_cylinder(bms["steel"], (tx - 0.4, ty, z_top + 1.8), (tx - 0.4, ty, z_top + 4.8), 0.24, 0.12, segs=12)
+    add_cylinder(bms["white"], (tx - 0.4, ty, z_top + 4.8), (tx - 0.4, ty, z_top + 7.2), 0.10, 0.04, segs=10)
+    add_sphere(bms["red_beacon"], (tx - 0.4, ty, z_top + 7.35), 0.24, segs=14, rings=10)
     # Secondary roof red warning strobe on concrete core corner
     add_sphere(bms["red_beacon"], (core_x + 0.8, ty - 1.4, z_top + 0.65), 0.16, segs=12, rings=8)
 
@@ -581,13 +575,13 @@ def build_umbilical_arms(mats: dict, col: bpy.types.Collection):
     Arm geometry extends along -X toward rocket centerline (X = 0.0).
     LaunchTowerController slides CrewAccess vertically to pod height & swings all arms +-82 deg on liftoff!
     """
-    hinge_x = 5.00
+    hinge_x = 6.85
     arm_specs = [
         # (name, z_height, reach_len, width_y, is_crew)
-        # All 3 bridges align naturally with standard multi-stage rockets so all 3 visibly span on the pad!
-        ("LP_Arm_CrewAccess", 14.8, 3.80, 1.32, True),
-        ("LP_Arm_CryoUpper",  11.6, 3.75, 1.12, False),
-        ("LP_Arm_CryoCore",    8.4, 3.65, 1.02, False),
+        # All 3 bridges span dramatically from X=+6.85m straight onto the towering 27m megascale rocket!
+        ("LP_Arm_CrewAccess", 22.0, 5.05, 1.38, True),
+        ("LP_Arm_CryoUpper",  17.8, 5.00, 1.18, False),
+        ("LP_Arm_CryoCore",   13.6, 4.90, 1.08, False),
     ]
     for name, z_h, reach, wy, is_crew in arm_specs:
         bms = {k: bmesh.new() for k in ("steel", "dark", "grating", "yellow", "alu", "rubber", "work_led")}
@@ -629,81 +623,77 @@ def build_support_facilities(mats: dict, col: bpy.types.Collection):
         "conc_wall", "concrete", "steel", "dark", "white", "alu", "yellow", "grating", "amber_light", "work_led"
     )}
 
-    # --- A. RIGHT ARMORED BLAST BLOCKHOUSE (X = +17.6, Y = -2.4 -> Godot Z = +2.4) ---
-    bx, by = 17.6, -2.4
-    add_box_clean(bms["conc_wall"], (bx, by, 2.75), (8.2, 8.4, 5.7), bevel_w=0.10)
+    # --- A. RIGHT ARMORED BLAST BLOCKHOUSE (X = +19.2, Y = -2.6 -> Godot Z = +2.6) ---
+    bx, by = 19.2, -2.6
+    add_box_clean(bms["conc_wall"], (bx, by, 2.55), (8.2, 8.2, 5.3), bevel_w=0.10)
     # Concrete roof parapet coping & architectural facade pilasters
-    add_box_clean(bms["concrete"],  (bx, by, 5.70), (8.5, 8.7, 0.35), bevel_w=0.05)
+    add_box_clean(bms["concrete"],  (bx, by, 5.30), (8.5, 8.5, 0.34), bevel_w=0.05)
     for px in (-3.8, -2.5, 2.5, 3.8):
-        add_box_clean(bms["concrete"], (bx + px, by - 4.22, 2.8), (0.48, 0.24, 5.5))
+        add_box_clean(bms["concrete"], (bx + px, by - 4.12, 2.6), (0.48, 0.24, 5.1))
     # Recessed dark corrugated steel roll-up blast door facing front (-Y -> Godot +Z!)
-    add_box_clean(bms["dark"], (bx, by - 4.16, 2.25), (4.7, 0.28, 4.3))
-    for slat in range(9):
-        add_box_clean(bms["steel"], (bx, by - 4.28, 0.45 + slat * 0.44), (4.5, 0.08, 0.14))
+    add_box_clean(bms["dark"], (bx, by - 4.06, 2.05), (4.7, 0.28, 3.9))
+    for slat in range(8):
+        add_box_clean(bms["steel"], (bx, by - 4.18, 0.42 + slat * 0.45), (4.5, 0.08, 0.14))
     # Concrete overhang lintel + iconic twin bright white doorway strip lamps right above the blast door!
-    add_box_clean(bms["dark"], (bx, by - 4.36, 4.55), (5.2, 0.42, 0.28))
-    add_box_clean(bms["work_led"], (bx - 1.35, by - 4.44, 4.42), (1.35, 0.16, 0.12))
-    add_box_clean(bms["work_led"], (bx + 1.35, by - 4.44, 4.42), (1.35, 0.16, 0.12))
-    add_box_clean(bms["amber_light"], (bx - 2.95, by - 4.36, 4.55), (0.28, 0.18, 0.22))
-    add_box_clean(bms["amber_light"], (bx + 2.95, by - 4.36, 4.55), (0.28, 0.18, 0.22))
+    add_box_clean(bms["dark"], (bx, by - 4.26, 4.15), (5.2, 0.42, 0.28))
+    add_box_clean(bms["work_led"], (bx - 1.35, by - 4.34, 4.02), (1.35, 0.16, 0.12))
+    add_box_clean(bms["work_led"], (bx + 1.35, by - 4.34, 4.02), (1.35, 0.16, 0.12))
+    add_box_clean(bms["amber_light"], (bx - 2.95, by - 4.26, 4.15), (0.28, 0.18, 0.22))
+    add_box_clean(bms["amber_light"], (bx + 2.95, by - 4.26, 4.15), (0.28, 0.18, 0.22))
     # Rooftop HVAC condenser & safety rails
-    add_box_clean(bms["steel"], (bx + 1.2, by + 0.8, 6.4), (2.6, 2.2, 1.1), bevel_w=0.04)
-    add_railing_run(bms["yellow"], (bx - 4.0, by - 4.0, 5.88), (bx + 4.0, by - 4.0, 5.88), 0.85)
+    add_box_clean(bms["steel"], (bx + 1.2, by + 0.8, 5.95), (2.6, 2.2, 1.0), bevel_w=0.04)
+    add_railing_run(bms["yellow"], (bx - 4.0, by - 3.9, 5.48), (bx + 4.0, by - 3.9, 5.48), 0.82)
 
     # MASSIVE HORIZONTAL FLANGED CRYO EXHAUST / FEED DUCT connecting Right Blockhouse -> Launch Pedestal!
-    add_cylinder(bms["steel"], (7.8, -2.6, 1.45), (13.8, -2.6, 1.45), 0.72, 0.72, segs=18)
-    for fx in (9.0, 10.6, 12.2, 13.4):
-        add_cylinder(bms["dark"], (fx - 0.10, -2.6, 1.45), (fx + 0.10, -2.6, 1.45), 0.86, 0.86, segs=18)
+    add_cylinder(bms["steel"], (8.8, -2.8, 1.45), (15.4, -2.8, 1.45), 0.72, 0.72, segs=18)
+    for fx in (10.0, 11.6, 13.2, 14.6):
+        add_cylinder(bms["dark"], (fx - 0.10, -2.8, 1.45), (fx + 0.10, -2.8, 1.45), 0.86, 0.86, segs=18)
         # Concrete pipe saddle cradles
-        add_box_clean(bms["conc_wall"], (fx, -2.6, 0.45), (0.55, 1.55, 0.90))
+        add_box_clean(bms["conc_wall"], (fx, -2.8, 0.45), (0.55, 1.55, 0.90))
     # Secondary parallel brushed-aluminum LOX feed line above main duct
-    add_cylinder(bms["alu"], (7.8, -1.5, 2.15), (13.8, -1.5, 2.15), 0.26, 0.26, segs=12)
+    add_cylinder(bms["alu"], (8.8, -1.6, 2.15), (15.4, -1.6, 2.15), 0.26, 0.26, segs=12)
 
-    # --- B. LEFT ELEVATED SPHERICAL WHITE LOX HORTONSPHERE ON 6 COLUMNS (X = -15.2, Y = +2.4 -> Godot Z = -2.4) ---
-    sx, sy, sz_c = -15.2, 2.4, 7.2
-    sr = 2.95
+    # --- B. LEFT ELEVATED SPHERICAL WHITE LOX HORTONSPHERE ON 6 COLUMNS (X = -15.6, Y = +2.4 -> Godot Z = -2.4) ---
+    sx, sy, sz_c = -15.6, 2.4, 6.4
+    sr = 2.65
     add_sphere(bms["white"], (sx, sy, sz_c), sr, segs=28, rings=18)
     # Equator welded structural ring band & polar cap flange
-    add_cylinder(bms["alu"], (sx, sy, sz_c - 0.16), (sx, sy, sz_c + 0.16), sr + 0.08, sr + 0.08, segs=28)
-    add_cylinder(bms["steel"], (sx, sy, sz_c + sr - 0.15), (sx, sy, sz_c + sr + 0.50), 0.70, 0.60, segs=14)
-    # 6 Tapered Reinforced-Concrete Support Columns + horizontal tie-beams (exact reference silhouette!)
-    col_r = 2.48
+    add_cylinder(bms["alu"], (sx, sy, sz_c - 0.15), (sx, sy, sz_c + 0.15), sr + 0.08, sr + 0.08, segs=28)
+    add_cylinder(bms["steel"], (sx, sy, sz_c + sr - 0.15), (sx, sy, sz_c + sr + 0.45), 0.64, 0.56, segs=14)
+    # 6 Tapered Reinforced-Concrete Support Columns + horizontal tie-beams (human-scale vs towering 27m rocket!)
+    col_r = 2.24
     for i in range(6):
         a = i * (2.0 * math.pi / 6.0) + math.pi / 6.0
         cx = sx + math.cos(a) * col_r
         cy = sy + math.sin(a) * col_r
-        add_cylinder(bms["conc_wall"], (cx, cy, -0.3), (cx, cy, sz_c - 0.45), 0.32, 0.25, segs=12)
-        # Concrete collar footing pad
-        add_box_clean(bms["concrete"], (cx, cy, 0.22), (0.90, 0.90, 0.48), bevel_w=0.04)
-        # Horizontal tie-beam to next column at mid-height
+        add_cylinder(bms["conc_wall"], (cx, cy, -0.3), (cx, cy, sz_c - 0.40), 0.30, 0.23, segs=12)
+        add_box_clean(bms["concrete"], (cx, cy, 0.22), (0.85, 0.85, 0.46), bevel_w=0.04)
         a2 = (i + 1) * (2.0 * math.pi / 6.0) + math.pi / 6.0
         nx = sx + math.cos(a2) * col_r
         ny = sy + math.sin(a2) * col_r
-        add_strut(bms["steel"], (cx, cy, 3.0), (nx, ny, 3.0), 0.16)
-        add_strut(bms["steel"], (cx, cy, 5.1), (nx, ny, 5.1), 0.14)
+        add_strut(bms["steel"], (cx, cy, 2.7), (nx, ny, 2.7), 0.15)
+        add_strut(bms["steel"], (cx, cy, 4.6), (nx, ny, 4.6), 0.13)
     # Central insulated LOX downcomer pipe + transfer header
-    add_cylinder(bms["alu"], (sx, sy, 0.2), (sx, sy, sz_c - sr + 0.2), 0.34, 0.34, segs=12)
-    add_cylinder(bms["alu"], (sx, sy, 0.85), (-11.2, 1.5, 0.85), 0.22, 0.22, segs=10)
+    add_cylinder(bms["alu"], (sx, sy, 0.2), (sx, sy, sz_c - sr + 0.2), 0.32, 0.32, segs=12)
+    add_cylinder(bms["alu"], (sx, sy, 0.85), (-12.0, 1.5, 0.85), 0.22, 0.22, segs=10)
 
-    # --- C. LEFT TWIN VERTICAL STAINLESS CRYO RUN-TANKS (X = -11.4 & -9.5, Y = +1.5) ---
-    for tx_k in (-11.4, -9.5):
-        add_cylinder(bms["white"], (tx_k, 1.5, 0.35), (tx_k, 1.5, 4.25), 0.86, 0.86, segs=18)
-        add_sphere(bms["alu"], (tx_k, 1.5, 4.25), 0.86, segs=18, rings=10)
-        # Bolted steel band ribs & concrete foundation plinth
-        add_box_clean(bms["conc_wall"], (tx_k, 1.5, 0.22), (1.95, 1.95, 0.45), bevel_w=0.04)
-        for rz in (1.3, 2.7, 3.9):
-            add_cylinder(bms["steel"], (tx_k, 1.5, rz - 0.06), (tx_k, 1.5, rz + 0.06), 0.91, 0.91, segs=18)
-    # Cryo transfer manifold bridging run-tanks directly into the left pedestal buttress
-    add_cylinder(bms["alu"], (-9.5, 1.5, 1.45), (-7.4, 1.5, 1.45), 0.22, 0.22, segs=12)
-    add_cylinder(bms["alu"], (-9.5, 0.5, 2.10), (-7.4, 0.5, 2.10), 0.18, 0.18, segs=12)
+    # --- C. LEFT TWIN VERTICAL STAINLESS CRYO RUN-TANKS (X = -12.1 & -10.3, Y = +1.5) ---
+    for tx_k in (-12.1, -10.3):
+        add_cylinder(bms["white"], (tx_k, 1.5, 0.35), (tx_k, 1.5, 3.85), 0.82, 0.82, segs=18)
+        add_sphere(bms["alu"], (tx_k, 1.5, 3.85), 0.82, segs=18, rings=10)
+        add_box_clean(bms["conc_wall"], (tx_k, 1.5, 0.22), (1.85, 1.85, 0.44), bevel_w=0.04)
+        for rz in (1.2, 2.5, 3.6):
+            add_cylinder(bms["steel"], (tx_k, 1.5, rz - 0.06), (tx_k, 1.5, rz + 0.06), 0.87, 0.87, segs=18)
+    add_cylinder(bms["alu"], (-10.3, 1.5, 1.45), (-8.4, 1.5, 1.45), 0.22, 0.22, segs=12)
+    add_cylinder(bms["alu"], (-10.3, 0.5, 2.10), (-8.4, 0.5, 2.10), 0.18, 0.18, segs=12)
 
-    # --- D. LEFT GROUND POWER CONCRETE SHELTER (X = -19.2, Y = -5.6 -> Godot Z = +5.6) ---
-    px, py = -19.2, -5.6
-    add_box_clean(bms["conc_wall"], (px, py, 2.05), (6.2, 5.2, 4.2), bevel_w=0.08)
-    add_box_clean(bms["concrete"],  (px, py, 4.22), (6.5, 5.5, 0.28), bevel_w=0.04)
-    add_box_clean(bms["dark"],      (px + 0.5, py - 2.62, 1.5), (1.8, 0.14, 2.7))
-    add_box_clean(bms["steel"],     (px - 1.5, py - 2.62, 2.2), (1.6, 0.18, 1.25))
-    add_box_clean(bms["work_led"],  (px + 0.5, py - 2.68, 3.15), (0.95, 0.14, 0.14))
+    # --- D. LEFT GROUND POWER CONCRETE SHELTER (X = -20.2, Y = -5.8 -> Godot Z = +5.8) ---
+    px, py = -20.2, -5.8
+    add_box_clean(bms["conc_wall"], (px, py, 1.90), (6.0, 5.0, 3.9), bevel_w=0.08)
+    add_box_clean(bms["concrete"],  (px, py, 3.92), (6.3, 5.3, 0.26), bevel_w=0.04)
+    add_box_clean(bms["dark"],      (px + 0.5, py - 2.52, 1.4), (1.7, 0.14, 2.5))
+    add_box_clean(bms["steel"],     (px - 1.5, py - 2.52, 2.1), (1.5, 0.18, 1.2))
+    add_box_clean(bms["work_led"],  (px + 0.5, py - 2.58, 2.95), (0.95, 0.14, 0.14))
 
     make_multi_mat_obj(
         "LP_SupportFacilities", bms, mats, col,
@@ -717,13 +707,11 @@ def build_support_facilities(mats: dict, col: bpy.types.Collection):
 def build_floodlight_masts(mats: dict, col: bpy.types.Collection):
     bms = {k: bmesh.new() for k in ("conc_wall", "steel", "dark", "white", "flood_led", "red_beacon", "yellow")}
 
-    # Two hero flanking stadium floodlight masts framed symmetrically inside the 16:9 launch camera + rear masts!
+    # Two iconic clean flanking stadium floodlight masts (shorter than the towering 27m megascale rocket — pure reference silhouette!)
     mast_specs = [
         # (x, y, lattice_h, spire_h, is_hero_flood)
-        (-17.8, -3.2, 20.6, 5.2, True),   # Left hero stadium floodlight tower (just behind left power shelter!)
-        ( 18.2, -0.5, 19.2, 4.8, True),   # Right hero stadium floodlight tower (rising cleanly behind right blockhouse!)
-        (-18.5, 16.5, 22.0, 5.2, False),  # Rear-left lightning/flood mast
-        ( 18.5, 16.5, 22.0, 5.2, False),  # Rear-right lightning/flood mast
+        (-18.6, -2.6, 17.6, 4.4, True),   # Left hero stadium floodlight tower (just behind left power shelter!)
+        ( 19.8, -0.8, 16.0, 4.0, True),   # Right hero stadium floodlight tower (rising cleanly behind right blockhouse!)
     ]
 
     for mx, my, lh, sh, is_hero in mast_specs:

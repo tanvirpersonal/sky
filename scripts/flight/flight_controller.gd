@@ -36,14 +36,14 @@ var sky_mat: ShaderMaterial
 var space_panorama_tex: Texture2D
 var world_env: WorldEnvironment
 
-# Flight Camera (Heroic Golden-Hour Orbital Pad framing: full rocket + tower + flanking floodlight masts + coastal sunset!)
+# Flight Camera (Heroic low-angle Saturn-V megascale pad framing: colossal 27m rocket + full forecourt target box!)
 var flight_camera: Camera3D
 var cam_yaw: float = 3.10
-var cam_pitch: float = 0.055
-var cam_dist: float = 35.5
+var cam_pitch: float = 0.135
+var cam_dist: float = 37.5
 var _pad_lighting_mode: int = 0 # 0=Golden-Hour Sunset, 1=Bright Morning, 2=Twilight Night Launch
 var _pad_light_boost: float = 1.0
-var _pad_look_lift: float = 4.5
+var _pad_look_lift: float = 1.6
 var _sky_cache_sun: Vector3 = Vector3.ZERO
 var _sky_cache_up: Vector3 = Vector3.ZERO
 var _sky_cache_zen: Color = Color.BLACK
@@ -774,12 +774,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			if map_mode:
 				map_view.cam_dist = clampf(map_view.cam_dist * 0.85, 8.0, 4.0e6)
 			else:
-				cam_dist = clampf(cam_dist * 0.88, 5.5, 180.0)
+				cam_dist = clampf(cam_dist * 0.88, 12.0, 280.0)
 		elif event.button_index == MOUSE_BUTTON_WHEEL_DOWN and event.pressed:
 			if map_mode:
 				map_view.cam_dist = clampf(map_view.cam_dist * 1.18, 8.0, 4.0e6)
 			else:
-				cam_dist = clampf(cam_dist * 1.14, 5.5, 180.0)
+				cam_dist = clampf(cam_dist * 1.14, 12.0, 280.0)
 
 	elif event is InputEventMouseMotion and _cam_orbiting:
 		if map_mode:
@@ -1101,7 +1101,7 @@ func _sync_world_transforms(force_patch: bool) -> void:
 		var cam_dir := (horiz_dir * cos(cam_pitch) - cam_up * sin(cam_pitch)).normalized()
 		# On the Terra Launchpad, lift look target slightly so the entire rocket, umbilical tower spire & flanking floodlight masts frame heroically!
 		var on_pad_framing := (vessel.state == RocketVessel.VesselState.LANDED and dominant_body.id == "terra" and vessel.current_altitude_agl < 25.0)
-		var goal_lift: float = 4.5 if on_pad_framing else 0.0
+		var goal_lift: float = 1.6 if on_pad_framing else 0.0
 		_pad_look_lift = goal_lift if force_patch else lerpf(_pad_look_lift, goal_lift, 0.08)
 		var look_target := vessel.position + cam_up * _pad_look_lift
 		var desired_cam := look_target + cam_dir * cam_dist
@@ -1371,7 +1371,7 @@ func _plant_flag() -> void:
 	# Offset slightly beside the rocket on the planetary surface
 	var up := vessel.landed_local_dir.normalized()
 	var side := vessel.ship_basis.x.normalized()
-	var flag_dir := (up + side * (2.6 / maxf(b.radius, 500.0))).normalized()
+	var flag_dir := (up + side * (7.2 / maxf(b.radius, 500.0))).normalized()
 
 	var holder := Node3D.new()
 	holder.name = "PlantedFlag_" + b.id
