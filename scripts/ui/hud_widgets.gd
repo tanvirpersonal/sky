@@ -75,8 +75,9 @@ class Glyph extends Button:
 	var on := false
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(36, 36)
+		custom_minimum_size = Vector2(32, 32)
 		focus_mode = Control.FOCUS_NONE
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		for s in ["normal", "hover", "pressed", "focus", "disabled"]:
 			add_theme_stylebox_override(s, StyleBoxEmpty.new())
 		mouse_entered.connect(queue_redraw)
@@ -90,35 +91,192 @@ class Glyph extends Button:
 	func _draw() -> void:
 		var c := size * 0.5
 		var r := minf(size.x, size.y) * 0.5 - 1.0
+		var sc := minf(size.x, size.y) / 36.0
 		var ink := tint if on else DIM
-		draw_circle(c, r, Color(tint, 0.22) if on else Color(0.09, 0.13, 0.19, 0.92), true, -1.0, true)
-		draw_arc(c, r, 0.0, TAU, 40, tint if on else (Color.WHITE if is_hovered() else LINE), 1.5, true)
+		draw_circle(c, r, Color(tint, 0.24) if on else Color(0.085, 0.125, 0.185, 0.94), true, -1.0, true)
+		draw_arc(c, r, 0.0, TAU, 36, tint if on else (Color.WHITE if is_hovered() else LINE), 1.5, true)
 		match kind:
 			"stab":
-				draw_arc(c, 6.0, 0.0, TAU, 20, ink, 1.6, true)
-				draw_circle(c, 2.0, ink)
+				draw_arc(c, 6.0 * sc, 0.0, TAU, 20, ink, 1.6, true)
+				draw_circle(c, 2.0 * sc, ink)
 			"pro", "ret":
-				draw_arc(c, 6.0, 0.0, TAU, 20, ink, 1.6, true)
+				draw_arc(c, 6.0 * sc, 0.0, TAU, 20, ink, 1.6, true)
 				for d in [Vector2.UP, Vector2.LEFT, Vector2.RIGHT]:
-					draw_line(c + d * 6.0, c + d * 11.0, ink, 1.6, true)
+					draw_line(c + d * (6.0 * sc), c + d * (11.0 * sc), ink, 1.6, true)
 				if kind == "ret":
-					draw_line(c + Vector2(-4, -4), c + Vector2(4, 4), ink, 1.4, true)
-					draw_line(c + Vector2(-4, 4), c + Vector2(4, -4), ink, 1.4, true)
+					draw_line(c + Vector2(-4, -4) * sc, c + Vector2(4, 4) * sc, ink, 1.4, true)
+					draw_line(c + Vector2(-4, 4) * sc, c + Vector2(4, -4) * sc, ink, 1.4, true)
 				else:
-					draw_circle(c, 1.8, ink)
+					draw_circle(c, 1.8 * sc, ink)
 			"rad":
-				draw_polyline(PackedVector2Array([c + Vector2(-7, 2), c + Vector2(0, -7), c + Vector2(7, 2)]), ink, 1.8, true)
-				draw_line(c + Vector2(0, -6), c + Vector2(0, 9), ink, 1.8, true)
+				draw_polyline(PackedVector2Array([c + Vector2(-7, 2) * sc, c + Vector2(0, -7) * sc, c + Vector2(7, 2) * sc]), ink, 1.8, true)
+				draw_line(c + Vector2(0, -6) * sc, c + Vector2(0, 9) * sc, ink, 1.8, true)
 			"tgt":
-				draw_polyline(PackedVector2Array([c + Vector2(0, -9), c + Vector2(9, 0), c + Vector2(0, 9), c + Vector2(-9, 0), c + Vector2(0, -9)]), ink, 1.6, true)
-				draw_circle(c, 2.0, ink)
+				draw_polyline(PackedVector2Array([c + Vector2(0, -9) * sc, c + Vector2(9, 0) * sc, c + Vector2(0, 9) * sc, c + Vector2(-9, 0) * sc, c + Vector2(0, -9) * sc]), ink, 1.6, true)
+				draw_circle(c, 2.0 * sc, ink)
 			"land":
-				draw_line(c + Vector2(0, -9), c + Vector2(0, 3), ink, 1.8, true)
-				draw_polyline(PackedVector2Array([c + Vector2(-5, -2), c + Vector2(0, 3), c + Vector2(5, -2)]), ink, 1.8, true)
-				draw_line(c + Vector2(-8, 8), c + Vector2(8, 8), ink, 1.8, true)
+				draw_line(c + Vector2(0, -9) * sc, c + Vector2(0, 3) * sc, ink, 1.8, true)
+				draw_polyline(PackedVector2Array([c + Vector2(-5, -2) * sc, c + Vector2(0, 3) * sc, c + Vector2(5, -2) * sc]), ink, 1.8, true)
+				draw_line(c + Vector2(-8, 8) * sc, c + Vector2(8, 8) * sc, ink, 1.8, true)
+			"sas":
+				var font := get_theme_default_font()
+				draw_string(font, Vector2(0.0, c.y + 3.5), "SAS", HORIZONTAL_ALIGNMENT_CENTER, size.x, 9, ink)
 			_:
-				draw_arc(c, 7.0, -PI * 0.33, PI * 1.33, 24, ink, 1.6, true)
-				draw_line(c + Vector2(0, -10), c + Vector2(0, -1), ink, 1.6, true)
+				draw_arc(c, 7.0 * sc, -PI * 0.33, PI * 1.33, 24, ink, 1.6, true)
+				draw_line(c + Vector2(0, -10) * sc, c + Vector2(0, -1) * sc, ink, 1.6, true)
+
+
+class ToroidArch extends Control:
+	## Concentric curved toroid arc housing sitting above the navball to hold curved SAS buttons.
+	var center_pt := Vector2(174.0, 198.0)
+	var radius := 166.0
+	var thickness := 42.0
+	var from_deg := -148.0
+	var to_deg := -32.0
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_STOP
+
+	func _has_point(p: Vector2) -> bool:
+		var d := p - center_pt
+		var dist := d.length()
+		var half_t := thickness * 0.5
+		if absf(dist - radius) > half_t + 2.0:
+			return false
+		var ang := rad_to_deg(d.angle())
+		return ang >= from_deg - 8.5 and ang <= to_deg + 8.5
+
+	func _draw() -> void:
+		var a0 := deg_to_rad(from_deg)
+		var a1 := deg_to_rad(to_deg)
+		var half_t := thickness * 0.5
+		var r_in := radius - half_t
+		var r_out := radius + half_t
+		var steps := 44
+		var cap_steps := 14
+		var poly := PackedVector2Array()
+
+		# 1. Outer arc (a0 -> a1)
+		for i in range(steps + 1):
+			var a := lerpf(a0, a1, float(i) / float(steps))
+			poly.append(center_pt + Vector2.from_angle(a) * r_out)
+		# 2. Right rounded endcap centered on a1
+		var p1 := center_pt + Vector2.from_angle(a1) * radius
+		for i in range(1, cap_steps):
+			var ca := lerpf(a1, a1 + PI, float(i) / float(cap_steps))
+			poly.append(p1 + Vector2.from_angle(ca) * half_t)
+		# 3. Inner arc (a1 -> a0)
+		for i in range(steps + 1):
+			var a := lerpf(a1, a0, float(i) / float(steps))
+			poly.append(center_pt + Vector2.from_angle(a) * r_in)
+		# 4. Left rounded endcap centered on a0
+		var p0 := center_pt + Vector2.from_angle(a0) * radius
+		for i in range(1, cap_steps):
+			var ca := lerpf(a0 + PI, a0 + TAU, float(i) / float(cap_steps))
+			poly.append(p0 + Vector2.from_angle(ca) * half_t)
+
+		# Subtle shadow drop beneath the toroid band
+		var shadow_poly := PackedVector2Array()
+		for pt in poly:
+			shadow_poly.append(pt + Vector2(0.0, 2.5))
+		draw_colored_polygon(shadow_poly, Color(0.0, 0.0, 0.0, 0.34))
+
+		# Dark translucent slate-glass toroid body
+		draw_colored_polygon(poly, Color(INK.r, INK.g, INK.b, 0.90))
+
+		# Subtle concentric orbital guide lines inside the toroid track
+		draw_arc(center_pt, radius, a0, a1, 44, Color(0.45, 0.65, 0.85, 0.11), 1.4, true)
+		draw_arc(center_pt, r_in + 2.0, a0 + 0.06, a1 - 0.06, 40, Color(CYAN, 0.16), 1.2, true)
+
+		# Crisp hairline closed outer+inner border
+		var outline := poly.duplicate()
+		outline.append(poly[0])
+		draw_polyline(outline, LINE, 1.3, true)
+
+
+class EyeButton extends Button:
+	## Custom vector Eye / Slashed-Eye icon button to hide or restore all HUD data on screen.
+	var hud_hidden := false
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(34, 32)
+		focus_mode = Control.FOCUS_NONE
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		for s in ["normal", "hover", "pressed", "focus", "disabled"]:
+			add_theme_stylebox_override(s, StyleBoxEmpty.new())
+		mouse_entered.connect(queue_redraw)
+		mouse_exited.connect(queue_redraw)
+
+	func set_hud_hidden(v: bool) -> void:
+		if v != hud_hidden:
+			hud_hidden = v
+			queue_redraw()
+
+	func _draw() -> void:
+		var hov := is_hovered()
+		var bg := Color(0.11, 0.18, 0.27, 0.94) if hov else (Color(INK.r, INK.g, INK.b, 0.46) if hud_hidden else INK)
+		var border := Color(CYAN, 0.80) if hov else (Color(LINE.r, LINE.g, LINE.b, 0.40) if hud_hidden else LINE)
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = bg
+		sb.border_color = border
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(8)
+		draw_style_box(sb, Rect2(Vector2.ZERO, size))
+
+		var c := size * 0.5
+		var ink := CYAN if hov else (DIM if hud_hidden else TEXT)
+		var rx := 9.2
+		var ry := 5.4
+		var top_pts := PackedVector2Array()
+		var bot_pts := PackedVector2Array()
+		for i in range(17):
+			var t := float(i) / 16.0
+			var x := lerpf(-rx, rx, t)
+			var arch := sin(t * PI) * ry
+			top_pts.append(c + Vector2(x, -arch))
+			bot_pts.append(c + Vector2(x, arch))
+		draw_polyline(top_pts, ink, 1.65, true)
+		draw_polyline(bot_pts, ink, 1.65, true)
+		draw_arc(c, 3.3, 0.0, TAU, 20, ink, 1.5, true)
+		if not hud_hidden:
+			draw_circle(c, 1.5, CYAN if hov else ink)
+		else:
+			# Crisp diagonal slash when HUD is hidden
+			draw_line(c + Vector2(-7.8, 6.8), c + Vector2(7.8, -6.8), Color(0.04, 0.06, 0.10, 0.95), 3.6, true)
+			draw_line(c + Vector2(-7.5, 6.5), c + Vector2(7.5, -6.5), AMBER if not hov else CYAN, 1.8, true)
+
+
+class ArrowTab extends Button:
+	## Compact vector chevron button for collapsing/expanding the Navball independently.
+	var point_right := false
+
+	func _init() -> void:
+		custom_minimum_size = Vector2(22, 26)
+		focus_mode = Control.FOCUS_NONE
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		for s in ["normal", "hover", "pressed", "focus", "disabled"]:
+			add_theme_stylebox_override(s, StyleBoxEmpty.new())
+		mouse_entered.connect(queue_redraw)
+		mouse_exited.connect(queue_redraw)
+
+	func _draw() -> void:
+		var hov := is_hovered()
+		var sb := StyleBoxFlat.new()
+		sb.bg_color = Color(0.10, 0.18, 0.27, 0.95) if hov else Color(INK.r, INK.g, INK.b, 0.90)
+		sb.border_color = Color(CYAN, 0.85) if hov else LINE
+		sb.set_border_width_all(1)
+		sb.set_corner_radius_all(7)
+		draw_style_box(sb, Rect2(Vector2.ZERO, size))
+
+		var c := size * 0.5
+		var s := 1.0 if point_right else -1.0
+		var col := CYAN if hov else TEXT
+		var pts := PackedVector2Array([
+			c + Vector2(-2.6 * s, -4.8),
+			c + Vector2(2.8 * s, 0.0),
+			c + Vector2(-2.6 * s, 4.8),
+		])
+		draw_polyline(pts, col, 2.0, true)
 
 
 static func box(pad_h := 12, pad_v := 8, radius := 10, bg := INK) -> StyleBoxFlat:
@@ -261,8 +419,9 @@ class WarpBar extends Control:
 	## Time-warp steps; click one to choose it.
 	signal picked(index: int)
 	var index := 0
-	var count := 8
+	var count := 5
 	var labels: Array[String] = []
+	var _hover_idx := -1
 
 	func set_index(i: int) -> void:
 		if i != index:
@@ -270,23 +429,39 @@ class WarpBar extends Control:
 			queue_redraw()
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(326, 26)
+		custom_minimum_size = Vector2(198, 24)
+		mouse_filter = Control.MOUSE_FILTER_STOP
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		mouse_exited.connect(func():
+			if _hover_idx != -1:
+				_hover_idx = -1
+				queue_redraw()
+		)
 
 	func _draw() -> void:
 		var font := get_theme_default_font()
-		var w := size.x / count
+		var n := maxi(count, 1)
+		var w := size.x / float(n)
 		var sb := StyleBoxFlat.new()
 		sb.set_corner_radius_all(6)
-		for i in count:
+		for i in n:
 			var on := i == index
-			sb.bg_color = Color(CYAN, 0.22) if on else Color(1, 1, 1, 0.05)
-			sb.border_color = CYAN if on else Color(0, 0, 0, 0)
+			var hov := i == _hover_idx
+			sb.bg_color = Color(CYAN, 0.28) if on else (Color(CYAN, 0.12) if hov else Color(1, 1, 1, 0.06))
+			sb.border_color = CYAN if on else (Color(CYAN, 0.55) if hov else Color(LINE.r, LINE.g, LINE.b, 0.24))
 			sb.set_border_width_all(1)
 			draw_style_box(sb, Rect2(i * w, 0, w - 3.0, size.y))
 			var text: String = labels[i] if i < labels.size() else str(i + 1)
-			draw_string(font, Vector2(i * w, size.y * 0.5 + 4.0), text, HORIZONTAL_ALIGNMENT_CENTER, w - 3.0, 11, TEXT if on else DIM)
+			draw_string(font, Vector2(i * w, size.y * 0.5 + 4.0), text, HORIZONTAL_ALIGNMENT_CENTER, w - 3.0, 11, TEXT if (on or hov) else DIM)
 
 	func _gui_input(event: InputEvent) -> void:
-		if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
-			picked.emit(clampi(int(event.position.x / (size.x / count)), 0, count - 1))
+		var n := maxi(count, 1)
+		if event is InputEventMouseMotion:
+			var hi := clampi(int(event.position.x / (size.x / float(n))), 0, n - 1)
+			if hi != _hover_idx:
+				_hover_idx = hi
+				queue_redraw()
+		elif event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_LEFT:
+			var ci := clampi(int(event.position.x / (size.x / float(n))), 0, n - 1)
+			picked.emit(ci)
 			accept_event()

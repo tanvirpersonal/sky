@@ -61,7 +61,7 @@ func setup(flight_scene: Node3D, mv: MapView, man_planner: CanvasLayer) -> void:
 	flight = flight_scene
 	map_view = mv
 	planner = man_planner
-	layer = 3
+	layer = 1
 	visible = false
 	_build_ui()
 
@@ -149,7 +149,7 @@ func _build_ui() -> void:
 	_info_panel.anchor_bottom = 0.0
 	_info_panel.offset_left = -292
 	_info_panel.offset_right = -12
-	_info_panel.offset_top = 56
+	_info_panel.offset_top = 48
 	_info_panel.custom_minimum_size = Vector2(280, 0)
 	_info_panel.add_theme_stylebox_override("panel", Hud.box(12, 10, 10, Color(0.04, 0.06, 0.11, 0.93)))
 	_info_panel.visible = false
@@ -238,8 +238,11 @@ func set_info_open(open: bool, tab: int = -1) -> void:
 	if tab >= 0:
 		_info_tab = tab
 	_info_panel.visible = info_open and visible
-	if info_open and filters_open:
-		set_filters_open(false)
+	if info_open:
+		if filters_open:
+			set_filters_open(false)
+		if flight != null and flight._menu_open:
+			flight._set_menu_open(false)
 	_refresh_filter_styles()
 	_set_info_tab(_info_tab)
 
@@ -260,7 +263,11 @@ func _toggle_filter(fid: String) -> void:
 		"comm": map_view.show_commnet = not map_view.show_commnet
 		"nodes": map_view.show_nodes = not map_view.show_nodes
 		"flags": map_view.show_flags = not map_view.show_flags
-		"nav": show_navball_in_map = not show_navball_in_map
+		"nav":
+			show_navball_in_map = not show_navball_in_map
+			if flight != null:
+				flight._navball_collapsed = not show_navball_in_map
+				flight._apply_hud_visibility()
 		"info": set_info_open(not info_open)
 	_refresh_filter_styles()
 

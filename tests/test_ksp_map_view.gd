@@ -246,6 +246,71 @@ func _run_all() -> void:
 		"next=%s prev=%s reset=%s soi_off=%s comm_off=%s" % [next_b, prev_b, reset_b, str(soi_off), str(comm_off)]
 	)
 
+	# ------------------------------------------------------------------
+	# 6. Redesigned Flight/Map HUD (Toroid SAS, Top-Left 5x Warp, Slide-Down Menu, Eye Clean Mode, Navball Arrow, Compact Stage)
+	# ------------------------------------------------------------------
+	f._update_hud(Vector3(r0, 0.0, 0.0), v_inc)
+	await process_frame
+
+	# 6a. Top-left 5-button functional Time Warp (works both in orbit & when landed!)
+	f.warp_index = 0
+	f.warp_bar.picked.emit(3)
+	var warp_orbit_ok: bool = (f.warp_index == 3 and f.warp_bar.index == 3)
+	f.warp_bar.picked.emit(0)
+	var warp_reset_ok: bool = (f.warp_index == 0)
+	var prev_state = f.vessel.state
+	f.vessel.state = f.vessel.VesselState.LANDED
+	f.vessel.throttle = 0.0
+	f.vessel.active_thrust_kn = 0.0
+	f.warp_bar.picked.emit(2)
+	var warp_pad_ok: bool = (f.warp_index == 2)
+	f.warp_bar.picked.emit(0)
+	f.vessel.state = prev_state
+	_check(
+		f.WARP_LEVELS.size() == 5 and f.warp_bar.count == 5
+		and f.top_left_warp_panel.anchor_left == 0.0 and f.top_left_warp_panel.anchor_top == 0.0
+		and warp_orbit_ok and warp_reset_ok and warp_pad_ok,
+		"6a. Top-left 5-button Time Warp bar is anchored top-left & functional in Orbit and on Pad",
+		"levels=%d orbit=%s pad=%s" % [f.WARP_LEVELS.size(), str(warp_orbit_ok), str(warp_pad_ok)]
+	)
+
+	# 6b. Curved Toroid SAS Arch concentric above Navball + zero double top banner in Map View
+	var max_rad_err: float = 0.0
+	var sas_count: int = 1 + int(f.sas_buttons.size())
+	var arch_c: Vector2 = f.toroid_arch.center_pt
+	var arch_r: float = f.toroid_arch.radius
+	for sb in [f.sas_round] + f.sas_buttons.values():
+		var sb_c: Control = sb
+		var btn_c: Vector2 = sb_c.position + sb_c.size * 0.5
+		max_rad_err = maxf(max_rad_err, absf(btn_c.distance_to(arch_c) - arch_r))
+		if btn_c.y >= arch_c.y:
+			max_rad_err = 999.0
+	_check(
+		f.toroid_arch != null and sas_count == 8 and max_rad_err < 1.5
+		and (not f.top_status_box.visible) and (not f.speed_ruler.visible)
+		and f.stage_panel.custom_minimum_size.x <= 220.0 and f.go_btn.custom_minimum_size.y <= 32.0,
+		"6b. Curved Toroid SAS Arch (8 buttons) sits above Navball; Map hides top banner/ruler; Stage panel compact",
+		"sas=%d max_rad_err=%.2fpx stage_w=%.0f" % [sas_count, max_rad_err, f.stage_panel.custom_minimum_size.x]
+	)
+
+	# 6c. Slide-down MENU holds Map/Node/Info/Filters + Navball independent collapse arrow + Eye clean-HUD toggle
+	f._set_menu_open(true)
+	var menu_ok: bool = f.menu_drawer.visible and f.menu_filters_box.visible and f.menu_drawer.is_ancestor_of(f.map_filters_btn) and f.menu_drawer.is_ancestor_of(f.map_info_btn) and f.menu_drawer.is_ancestor_of(f.map_btn)
+	f._set_menu_open(false)
+	f._set_navball_collapsed(true)
+	var nav_hide_ok: bool = (not f.navball_cluster.visible) and f.navball_show_btn.visible and f.stage_panel.visible
+	f._set_navball_collapsed(false)
+	var nav_show_ok: bool = f.navball_cluster.visible and (not f.navball_show_btn.visible)
+	f._toggle_clean_hud()
+	var eye_hide_ok: bool = f._hud_hidden and f.hud_eye_btn.visible and (not f.menu_btn.visible) and (not f.top_left_warp_panel.visible) and (not f.navball_cluster.visible) and (not f.stage_panel.visible) and (not f.map_overlay.visible)
+	f._toggle_clean_hud()
+	var eye_rest_ok: bool = (not f._hud_hidden) and f.menu_btn.visible and f.top_left_warp_panel.visible and f.navball_cluster.visible and f.stage_panel.visible and f.map_overlay.visible
+	_check(
+		menu_ok and nav_hide_ok and nav_show_ok and eye_hide_ok and eye_rest_ok,
+		"6c. Slide-down MENU, independent Navball collapse arrow & Eye Clean-HUD toggle all work cleanly",
+		"menu=%s nav_hide=%s nav_show=%s eye_hide=%s eye_rest=%s" % [str(menu_ok), str(nav_hide_ok), str(nav_show_ok), str(eye_hide_ok), str(eye_rest_ok)]
+	)
+
 	print("=== KSP MAP VIEW RESULTS: %d PASSED, %d FAILED ===" % [passed, failed])
 	for fm in failures:
 		print("  FAILURE: ", fm)

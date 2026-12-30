@@ -47,7 +47,7 @@ var _had_vel := false
 
 func setup(flight_scene: Node3D) -> void:
 	flight = flight_scene
-	layer = 4
+	layer = 3
 	_build_ui()
 
 
@@ -58,8 +58,8 @@ func _build_ui() -> void:
 	_planner_panel.anchor_right = 0.0
 	_planner_panel.anchor_top = 0.0
 	_planner_panel.anchor_bottom = 0.0
-	_planner_panel.offset_left = 14
-	_planner_panel.offset_top = 62
+	_planner_panel.offset_left = 12
+	_planner_panel.offset_top = 74
 	_planner_panel.custom_minimum_size = Vector2(288, 0)
 	_planner_panel.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.05, 0.07, 0.12, 0.92), Color(1.0, 0.78, 0.24, 0.65), 8, 1, 10))
 	_planner_panel.visible = false
@@ -151,9 +151,9 @@ func _build_ui() -> void:
 	_burn_panel.anchor_right = 0.0
 	_burn_panel.anchor_top = 1.0
 	_burn_panel.anchor_bottom = 1.0
-	_burn_panel.offset_left = 362
-	_burn_panel.offset_top = -176
-	_burn_panel.offset_bottom = -58
+	_burn_panel.offset_left = 378
+	_burn_panel.offset_top = -124
+	_burn_panel.offset_bottom = -10
 	_burn_panel.custom_minimum_size = Vector2(218, 0)
 	_burn_panel.add_theme_stylebox_override("panel", UITheme.panel_style(Color(0.04, 0.06, 0.10, 0.88), Color(1.0, 0.78, 0.22, 0.72), 8, 1, 8))
 	_burn_panel.visible = false
@@ -474,8 +474,8 @@ func step_maneuver(dt_sim: float) -> void:
 	if flight == null or flight.vessel == null:
 		return
 
-	# Hide planner/burn widgets cleanly during cinematic wormhole leaps
-	var hide_ui: bool = flight.cinematic_camera_active
+	# Hide planner/burn widgets cleanly during cinematic wormhole leaps or Eye clean-HUD view
+	var hide_ui: bool = flight.cinematic_camera_active or flight._hud_hidden
 	_planner_panel.visible = _planner_open and not hide_ui
 
 	# Step Auto-Warp safely to target sim_time!

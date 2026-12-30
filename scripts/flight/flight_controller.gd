@@ -14,7 +14,7 @@ const WaterFXScript := preload("res://scripts/fx/water_fx.gd")
 const FlightPAWScript := preload("res://scripts/ui/flight_paw.gd")
 const MapOverlayScript := preload("res://scripts/ui/map_overlay.gd")
 const LAUNCHPAD_GLB: String = "res://assets/models/env/env_launchpad.glb"
-const WARP_LEVELS: Array[float] = [1.0, 2.0, 5.0, 15.0, 50.0, 200.0, 1000.0, 2500.0, 10000.0, 50000.0, 200000.0]
+const WARP_LEVELS: Array[float] = [1.0, 10.0, 100.0, 1000.0, 50000.0]
 
 var solar: SolarSystem
 var planet_renderers: Dictionary = {} # body_id -> PlanetRenderer
@@ -81,6 +81,25 @@ var _guidance_info: Dictionary = {}
 
 # HUD Nodes
 var ui_root: Control
+var top_status_box: VBoxContainer
+var top_left_warp_panel: PanelContainer
+var navball_cluster: Control
+var toroid_arch: Hud.ToroidArch
+var navball_hide_btn: Hud.ArrowTab
+var navball_show_btn: Hud.ArrowTab
+var speed_ruler: Hud.Ruler
+var stage_panel: PanelContainer
+var hud_eye_btn: Hud.EyeButton
+var menu_btn: Button
+var menu_drawer: PanelContainer
+var menu_filters_box: VBoxContainer
+var menu_focus_lbl: Label
+var menu_filter_btns: Dictionary = {}
+var _menu_open: bool = false
+var _menu_filters_expanded: bool = false
+var _menu_tween: Tween = null
+var _navball_collapsed: bool = false
+var _hud_hidden: bool = false
 var navball: NavballControl
 var vs_arc: Control
 var speed_box: Hud.Readout
@@ -348,6 +367,7 @@ func _setup_map_view() -> void:
 
 func _setup_hud() -> void:
 	var layer := CanvasLayer.new()
+	layer.layer = 2
 	add_child(layer)
 
 	ui_root = Control.new()
@@ -369,6 +389,7 @@ func _setup_hud() -> void:
 	_refresh_sas_buttons()
 	_refresh_target_buttons()
 	_rebuild_stage_stack_hud()
+	_apply_hud_visibility()
 
 
 ## Puts `node` at a screen anchor (0..1) with a pixel offset; it grows away from that edge.
@@ -417,36 +438,50 @@ func _text(parent: Control, value: String, size: int, col: Color, strong := fals
 
 
 func _hud_top() -> void:
-	# where we are, and the destination just under it
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 2)
-	_place(col, 0.5, 0.0, Vector2(0, 10))
+	# where we are, and the destination just under it (Flight View only — hidden cleanly in Map View!)
+	top_status_box = VBoxContainer.new()
+	top_status_box.add_theme_constant_override("separation", 2)
+	top_status_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(top_status_box, 0.5, 0.0, Vector2(0, 10))
 
 	var title := PanelContainer.new()
-	title.add_theme_stylebox_override("panel", Hud.box(26, 7))
+	title.add_theme_stylebox_override("panel", Hud.box(22, 6))
 	title.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	col.add_child(title)
-	soi_lbl = _text(title, "TERRA  •  LANDED", 16, Hud.TEXT, true)
+	top_status_box.add_child(title)
+	soi_lbl = _text(title, "TERRA  •  LANDED", 15, Hud.TEXT, true)
 
 	orbit_box = PanelContainer.new()
-	orbit_box.add_theme_stylebox_override("panel", Hud.box(14, 4, 8))
+	orbit_box.add_theme_stylebox_override("panel", Hud.box(12, 3, 8))
 	orbit_box.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
-	col.add_child(orbit_box)
-	guidance_lbl = _text(orbit_box, "", 12, Hud.DIM)
+	top_status_box.add_child(orbit_box)
+	guidance_lbl = _text(orbit_box, "", 11, Hud.DIM)
 
 
 func _hud_cluster() -> void:
-	# navball with the throttle arc on its left and vertical speed and air on its right
-	var cluster := Control.new()
-	cluster.custom_minimum_size = Vector2(290, 290)
-	cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_place(cluster, 0.0, 1.0, Vector2(16, -10))
-	_burn_panels.append(cluster)
+	# Bottom-left Navball cluster with curved Toroid SAS Arch directly above + 3 o'clock independent hide arrow!
+	navball_cluster = Control.new()
+	navball_cluster.custom_minimum_size = Vector2(366, 336)
+	navball_cluster.size = Vector2(366, 336)
+	navball_cluster.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(navball_cluster, 0.0, 1.0, Vector2(8, -6))
+
+	var c := Vector2(174.0, 198.0)
+
+	# Concentric curved Toroid Arch directly above the Navball housing the 8 round SAS controls
+	toroid_arch = Hud.ToroidArch.new()
+	toroid_arch.center_pt = c
+	toroid_arch.radius = 166.0
+	toroid_arch.thickness = 42.0
+	toroid_arch.from_deg = -148.0
+	toroid_arch.to_deg = -32.0
+	toroid_arch.position = Vector2.ZERO
+	toroid_arch.size = Vector2(366, 336)
+	navball_cluster.add_child(toroid_arch)
 
 	navball = NavballControl.new()
-	cluster.add_child(navball)
-	navball.position = Vector2(19, 19)
-	navball.size = Vector2(252, 252)
+	navball_cluster.add_child(navball)
+	navball.position = c - Vector2(126.0, 126.0)
+	navball.size = Vector2(252.0, 252.0)
 
 	var arcs := []
 	for spec in [[146.0, 214.0, Hud.CYAN], [35.0, 5.0, Hud.DIM], [-5.0, -35.0, Hud.GREEN]]:
@@ -456,8 +491,9 @@ func _hud_cluster() -> void:
 		arc.color = spec[2]
 		arc.radius = 138.0
 		arc.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		cluster.add_child(arc)
-		arc.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		arc.position = c - Vector2(150.0, 150.0)
+		arc.size = Vector2(300.0, 300.0)
+		navball_cluster.add_child(arc)
 		arcs.append(arc)
 	throttle_arc = arcs[0]
 	atmo_arc = arcs[1]
@@ -469,24 +505,26 @@ func _hud_cluster() -> void:
 		if v > 0.0:
 			_force_realtime_warp())
 
-	for tag in [["THR", Vector2(4, 36), Hud.DIM], ["V/S", Vector2(264, 36), Hud.DIM], ["ATM", Vector2(270, 228), Hud.DIM]]:
-		var tag_l := _text(cluster, tag[0], 10, tag[2], true)
+	for tag in [["THR", c + Vector2(-168.0, -64.0), Hud.DIM], ["V/S", c + Vector2(142.0, -76.0), Hud.DIM], ["ATM", c + Vector2(142.0, 62.0), Hud.DIM]]:
+		var tag_l := _text(navball_cluster, tag[0], 10, tag[2], true)
 		tag_l.position = tag[1]
 		tag_l.add_theme_constant_override("outline_size", 5)
 		tag_l.add_theme_color_override("font_outline_color", Color(0.02, 0.04, 0.07))
-	throttle_pct_lbl = _text(cluster, "0%", 14, Hud.CYAN, true)
-	throttle_pct_lbl.position = Vector2(8, 250)
+	throttle_pct_lbl = _text(navball_cluster, "0%", 13, Hud.CYAN, true)
+	throttle_pct_lbl.position = c + Vector2(-164.0, 88.0)
 	throttle_pct_lbl.add_theme_constant_override("outline_size", 6)
 	throttle_pct_lbl.add_theme_color_override("font_outline_color", Color(0.02, 0.04, 0.07))
 
-	# autopilot markers beside the ball
-	var sas_panel := _panel(Vector2(314, -12), 0.0, 1.0, 8, 8)
-	_burn_panels.append(sas_panel)
-	var sas := GridContainer.new()
-	sas.columns = 2
-	sas.add_theme_constant_override("h_separation", 6)
-	sas.add_theme_constant_override("v_separation", 6)
-	sas_panel.add_child(sas)
+	# 8 round SAS controls arranged cleanly along the curved Toroid Arch above the Navball!
+	var sas_g := Hud.Glyph.new()
+	sas_g.kind = "sas"
+	sas_g.tint = Hud.GREEN
+	sas_g.size = Vector2(32, 32)
+	sas_g.tooltip_text = "Toggle SAS Autopilot [T]"
+	sas_g.pressed.connect(func(): _set_sas_mode(RocketVessel.SASMode.OFF if vessel.sas_enabled else RocketVessel.SASMode.STAB))
+	sas_round = sas_g
+
+	var arch_btns: Array[Control] = [sas_round]
 	var defs := [
 		[RocketVessel.SASMode.STAB, "stab", Hud.GREEN, "Hold attitude"],
 		[RocketVessel.SASMode.PROGRADE, "pro", Color(0.62, 1.0, 0.30), "Prograde"],
@@ -501,22 +539,41 @@ func _hud_cluster() -> void:
 		g.kind = d[1]
 		g.tint = d[2]
 		g.tooltip_text = d[3]
+		g.size = Vector2(32, 32)
 		g.pressed.connect(_set_sas_mode.bind(d[0]))
-		sas.add_child(g)
 		sas_buttons[d[0]] = g
-	sas_round = Hud.chip("SAS", Hud.GREEN, 10)
-	sas_round.custom_minimum_size = Vector2(36, 36)
-	sas_round.pressed.connect(func(): _set_sas_mode(RocketVessel.SASMode.OFF if vessel.sas_enabled else RocketVessel.SASMode.STAB))
-	for s in ["normal", "hover", "pressed"]:
-		var round_box := Hud.box(2, 2, 18)
-		round_box.border_color = Color(Hud.GREEN, 0.6)
-		sas_round.add_theme_stylebox_override(s, round_box)
-	sas.add_child(sas_round)
+		arch_btns.append(g)
 
-	# speed and altitude tabs on a ruler at the left edge
-	var ruler := Hud.Ruler.new()
-	ruler.custom_minimum_size = Vector2(26, 232)
-	_place(ruler, 0.0, 0.38, Vector2(16, 0))
+	var n_arch := arch_btns.size()
+	for idx in range(n_arch):
+		var btn: Control = arch_btns[idx]
+		var ang_deg := lerpf(-141.0, -39.0, float(idx) / float(n_arch - 1))
+		var pt := c + Vector2.from_angle(deg_to_rad(ang_deg)) * toroid_arch.radius
+		btn.position = pt - Vector2(16.0, 16.0)
+		navball_cluster.add_child(btn)
+
+	# Crisp chevron arrow right in the 3 o'clock notch between V/S and ATM arcs to collapse Navball independently!
+	navball_hide_btn = Hud.ArrowTab.new()
+	navball_hide_btn.point_right = false
+	navball_hide_btn.size = Vector2(22, 26)
+	navball_hide_btn.position = c + Vector2(130.0, -13.0)
+	navball_hide_btn.tooltip_text = "Hide Navball & SAS"
+	navball_hide_btn.pressed.connect(func(): _set_navball_collapsed(true))
+	navball_cluster.add_child(navball_hide_btn)
+
+	# Small unobtrusive restore arrow tucked at bottom-left edge when Navball is collapsed
+	navball_show_btn = Hud.ArrowTab.new()
+	navball_show_btn.point_right = true
+	navball_show_btn.custom_minimum_size = Vector2(24, 38)
+	navball_show_btn.tooltip_text = "Show Navball & SAS"
+	navball_show_btn.visible = false
+	navball_show_btn.pressed.connect(func(): _set_navball_collapsed(false))
+	_place(navball_show_btn, 0.0, 1.0, Vector2(8, -14))
+
+	# Speed and altitude tabs on a ruler at the left edge (Flight View only!)
+	speed_ruler = Hud.Ruler.new()
+	speed_ruler.custom_minimum_size = Vector2(26, 232)
+	_place(speed_ruler, 0.0, 0.38, Vector2(16, 0))
 	speed_box = Hud.Readout.new()
 	speed_box.tint = Hud.CYAN
 	speed_box.custom_minimum_size = Vector2(150, 58)
@@ -533,53 +590,59 @@ func _hud_cluster() -> void:
 	alt_box_r.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_place(alt_box_r, 0.0, 0.38, Vector2(42, 52))
 
-	# one bar along the bottom: mission time, orbit, time warp
-	var bar := _panel(Vector2(-8, -12), 0.5, 1.0, 12, 8)
-	var line := _hbox(bar, 10)
-	mission_lbl = _text(line, "MET 00:00:00", 15, Hud.TEXT, true)
-	mission_lbl.custom_minimum_size = Vector2(112, 0)
+	# Top-left compact bar: Mission Time + 5-button functional Time Warp + compact Orbit telemetry!
+	top_left_warp_panel = _panel(Vector2(12, 10), 0.0, 0.0, 10, 6)
+	var tl_vb := _vbox(top_left_warp_panel, 3)
+	var tl_row := _hbox(tl_vb, 8)
+	mission_lbl = _text(tl_row, "MET 00:00:00", 13, Hud.TEXT, true)
+	mission_lbl.custom_minimum_size = Vector2(92, 0)
 	mission_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	warp_bar = Hud.WarpBar.new()
+	warp_bar.count = WARP_LEVELS.size()
+	warp_bar.tooltip_text = "Time Warp [, / .] — Click to change speed"
+	for w in WARP_LEVELS:
+		warp_bar.labels.append("%dx" % int(w) if w < 1000.0 else "%sk" % str(w / 1000.0).trim_suffix(".0"))
+	warp_bar.picked.connect(func(i: int): _change_warp(i - warp_index))
+	tl_row.add_child(warp_bar)
+
 	orbit_info_lbl = RichTextLabel.new()
 	orbit_info_lbl.bbcode_enabled = true
 	orbit_info_lbl.fit_content = true
 	orbit_info_lbl.scroll_active = false
 	orbit_info_lbl.autowrap_mode = TextServer.AUTOWRAP_OFF
-	orbit_info_lbl.custom_minimum_size = Vector2(176, 20)
-	orbit_info_lbl.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	orbit_info_lbl.custom_minimum_size = Vector2(292, 16)
 	orbit_info_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	orbit_info_lbl.add_theme_font_size_override("normal_font_size", 13)
-	line.add_child(orbit_info_lbl)
-	warp_bar = Hud.WarpBar.new()
-	warp_bar.count = WARP_LEVELS.size()
-	for w in WARP_LEVELS:
-		warp_bar.labels.append("%dx" % int(w) if w < 1000.0 else "%sk" % str(w / 1000.0).trim_suffix(".0"))
-	warp_bar.picked.connect(func(i: int): _change_warp(i - warp_index))
-	line.add_child(warp_bar)
+	orbit_info_lbl.add_theme_font_size_override("normal_font_size", 11)
+	tl_vb.add_child(orbit_info_lbl)
 
 
 func _hud_stages() -> void:
-	# bottom right: only the stage that fires next, its fuel, and the button
-	var panel := _panel(Vector2(-12, -12), 1.0, 1.0, 16, 12)
-	_burn_panels.append(panel)
-	var v := _vbox(panel, 8)
-	v.custom_minimum_size = Vector2(248, 0)
+	# Compact bottom-right stage & fuel card (slim footprint, crisp telemetry!)
+	stage_panel = _panel(Vector2(-10, -10), 1.0, 1.0, 10, 7)
+	stage_panel.custom_minimum_size = Vector2(214, 0)
+	_burn_panels.append(stage_panel)
+	var v := _vbox(stage_panel, 4)
+	v.custom_minimum_size = Vector2(194, 0)
 
-	var head := _hbox(v, 8)
-	stage_title_lbl = _text(head, "STAGE", 16, Hud.TEXT, true)
+	var head := _hbox(v, 6)
+	stage_title_lbl = _text(head, "STAGE", 13, Hud.TEXT, true)
 	stage_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	vessel_stats_lbl = _text(head, "", 14, Hud.TEXT, true)
+	vessel_stats_lbl = _text(head, "", 12, Hud.CYAN, true)
 
 	stage_panel_box = VBoxContainer.new()
+	stage_panel_box.add_theme_constant_override("separation", 1)
 	v.add_child(stage_panel_box)
 
-	liquid_bar = _fuel_bar(v, "LIQUID FUEL", Hud.CYAN)
-	solid_bar = _fuel_bar(v, "SOLID FUEL", Hud.AMBER)
-	detail_lbl = _text(v, "", 11, Hud.DIM)
+	liquid_bar = _fuel_bar(v, "LIQUID", Hud.CYAN)
+	solid_bar = _fuel_bar(v, "SOLID", Hud.AMBER)
+	detail_lbl = _text(v, "", 10, Hud.DIM)
+	detail_lbl.custom_minimum_size = Vector2(194, 0)
+	detail_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
-	go_btn = Hud.chip("STAGE  [SPACE]", Hud.TEXT, 15)
-	go_btn.custom_minimum_size = Vector2(0, 46)
+	go_btn = Hud.chip("STAGE  [SPACE]", Hud.TEXT, 12)
+	go_btn.custom_minimum_size = Vector2(0, 28)
 	for st in [["normal", Color(0.06, 0.26, 0.34, 0.96)], ["hover", Color(0.08, 0.36, 0.47, 1.0)], ["pressed", Color(0.05, 0.19, 0.25, 1.0)]]:
-		var face := Hud.box(12, 4, 8, st[1])
+		var face := Hud.box(8, 2, 7, st[1])
 		face.border_color = Hud.CYAN
 		go_btn.add_theme_stylebox_override(st[0], face)
 	go_btn.pressed.connect(_try_fire_stage)
@@ -588,32 +651,35 @@ func _hud_stages() -> void:
 
 # The ProgressBar holds the numbers; the slim bar draws them
 func _fuel_bar(parent: Control, caption: String, col: Color) -> ProgressBar:
-	var group := _vbox(parent, 3)
-	var head := _hbox(group, 6)
-	var name_l := _text(head, caption, 11, Hud.DIM)
+	var group := _vbox(parent, 2)
+	var head := _hbox(group, 4)
+	var name_l := _text(head, caption, 10, Hud.DIM)
 	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var amount := _text(head, "", 11, Hud.TEXT)
+	var amount := _text(head, "", 10, Hud.TEXT)
 	var pb := ProgressBar.new()
 	pb.visible = false
 	group.add_child(pb)
 	var blocks := Hud.Blocks.new()
+	blocks.custom_minimum_size = Vector2(194, 4)
 	blocks.color = col
 	group.add_child(blocks)
 	pb.step = 0.01
 	pb.value_changed.connect(func(v: float):
 		blocks.set_value(v / maxf(pb.max_value, 0.01))
-		amount.text = "%.1f / %.1f t" % [v, pb.max_value])
+		amount.text = "%.1f/%.1ft" % [v, pb.max_value])
 	return pb
 
 
 func _hud_menu() -> void:
-	# top right: the vessel's actions in one row, everything else behind MENU
+	# Top-right: Flight vessel controls (hidden in Map View) + Vector Eye clean-HUD toggle + Slide-down MENU!
 	var col := VBoxContainer.new()
 	col.add_theme_constant_override("separation", 6)
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_place(col, 1.0, 0.0, Vector2(-12, 10))
 
 	var head := _hbox(col, 6)
 	head.alignment = BoxContainer.ALIGNMENT_END
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var gp := PanelContainer.new()
 	gp.add_theme_stylebox_override("panel", Hud.box(8, 2, 8))
 	head.add_child(gp)
@@ -627,7 +693,7 @@ func _hud_menu() -> void:
 	gear_btn = Hud.chip("GEAR")
 	gear_btn.tooltip_text = "Landing gear [G]"
 	gear_btn.pressed.connect(func(): vessel.toggle_gear())
-	comm_btn = Hud.chip("ANT ▲", Hud.CYAN)
+	comm_btn = Hud.chip("ANT", Hud.CYAN)
 	comm_btn.tooltip_text = "Fold / Unfold Antennas & CommNet [C] (fold before high-Q atmosphere!)"
 	comm_btn.pressed.connect(func(): vessel.toggle_antennas())
 	chute_btn = Hud.chip("CHUTE")
@@ -639,46 +705,158 @@ func _hud_menu() -> void:
 	flag_btn = Hud.chip("FLAG")
 	flag_btn.disabled = true
 	flag_btn.pressed.connect(_plant_flag)
-	map_btn = Hud.chip("MAP  M", Hud.CYAN)
-	map_btn.pressed.connect(_toggle_map_view)
-	var node_btn := Hud.chip("NODE  N", Hud.AMBER)
+	for b in [rcs_btn, gear_btn, comm_btn, chute_btn, solar_btn, flag_btn]:
+		b.custom_minimum_size = Vector2(58, 32)
+		head.add_child(b)
+
+	# Crisp custom vector Eye icon right beside MENU to hide/show ALL HUD data on screen!
+	hud_eye_btn = Hud.EyeButton.new()
+	hud_eye_btn.tooltip_text = "Hide / Show All HUD Data [F2]"
+	hud_eye_btn.pressed.connect(_toggle_clean_hud)
+	head.add_child(hud_eye_btn)
+
+	menu_btn = Hud.chip("MENU", Hud.TEXT, 12)
+	menu_btn.custom_minimum_size = Vector2(64, 32)
+	menu_btn.tooltip_text = "Open Navigation, Map Tools & Mission Menu"
+	menu_btn.pressed.connect(func(): _set_menu_open(not _menu_open))
+	head.add_child(menu_btn)
+
+	# Slide-down MENU drawer holding Map/Back, Maneuver Node, Planet Info, Map Filters, Destinations & Revert/VAB!
+	menu_drawer = PanelContainer.new()
+	menu_drawer.add_theme_stylebox_override("panel", Hud.box(12, 10, 10, Color(0.045, 0.072, 0.118, 0.94)))
+	menu_drawer.visible = false
+	menu_drawer.clip_contents = true
+	menu_drawer.size_flags_horizontal = Control.SIZE_SHRINK_END
+	col.add_child(menu_drawer)
+
+	var mv := _vbox(menu_drawer, 7)
+	mv.custom_minimum_size = Vector2(246, 0)
+
+	_text(mv, "NAVIGATION & MAP TOOLS", 10, Hud.DIM, true)
+	var tool_grid := GridContainer.new()
+	tool_grid.columns = 2
+	tool_grid.add_theme_constant_override("h_separation", 5)
+	tool_grid.add_theme_constant_override("v_separation", 5)
+	mv.add_child(tool_grid)
+
+	map_btn = Hud.chip("MAP VIEW  M", Hud.CYAN, 11)
+	map_btn.custom_minimum_size = Vector2(118, 28)
+	map_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_btn.tooltip_text = "Toggle 3D Solar System Map [M]"
+	map_btn.pressed.connect(func():
+		_set_menu_open(false)
+		_toggle_map_view()
+	)
+	tool_grid.add_child(map_btn)
+
+	var node_btn := Hud.chip("NODE  N", Hud.AMBER, 11)
+	node_btn.custom_minimum_size = Vector2(118, 28)
+	node_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	node_btn.tooltip_text = "Orbital Maneuver Planner & Auto-Warp [N]"
 	node_btn.pressed.connect(func():
 		if maneuver_planner != null:
 			maneuver_planner.toggle_planner()
+		_set_menu_open(false)
 	)
-	map_filters_btn = Hud.chip("FILTERS", Hud.CYAN)
-	map_filters_btn.tooltip_text = "Map Layer Filters & Focus Controls"
-	map_filters_btn.visible = false
-	map_filters_btn.pressed.connect(func():
-		if map_overlay != null:
-			map_overlay.set_filters_open(not map_overlay.filters_open)
-			SoundManager.play_sfx("click", -10.0)
-	)
-	map_info_btn = Hud.chip("INFO  i", Hud.AMBER)
+	tool_grid.add_child(node_btn)
+
+	map_info_btn = Hud.chip("INFO  I", Hud.AMBER, 11)
+	map_info_btn.custom_minimum_size = Vector2(118, 28)
+	map_info_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	map_info_btn.tooltip_text = "Celestial Body & Orbital Info Drawer [I]"
-	map_info_btn.visible = false
 	map_info_btn.pressed.connect(func():
+		if not map_mode:
+			_toggle_map_view()
+		_set_menu_open(false)
 		if map_overlay != null:
 			map_overlay.set_info_open(not map_overlay.info_open)
 			SoundManager.play_sfx("click", -10.0)
 	)
-	var nav := Hud.chip("MENU")
-	nav.tooltip_text = "Destination and flight menu"
-	for b in [rcs_btn, gear_btn, comm_btn, chute_btn, solar_btn, flag_btn, map_filters_btn, map_info_btn, node_btn, map_btn, nav]:
-		b.custom_minimum_size = Vector2(60, 32)
-		head.add_child(b)
+	tool_grid.add_child(map_info_btn)
 
-	var menu := PanelContainer.new()
-	menu.add_theme_stylebox_override("panel", Hud.box(12, 12))
-	menu.visible = false
-	menu.size_flags_horizontal = Control.SIZE_SHRINK_END
-	col.add_child(menu)
-	nav.pressed.connect(func(): menu.visible = not menu.visible)
-	var mv := _vbox(menu, 8)
+	map_filters_btn = Hud.chip("FILTERS", Hud.CYAN, 11)
+	map_filters_btn.custom_minimum_size = Vector2(118, 28)
+	map_filters_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	map_filters_btn.tooltip_text = "Expand Map Layer Filters & Focus Controls"
+	map_filters_btn.pressed.connect(func():
+		_menu_filters_expanded = not _menu_filters_expanded
+		if menu_filters_box != null:
+			menu_filters_box.visible = _menu_filters_expanded
+		_refresh_menu_filters()
+		SoundManager.play_sfx("click", -10.0)
+	)
+	tool_grid.add_child(map_filters_btn)
+
+	# Inline collapsible Map Filters & Focus section inside the slide-down MENU!
+	menu_filters_box = _vbox(mv, 5)
+	menu_filters_box.visible = false
+	var foc_row := _hbox(menu_filters_box, 4)
+	var f_prev := Hud.chip("<", Hud.TEXT, 10)
+	f_prev.custom_minimum_size = Vector2(26, 24)
+	f_prev.tooltip_text = "Previous Focus [Shift+Tab]"
+	f_prev.pressed.connect(func():
+		if map_overlay != null:
+			map_overlay._cycle_focus(-1)
+		_refresh_menu_filters()
+	)
+	foc_row.add_child(f_prev)
+	menu_focus_lbl = _text(foc_row, "FOCUS: TERRA", 10, Hud.CYAN, true)
+	menu_focus_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_focus_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var f_next := Hud.chip(">", Hud.TEXT, 10)
+	f_next.custom_minimum_size = Vector2(26, 24)
+	f_next.tooltip_text = "Next Focus [Tab]"
+	f_next.pressed.connect(func():
+		if map_overlay != null:
+			map_overlay._cycle_focus(1)
+		_refresh_menu_filters()
+	)
+	foc_row.add_child(f_next)
+	var f_ship := Hud.chip("SHIP", Hud.CYAN, 10)
+	f_ship.custom_minimum_size = Vector2(44, 24)
+	f_ship.tooltip_text = "Reset Focus to Craft [Backspace]"
+	f_ship.pressed.connect(func():
+		if map_view != null:
+			map_view.reset_focus_to_ship()
+		if map_overlay != null:
+			map_overlay._refresh_focus_label()
+		_refresh_menu_filters()
+		SoundManager.play_sfx("click", -10.0)
+	)
+	foc_row.add_child(f_ship)
+
+	var mf_grid := GridContainer.new()
+	mf_grid.columns = 3
+	mf_grid.add_theme_constant_override("h_separation", 4)
+	mf_grid.add_theme_constant_override("v_separation", 4)
+	menu_filters_box.add_child(mf_grid)
+	var mf_defs := [
+		["orbits", "ORBITS"],
+		["soi", "SOI"],
+		["comm", "COMMNET"],
+		["nodes", "NODES"],
+		["flags", "FLAGS"],
+		["nav", "NAVBALL"],
+	]
+	for fd in mf_defs:
+		var fid: String = fd[0]
+		var fb := Button.new()
+		fb.text = fd[1]
+		fb.focus_mode = Control.FOCUS_NONE
+		fb.custom_minimum_size = Vector2(76, 24)
+		fb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		fb.add_theme_font_size_override("font_size", 10)
+		fb.pressed.connect(func():
+			if map_overlay != null:
+				map_overlay._toggle_filter(fid)
+			_refresh_menu_filters()
+		)
+		mf_grid.add_child(fb)
+		menu_filter_btns[fid] = fb
+
 	_text(mv, "DESTINATION", 10, Hud.DIM, true)
 	var grid := GridContainer.new()
-	grid.columns = 3
+	grid.columns = 4
 	grid.add_theme_constant_override("h_separation", 4)
 	grid.add_theme_constant_override("v_separation", 4)
 	mv.add_child(grid)
@@ -686,21 +864,27 @@ func _hud_menu() -> void:
 		var tb := Button.new()
 		tb.text = solar.get_body(bid).display_name
 		tb.focus_mode = Control.FOCUS_NONE
-		tb.add_theme_font_size_override("font_size", 12)
-		tb.custom_minimum_size = Vector2(78, 28)
+		tb.add_theme_font_size_override("font_size", 11)
+		tb.custom_minimum_size = Vector2(58, 25)
+		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.pressed.connect(_select_target_body.bind(bid))
 		grid.add_child(tb)
 		target_buttons[bid] = tb
-	_text(mv, "Shift/Ctrl throttle · Z full · X cut · Right-Click part to tweak\nW A S D Q E steer · R RCS · H/B/Arrows translate\nC antennas · G gear · U solar/scan · P chutes · , . warp · T SAS\nM Map · Click orbit/planet · Tab/Bksp focus · I body info", 11, Hud.DIM)
+
 	var acts := _hbox(mv, 6)
-	var rev := Hud.chip("Revert launch", Hud.AMBER, 11)
+	var rev := Hud.chip("Revert Launch", Hud.AMBER, 11)
 	rev.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rev.custom_minimum_size = Vector2(0, 28)
 	rev.pressed.connect(func(): get_tree().reload_current_scene())
 	acts.add_child(rev)
 	var vab := Hud.chip("Back to VAB", Hud.TEXT, 11)
 	vab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vab.custom_minimum_size = Vector2(0, 28)
 	vab.pressed.connect(func(): SoundManager.stop_engine(); GameState.return_to_vab())
 	acts.add_child(vab)
+
+	var hint := _text(mv, "WASDQE steer · Shift/Ctrl throttle · , . warp · F2 clean view\nM Map · N Node · I Info · Tab/Bksp focus · RMB part tweak", 10, Hud.DIM)
+	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 func _hud_map_bar() -> void:
@@ -863,10 +1047,16 @@ func _unhandled_input(event: InputEvent) -> void:
 					get_viewport().set_input_as_handled()
 			KEY_I:
 				if map_mode and map_overlay != null:
+					_set_menu_open(false)
 					map_overlay.set_info_open(not map_overlay.info_open)
 					SoundManager.play_sfx("click", -10.0)
+			KEY_F2:
+				_toggle_clean_hud()
+				get_viewport().set_input_as_handled()
 			KEY_ESCAPE:
-				if map_mode and map_overlay != null:
+				if _menu_open:
+					_set_menu_open(false)
+				elif map_mode and map_overlay != null:
 					map_overlay.close_popup()
 					if map_overlay.filters_open:
 						map_overlay.set_filters_open(false)
@@ -967,13 +1157,16 @@ func _physics_process(delta: float) -> void:
 		else:
 			_solar_phase = _solar_phase_target
 
-	# Safety auto-drop Time Warp inside atmosphere, near ground, or under thrust
+	# Safety auto-drop Time Warp inside atmosphere, near ground, or under thrust (LANDED on pad CAN warp like KSP!)
 	var warp: float = WARP_LEVELS[warp_index]
 	if warp > 1.0:
-		if vessel.state != RocketVessel.VesselState.FLYING \
+		if vessel.state == RocketVessel.VesselState.CRASHED \
 				or vessel.throttle > 0.01 \
-				or vessel.current_atmo_density > 0.004 \
-				or vessel.current_altitude_agl < 950.0:
+				or vessel.active_thrust_kn > 0.5:
+			warp_index = 0
+			warp = 1.0
+		elif vessel.state == RocketVessel.VesselState.FLYING \
+				and (vessel.current_atmo_density > 0.004 or vessel.current_altitude_agl < 950.0):
 			warp_index = 0
 			warp = 1.0
 
@@ -1008,7 +1201,7 @@ func _physics_process(delta: float) -> void:
 	if new_dom != dominant_body:
 		var old_name := dominant_body.display_name
 		dominant_body = new_dom
-		warp_index = mini(warp_index, 2) # Gently drop high warp on SOI entry so player doesn't overshoot!
+		warp_index = mini(warp_index, 1) # Gently drop high warp on SOI entry so player doesn't overshoot!
 		_show_toast("Entered %s Sphere of Influence! (Left %s)" % [dominant_body.display_name, old_name])
 		if dominant_body.id != "terra" and dominant_body.id != "solis":
 			if GameState.award_milestone("soi_" + dominant_body.id, "Reached %s SOI" % dominant_body.display_name, 30.0 * dominant_body.science_multiplier):
@@ -1365,7 +1558,10 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	g_panel.modulate = Color(1.5, 0.45, 0.40) if vessel.crew_g_loc else (Color(1.35, 0.88, 0.42) if vessel.crew_g_warn else Color.WHITE)
 	var high := vessel.current_altitude_asl
 	alt_box_r.set_data("ALTITUDE", "%.0f" % high if high < 10000.0 else "%.1f" % (high / 1000.0), "m" if high < 10000.0 else "km")
-	sas_round.modulate = Color.WHITE if vessel.sas_enabled else Color(1, 1, 1, 0.45)
+	if sas_round is Hud.Glyph:
+		(sas_round as Hud.Glyph).set_on(vessel.sas_enabled)
+	else:
+		sas_round.modulate = Color.WHITE if vessel.sas_enabled else Color(1, 1, 1, 0.45)
 
 	var atmo := 0.0
 	if dominant_body.has_atmosphere:
@@ -1400,7 +1596,7 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	var mp_tag: String = ("  •  MP %.0f" % vessel.monopropellant) if vessel.has_rcs else ""
 	var abl_tag: String = ("  •  ABL %.0f" % vessel.ablator_remaining) if vessel.max_ablator > 0.0 and vessel.reentry_heat > 0.08 else ""
 	vessel_stats_lbl.text = "Δv %.0f m/s" % vessel.remaining_dv
-	detail_lbl.text = "TWR %.2f  •  %.1f t%s%s%s%s%s%s%s%s%s" % [twr_now, vessel.total_mass, atmo_layer_tag, aero_tag, wave_tag, ec_tag, comm_tag, mp_tag, abl_tag, gload_tag, hot]
+	detail_lbl.text = "TWR %.2f · %.1ft%s%s%s%s%s%s%s%s%s" % [twr_now, vessel.total_mass, atmo_layer_tag.replace("  •  ", " · "), aero_tag.replace("  •  ", " · "), wave_tag.replace("  •  ", " · "), ec_tag.replace("  •  ", " · "), comm_tag.replace("  •  ", " · "), mp_tag.replace("  •  ", " · "), abl_tag.replace("  •  ", " · "), gload_tag, hot]
 	detail_lbl.modulate = Color(1.6, 0.55, 0.45) if (hot != "" or vessel.crew_g_loc) else (Color(1.25, 0.92, 0.48) if vessel.crew_g_warn else Color.WHITE)
 
 	# Update Navball attitude & vector markers (tracks active Surface or Orbit velocity frame!)
@@ -1430,30 +1626,17 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	var txt := "[color=#94b0cc]AP[/color] %s  [color=#94b0cc]PE[/color] %s%s" % [ap, pe, inc_txt]
 	if orbit_info_lbl.text != txt:
 		orbit_info_lbl.text = txt
+	orbit_info_lbl.visible = flying
 
-	var guided: bool = _guidance_info.get("valid", false)
+	var guided: bool = target_body != null and _guidance_info.get("valid", false)
 	guidance_lbl.visible = guided
 	if guided:
 		guidance_lbl.text = "TARGET: %s  [%.1f km]   •   %s" % [target_body.display_name.to_upper(), float(_guidance_info["dist"]) / 1000.0, _guidance_info["status"]]
 	orbit_box.visible = guided
 
-	# In Map View, player can toggle Navball & burn controls via the KSP NAV filter button!
-	var show_burn_map: bool = (map_overlay == null or map_overlay.show_navball_in_map) and vessel.state == RocketVessel.VesselState.FLYING
-	for panel in _burn_panels:
-		panel.visible = (not map_mode) or show_burn_map
-	speed_box.visible = not map_mode
-	alt_box_r.visible = not map_mode
-	solar_btn.visible = not map_mode
-	if map_filters_btn != null:
-		map_filters_btn.visible = map_mode
-	if map_info_btn != null:
-		map_info_btn.visible = map_mode
-	rcs_btn.visible = vessel.has_rcs and not map_mode
 	rcs_btn.text = "RCS ON" if vessel.rcs_enabled else "RCS"
 	rcs_btn.modulate = Color(0.55, 1.35, 1.55) if vessel.rcs_enabled else Color(1, 1, 1, 0.72)
-	gear_btn.visible = vessel.has_landing_legs and not map_mode
 	gear_btn.text = "GEAR ▼" if vessel.gear_deployed else "GEAR ▲"
-	comm_btn.visible = vessel.has_antennas and not map_mode
 	if vessel.intact_antenna_count <= 0:
 		comm_btn.text = "ANT BRK"
 		comm_btn.modulate = Color(1.45, 0.45, 0.40)
@@ -1463,18 +1646,19 @@ func _update_hud(rel_p: Vector3, rel_v: Vector3) -> void:
 	else:
 		comm_btn.text = "ANT ▲"
 		comm_btn.modulate = Color(1, 1, 1, 0.78)
-	chute_btn.visible = vessel.has_parachutes and not map_mode
 	match vessel.chute_state:
 		RocketVessel.ChuteState.ARMED: chute_btn.text = "CHUTE ARM"
 		RocketVessel.ChuteState.SEMI_DEPLOYED: chute_btn.text = "CHUTE SEMI"
 		RocketVessel.ChuteState.FULLY_DEPLOYED: chute_btn.text = "CHUTE OPEN"
 		RocketVessel.ChuteState.CUT: chute_btn.text = "CHUTE CUT"
 		_: chute_btn.text = "CHUTE"
-	flag_btn.visible = vessel.state == RocketVessel.VesselState.LANDED and (not vessel.is_splashed) and not map_mode
-	flag_btn.disabled = not flag_btn.visible
+	flag_btn.disabled = not (vessel.state == RocketVessel.VesselState.LANDED and (not vessel.is_splashed) and not map_mode)
 	if map_mode and flight_paw != null and flight_paw.visible:
 		flight_paw.close_paw()
+	if _menu_open:
+		_refresh_menu_filters()
 
+	_apply_hud_visibility()
 	_rebuild_stage_stack_hud()
 
 
@@ -1536,9 +1720,9 @@ func _rebuild_stage_stack_hud() -> void:
 			break
 	stage_title_lbl.text = title
 	go_btn.disabled = names == ""
-	var names_l := UITheme.make_label(names, 12, Hud.DIM)
-	names_l.custom_minimum_size = Vector2(248, 0)
-	names_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	var names_l := UITheme.make_label(names, 10, Hud.DIM)
+	names_l.custom_minimum_size = Vector2(194, 0)
+	names_l.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	stage_panel_box.add_child(names_l)
 
 
@@ -1588,11 +1772,145 @@ func _refresh_target_buttons() -> void:
 			UITheme.style_button(b, Color(0.09, 0.14, 0.22), Color(0.24, 0.38, 0.56))
 
 
+func _set_navball_collapsed(collapsed: bool) -> void:
+	_navball_collapsed = collapsed
+	if map_overlay != null:
+		map_overlay.show_navball_in_map = not collapsed
+		map_overlay._refresh_filter_styles()
+	_refresh_menu_filters()
+	_apply_hud_visibility()
+	SoundManager.play_sfx("click", -10.0, 0.92 if collapsed else 1.08)
+
+
+func _toggle_clean_hud() -> void:
+	_hud_hidden = not _hud_hidden
+	if hud_eye_btn != null:
+		hud_eye_btn.set_hud_hidden(_hud_hidden)
+	if _hud_hidden:
+		_set_menu_open(false)
+		if flight_paw != null and flight_paw.visible:
+			flight_paw.close_paw()
+	_apply_hud_visibility()
+	SoundManager.play_sfx("click", -10.0, 0.88 if _hud_hidden else 1.12)
+
+
+func _set_menu_open(open: bool) -> void:
+	_menu_open = open
+	if menu_drawer == null:
+		return
+	if _menu_tween != null and _menu_tween.is_valid():
+		_menu_tween.kill()
+	if open:
+		if map_overlay != null:
+			if map_overlay.info_open:
+				map_overlay.set_info_open(false)
+			if map_overlay.filters_open:
+				map_overlay.set_filters_open(false)
+		if map_mode:
+			_menu_filters_expanded = true
+		if menu_filters_box != null:
+			menu_filters_box.visible = _menu_filters_expanded
+		_refresh_menu_filters()
+		_refresh_target_buttons()
+		menu_drawer.visible = true
+		menu_drawer.modulate.a = 0.0
+		menu_drawer.scale = Vector2(1.0, 0.86)
+		_menu_tween = create_tween().set_parallel(true)
+		_menu_tween.tween_property(menu_drawer, "modulate:a", 1.0, 0.14).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		_menu_tween.tween_property(menu_drawer, "scale", Vector2.ONE, 0.15).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
+		SoundManager.play_sfx("click", -10.0, 1.06)
+	else:
+		menu_drawer.visible = false
+		menu_drawer.modulate.a = 1.0
+		menu_drawer.scale = Vector2.ONE
+
+
+func _refresh_menu_filters() -> void:
+	if menu_focus_lbl != null and map_view != null:
+		if map_view.focus_body_id == "ship":
+			menu_focus_lbl.text = "FOCUS: CRAFT"
+		elif solar != null and solar.bodies.has(map_view.focus_body_id):
+			menu_focus_lbl.text = "FOCUS: " + solar.bodies[map_view.focus_body_id].display_name.to_upper()
+		else:
+			menu_focus_lbl.text = "FOCUS: " + map_view.focus_body_id.to_upper()
+	var states := {
+		"orbits": map_view.show_orbits if map_view != null else true,
+		"soi": map_view.show_soi if map_view != null else true,
+		"comm": map_view.show_commnet if map_view != null else true,
+		"nodes": map_view.show_nodes if map_view != null else true,
+		"flags": map_view.show_flags if map_view != null else true,
+		"nav": not _navball_collapsed,
+	}
+	for fid in menu_filter_btns:
+		var on: bool = bool(states.get(fid, false))
+		var col := Color(0.10, 0.32, 0.42) if on else Color(0.07, 0.10, 0.16)
+		var border := Hud.CYAN if on else Color(0.22, 0.30, 0.40)
+		if fid == "comm" and on:
+			col = Color(0.08, 0.30, 0.18)
+			border = Hud.GREEN
+		UITheme.style_button(menu_filter_btns[fid], col, border)
+
+
+func _apply_hud_visibility() -> void:
+	var vis := not _hud_hidden
+	if hud_eye_btn != null:
+		hud_eye_btn.visible = true
+		hud_eye_btn.set_hud_hidden(_hud_hidden)
+	if menu_btn != null:
+		menu_btn.visible = vis
+	if menu_drawer != null and not vis:
+		menu_drawer.visible = false
+	if top_status_box != null:
+		top_status_box.visible = vis and (not map_mode)
+	if top_left_warp_panel != null:
+		top_left_warp_panel.visible = vis
+	if speed_ruler != null:
+		speed_ruler.visible = vis and (not map_mode)
+	if speed_box != null:
+		speed_box.visible = vis and (not map_mode)
+	if alt_box_r != null:
+		alt_box_r.visible = vis and (not map_mode)
+	if toast_lbl != null:
+		toast_lbl.visible = vis
+
+	var show_flight_actions := vis and (not map_mode)
+	if solar_btn != null:
+		solar_btn.visible = show_flight_actions
+	if rcs_btn != null:
+		rcs_btn.visible = show_flight_actions and vessel.has_rcs
+	if gear_btn != null:
+		gear_btn.visible = show_flight_actions and vessel.has_landing_legs
+	if comm_btn != null:
+		comm_btn.visible = show_flight_actions and vessel.has_antennas
+	if chute_btn != null:
+		chute_btn.visible = show_flight_actions and vessel.has_parachutes
+	if flag_btn != null:
+		flag_btn.visible = show_flight_actions and vessel.state == RocketVessel.VesselState.LANDED and (not vessel.is_splashed)
+	if g_panel != null and not show_flight_actions:
+		g_panel.visible = false
+
+	# Navball + Toroid SAS arch can be collapsed/expanded independently via its 3 o'clock edge arrow!
+	var nav_allowed := vis and ((not map_mode) or vessel.state == RocketVessel.VesselState.FLYING)
+	if navball_cluster != null:
+		navball_cluster.visible = nav_allowed and (not _navball_collapsed)
+	if navball_show_btn != null:
+		navball_show_btn.visible = nav_allowed and _navball_collapsed
+
+	# Stage card visible in Flight View, or in Map View while flying (unless hidden by Eye clean mode)
+	for panel in _burn_panels:
+		panel.visible = nav_allowed
+
+	if map_overlay != null:
+		map_overlay.visible = map_mode and vis
+	if maneuver_planner != null:
+		maneuver_planner.visible = vis and (not cinematic_camera_active)
+
+
 func _toggle_map_view() -> void:
 	SoundManager.play_sfx("click", -8.0)
 	map_mode = not map_mode
 	map_view.set_active(map_mode)
-	map_focus_bar.visible = false # Superseded cleanly by KSP MapOverlay focus + layer filter toolbar!
+	map_focus_bar.visible = false # Superseded cleanly by KSP MapOverlay & slide-down MENU!
 	if map_overlay != null:
 		map_overlay.set_map_active(map_mode)
 	if map_mode:
@@ -1600,24 +1918,30 @@ func _toggle_map_view() -> void:
 		map_view.focus_body(dominant_body.id if dominant_body.id != "solis" else "solis")
 		if map_overlay != null:
 			map_overlay._refresh_focus_label()
-		map_btn.text = "BACK  M"
+		map_btn.text = "BACK TO SHIP  M"
 	else:
 		flight_camera.make_current()
-		map_btn.text = "MAP  M"
+		map_btn.text = "MAP VIEW  M"
+	_apply_hud_visibility()
 
 
 func _change_warp(dir: int) -> void:
 	var next_i := clampi(warp_index + dir, 0, WARP_LEVELS.size() - 1)
 	if next_i > 0:
-		if vessel.state != RocketVessel.VesselState.FLYING:
-			_show_toast("Launch into space first to use Time Warp!")
+		if vessel.state == RocketVessel.VesselState.CRASHED:
 			return
-		if vessel.current_atmo_density > 0.004 or vessel.current_altitude_agl < 950.0:
+		if vessel.state == RocketVessel.VesselState.FLYING \
+				and (vessel.current_atmo_density > 0.004 or vessel.current_altitude_agl < 950.0):
 			_show_toast("Cannot Time Warp inside atmosphere or below 950m!")
 			return
-		if vessel.throttle > 0.01:
+		if vessel.throttle > 0.01 or vessel.active_thrust_kn > 0.5:
 			vessel.throttle = 0.0
+			if vessel.active_thrust_kn > 0.5:
+				_show_toast("Wait for active SRB boosters to burn out before Time Warp!")
+				return
 	warp_index = next_i
+	if warp_bar != null:
+		warp_bar.set_index(warp_index)
 	SoundManager.play_sfx("click", -10.0, 1.0 + float(warp_index) * 0.08)
 
 
