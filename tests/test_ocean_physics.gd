@@ -164,6 +164,32 @@ func _run_all() -> void:
 		"6. Sea Liftoff launches cleanly out of ocean with engine spray burst",
 		"state=%d agl=%.1fm splashed=%s" % [f.vessel.state, f.vessel.current_altitude_agl, str(f.vessel.is_splashed)])
 
+	# 7. A long rocket topples onto its side and floats lower than it is wide
+	f.vessel.build_from_blueprint(pc.get_presets()[1].duplicate(true))
+	f.vessel.state = f.vessel.VesselState.FLYING
+	f.vessel.is_splashed = false
+	f.vessel._in_water = false
+	f.vessel.throttle = 0.0
+	f.vessel._ever_launched = true
+	f.vessel._last_launch_time = -10.0
+	f.vessel.ang_vel = Vector3.ZERO
+	f.vessel.ship_basis = Basis(Quaternion(Vector3.UP, ocean_dir))
+	var tall_r: float = float(terra.radius) - float(f.vessel.get_lowest_local_y()) + 1.5
+	f.vessel.pos_d = OrbitalMath.add64(terra.pos_d, OrbitalMath.v64(ocean_dir.x * tall_r, ocean_dir.y * tall_r, ocean_dir.z * tall_r))
+	f.vessel.vel_d = OrbitalMath.add64(terra.vel_d, OrbitalMath.v64(-ocean_dir.x * 3.0, -ocean_dir.y * 3.0, -ocean_dir.z * 3.0))
+	var settle_s := -1.0
+	for i in range(1200):
+		f.sim_time += 1.0 / 60.0
+		f.solar.update_positions(f.sim_time)
+		f.vessel.step_physics(1.0 / 60.0, 1.0, terra, Vector3.ZERO, f.origin_d, f.fx_world_root, Vector3.ZERO, solis.pos_d)
+		if settle_s < 0.0 and f.vessel.is_splashed:
+			settle_s = i / 60.0
+	var lean := rad_to_deg(f.vessel.ship_basis.y.angle_to(ocean_dir))
+	var com_h: float = OrbitalMath.dist64(f.vessel.pos_d, terra.pos_d) - float(terra.radius)
+	_check(f.vessel.is_splashed and lean > 75.0 and absf(com_h) < 6.0,
+		"7. Long rocket topples and floats on its side",
+		"lean=%.1fdeg com_height=%.2fm settled_after=%.1fs vol=%.1f mass=%.1f" % [lean, com_h, settle_s, f.vessel.hull_volume_m3, f.vessel.total_mass])
+
 	print("=== OCEAN RESULTS: %d PASSED, %d FAILED ===" % [passed, failed])
 	for fm in failures:
 		print("  FAILURE: ", fm)
