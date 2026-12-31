@@ -17,8 +17,8 @@ const UNIVERSE_SEED := 2026
 # 4-Act timeline (seconds)
 const T_APPROACH := 2.4   # Act 1 -> Act 2: exterior crystal sphere -> looming plunge
 const T_ENTER := 4.4      # Act 2 -> Act 3: throat crossing flash -> inside bulk tunnel
-const T_EXIT := 7.6       # Act 3 -> Act 4: exit flash -> emerge in new star system
-const T_DONE := 9.8       # Act 4 end: return full flight control
+const T_EXIT := 9.6       # Act 3 -> Act 4: exit flash -> emerge in new star system
+const T_DONE := 11.8       # Act 4 end: return full flight control
 
 var flight: Node3D
 var star_index := 0 # 0 is home (Solis)
@@ -500,17 +500,20 @@ func _update_act3_tunnel() -> void:
 	#    the LEFT third (~24% X) while the blazing jagged white-gold light river rips along the right!
 	var beat2 := smoothstep(0.42, 0.70, p)
 	var tt := _tunnel_elapsed * 26.0
-	var jitter := (_right_ax * sin(tt * 1.4) + _up_ax * cos(tt * 2.1)) * 0.10
+	# the hull shudders hardest in the middle of the crossing
+	var rough := 0.05 + 0.11 * sin(p * PI) * (0.6 + 0.4 * sin(_tunnel_elapsed * 2.7))
+	var jitter := (_right_ax * (sin(tt * 1.4) + 0.5 * sin(tt * 3.3)) + _up_ax * (cos(tt * 2.1) + 0.5 * cos(tt * 4.1))) * rough * 0.7
 	var cam_a: Vector3 = ship_mid + _travel_dir * 28.0 + jitter
 	var look_a: Vector3 = ship_mid + _travel_dir * 140.0
-	var cam_b: Vector3 = ship_mid - _travel_dir * 10.8 + _right_ax * 4.8 + _up_ax * 1.2 + jitter
-	var look_b: Vector3 = ship_mid + _travel_dir * 58.0 + _right_ax * 0.5
+	# camera bolted to the hull: our own ship in the foreground, the tunnel huge beyond it
+	var cam_b: Vector3 = ship_mid - _travel_dir * 6.2 + _right_ax * 3.1 + _up_ax * 1.5 + jitter * 0.45
+	var look_b: Vector3 = ship_mid + _travel_dir * 40.0 + _right_ax * 1.4 + _up_ax * 0.4
 	var cam_pos: Vector3 = cam_a.lerp(cam_b, beat2)
 	var look_pt: Vector3 = look_a.lerp(look_b, beat2)
 
 	var roll_ang := lerpf(0.10, -0.14, beat2) + 0.025 * sin(_tunnel_elapsed * 2.3)
 	var cam_up := _up_ax.rotated(_travel_dir, roll_ang)
-	flight.flight_camera.fov = lerpf(82.0, 68.0, beat2) + 6.0 * smoothstep(0.78, 1.0, p)
+	flight.flight_camera.fov = lerpf(84.0, 78.0, beat2) + 6.0 * smoothstep(0.78, 1.0, p)
 	flight.flight_camera.look_at_from_position(cam_pos, look_pt, cam_up)
 
 	# Entry flash decay + exit flash surge + sleek radial zoom blur (keeps Ref 5 hull razor sharp!)

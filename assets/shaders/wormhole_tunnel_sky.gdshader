@@ -174,16 +174,25 @@ void sky() {
 		}
 		wall += sheets;
 
-		// ---- DEPTH CUES: energy rings and thin light threads rushing toward the ship ----
-		float body_k = smoothstep(0.03, 0.22, w) * (1.0 - smoothstep(0.80, 0.98, w));
-		float ring_z = z * 1.15 - flow * 0.62 + fold_n * 0.9;
-		float ring = pow(0.5 + 0.5 * cos(ring_z * TAU), 24.0);
-		float ring_break = smoothstep(0.30, 0.72, wnoise(vec2(phi_w01 * 7.0, floor(ring_z + 0.5) * 3.1), 7.0));
-		vec3 ring_col = mix(vec3(0.22, 0.62, 0.95), vec3(1.0, 0.66, 0.28), wnoise(vec2(floor(ring_z + 0.5), 5.0), 64.0));
-		wall += ring_col * ring * ring_break * body_k * 0.75;
+		// ---- SPACETIME LANDSCAPE: the galaxies beyond, smeared into flowing canyon walls ----
+		float body_k = smoothstep(0.02, 0.20, w) * (1.0 - smoothstep(0.82, 0.99, w));
+		float run = z * 0.11 - flow * 0.085;
+		float warp = wfbm(vec2(phi_w01 * 5.0, z * 0.20 - flow * 0.16), 5.0) - 0.5;
+		// mirrored v keeps the texture seamless while it streams past
+		float v = abs(fract(run + warp * 0.35) * 2.0 - 1.0) * 0.56 + 0.22;
+		vec3 land = textureLod(far_map, vec2(phi_w01 * 2.0 + warp * 0.22, v), 0.0).rgb;
+		vec3 deep_land = textureLod(near_map, vec2(phi_w01 * 3.0 - warp * 0.3, 1.0 - v), 0.0).rgb;
+		land = pow(max(land, vec3(0.0)), vec3(1.25)) * far_tint * 2.3 + deep_land * vec3(0.45, 0.65, 0.95) * 0.8;
+		// ridges: light from the throat catches one face of every fold
+		float h0 = wfbm(vec2(phi_w01 * 11.0 + warp, z * 0.34 - flow * 0.27), 11.0);
+		float h1 = wfbm(vec2(phi_w01 * 11.0 + warp, z * 0.34 - flow * 0.27 + 0.16), 11.0);
+		float lit = clamp(0.42 + (h0 - h1) * 5.5, 0.04, 1.7);
+		float crest = pow(clamp(1.0 - abs(h0 - 0.52) * 7.0, 0.0, 1.0), 3.0);
+		vec3 terrain = land * lit + vec3(1.0, 0.86, 0.66) * crest * lit * 0.55 + vec3(0.004, 0.008, 0.016);
+		wall = mix(wall, terrain + sheets * 0.30, body_k * 0.88);
 		float lane = wnoise(vec2(phi_w01 * 120.0, 7.0), 120.0);
-		float thread = pow(lane, 9.0) * smoothstep(0.45, 0.95, wnoise(vec2(phi_w01 * 60.0, z * 0.45 - flow * 0.7), 60.0));
-		wall += mix(vec3(0.45, 0.75, 1.0), vec3(1.0, 0.82, 0.55), lane) * thread * body_k * 2.4;
+		float thread = pow(lane, 10.0) * smoothstep(0.5, 0.95, wnoise(vec2(phi_w01 * 60.0, z * 0.45 - flow * 0.7), 60.0));
+		wall += mix(vec3(0.45, 0.75, 1.0), vec3(1.0, 0.82, 0.55), lane) * thread * body_k * 1.3;
 
 		vec3 col = wall;
 
