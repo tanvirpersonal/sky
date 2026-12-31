@@ -15,6 +15,7 @@ var ocean_patch_inst: MeshInstance3D
 var ocean_patch_mat: ShaderMaterial
 var _ocean_patch_dir: Vector3 = Vector3.ZERO
 var _ocean_patch_active: bool = false
+const OCEAN_PATCH_HALF := 420.0
 var atmo_mesh_inst: MeshInstance3D
 var atmo_mat: ShaderMaterial
 var cloud_mat: ShaderMaterial
@@ -317,8 +318,8 @@ func _setup_ocean_patch() -> void:
 	ocean_patch_mat.set_shader_parameter("sky_zenith", body.sky_zenith_color)
 	ocean_patch_mat.set_shader_parameter("sky_horizon", body.sky_horizon_color)
 	# Planet-authentic ocean palette (Terra sapphire-turquoise, Veridia emerald-teal, Nehal royal cobalt!)
-	var deep_c := Color(0.012, 0.068, 0.175)
-	var shallow_c := Color(0.045, 0.305, 0.385)
+	var deep_c := Color(0.035, 0.155, 0.235)
+	var shallow_c := Color(0.12, 0.54, 0.56)
 	if body.id == "veridia":
 		deep_c = Color(0.018, 0.145, 0.155)
 		shallow_c = Color(0.075, 0.440, 0.360)
@@ -330,6 +331,8 @@ func _setup_ocean_patch() -> void:
 		shallow_c = body.color_low.lightened(0.18)
 	ocean_patch_mat.set_shader_parameter("deep_color", deep_c)
 	ocean_patch_mat.set_shader_parameter("shallow_color", shallow_c)
+	ocean_patch_mat.set_shader_parameter("ripple_normal", _water_noise(0.018, true))
+	ocean_patch_mat.set_shader_parameter("foam_noise", _water_noise(0.03, false))
 	ocean_patch_inst.material_override = ocean_patch_mat
 	add_child(ocean_patch_inst)
 
@@ -337,6 +340,28 @@ func _setup_ocean_patch() -> void:
 		surface_mat.set_shader_parameter("wave_scale", OceanPhysics.get_wave_scale(body))
 		surface_mat.set_shader_parameter("sky_zenith", body.sky_zenith_color)
 		surface_mat.set_shader_parameter("sky_horizon", body.sky_horizon_color)
+		surface_mat.set_shader_parameter("sea_deep", deep_c)
+
+
+static var _water_noises: Dictionary = {}
+
+
+## Seamless noise for the water: a normal map for ripples, plain noise for foam.
+static func _water_noise(frequency: float, as_normal: bool) -> NoiseTexture2D:
+	var key := "%s_%s" % [frequency, as_normal]
+	if not _water_noises.has(key):
+		var noise := FastNoiseLite.new()
+		noise.frequency = frequency
+		noise.fractal_octaves = 3
+		var tex := NoiseTexture2D.new()
+		tex.width = 256
+		tex.height = 256
+		tex.seamless = true
+		tex.as_normal_map = as_normal
+		tex.bump_strength = 6.0
+		tex.noise = noise
+		_water_noises[key] = tex
+	return _water_noises[key]
 
 
 ## Synchronizes animated ocean time, sky colors, sun color & live ship splashdown/foam uniforms!
@@ -351,7 +376,7 @@ func update_ocean_state(ocean_t: float, zen_col: Color, hor_col: Color, sun_col:
 		surface_mat.set_shader_parameter("sky_horizon", hor_col)
 		surface_mat.set_shader_parameter("ship_planet_pos", _ocean_patch_dir * body.radius if _ocean_patch_active else ship_rel_pos)
 		surface_mat.set_shader_parameter("ocean_patch_active", 1.0 if (ocean_patch_inst != null and ocean_patch_inst.visible) else 0.0)
-		surface_mat.set_shader_parameter("ocean_patch_radius", 125.0)
+		surface_mat.set_shader_parameter("ocean_patch_radius", OCEAN_PATCH_HALF)
 	if ocean_patch_mat != null:
 		ocean_patch_mat.set_shader_parameter("ocean_time", ocean_t)
 		ocean_patch_mat.set_shader_parameter("sky_zenith", zen_col)
@@ -385,8 +410,8 @@ func _update_ocean_patch(ship_dir: Vector3, radar_alt: float) -> void:
 
 
 func _rebuild_ocean_patch_mesh(center_u: Vector3) -> bool:
-	var grid_n: int = 92
-	var half_span: float = 125.0
+	var grid_n: int = 104
+	var half_span: float = OCEAN_PATCH_HALF
 	var ref := Vector3.RIGHT if absf(center_u.x) < 0.85 else Vector3.FORWARD
 	var t1 := center_u.cross(ref).normalized()
 	var t2 := center_u.cross(t1).normalized()
@@ -403,9 +428,11 @@ func _rebuild_ocean_patch_mesh(center_u: Vector3) -> bool:
 	var sea_verts: int = 0
 	var pad_n := CelestialBody.LAUNCHPAD_NORMAL
 	for j in range(side):
-		var fy: float = (float(j) / float(grid_n) * 2.0 - 1.0) * half_span
+		var sy: float = float(j) / float(grid_n) * 2.0 - 1.0
+		var fy: float = sy * (0.26 + 0.74 * sy * sy) * half_span
 		for i in range(side):
-			var fx: float = (float(i) / float(grid_n) * 2.0 - 1.0) * half_span
+			var sx: float = float(i) / float(grid_n) * 2.0 - 1.0
+			var fx: float = sx * (0.26 + 0.74 * sx * sx) * half_span
 			var dir_v := (center_u + (t1 * fx + t2 * fy) * inv_r).normalized()
 			var idx: int = j * side + i
 			verts[idx] = dir_v * body.radius

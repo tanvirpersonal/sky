@@ -1,5 +1,5 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_opaque, cull_back;
+render_mode blend_mix, depth_draw_opaque, cull_back, ambient_light_disabled, specular_schlick_ggx;
 
 // Synchronized 3D Spherical Gerstner Ocean Surface Shader (1-to-1 match with scripts/flight/ocean_physics.gd!)
 // Renders high-res 3D rolling swells, Schlick Fresnel sky reflections, Beer-Lambert depth absorption,
@@ -30,7 +30,10 @@ uniform float splash_age = 99.0; // seconds since splashdown impact
 uniform float splash_amp = 0.0;  // 0..1 impact ripple strength
 
 uniform vec3 patch_center_dir = vec3(0.0, 1.0, 0.0);
-uniform float patch_radius = 125.0;
+uniform float patch_radius = 420.0;
+
+uniform sampler2D ripple_normal : filter_linear_mipmap_anisotropic, repeat_enable;
+uniform sampler2D foam_noise : filter_linear_mipmap, repeat_enable;
 
 varying vec3 v_sea_p;
 varying vec3 v_up;
@@ -41,6 +44,7 @@ varying float v_water_mask;
 varying float v_coast_depth;
 varying float v_edge_fade;
 varying float v_splash_ring;
+varying float v_squeeze;
 
 // Exact same 4 pole-free 3D planetary Gerstner wave vectors as OceanPhysics.gd!
 const vec3 K0 = vec3( 0.145,  0.042,  0.072);
@@ -89,10 +93,10 @@ void vertex() {
 	v_edge_fade = 1.0 - smoothstep(patch_radius * 0.62, patch_radius * 0.96, ang_dist);
 
 	// 1. Exact 4-wave spherical Gerstner displacement + analytical tangent gradient
-	float a0 = A0 * wave_scale;
-	float a1 = A1 * wave_scale;
-	float a2 = A2 * wave_scale;
-	float a3 = A3 * wave_scale;
+	float a0 = A0 * wave_scale * (1.0 - smoothstep(230.0, 400.0, ang_dist));
+	float a1 = A1 * wave_scale * (1.0 - smoothstep(150.0, 300.0, ang_dist));
+	float a2 = A2 * wave_scale * (1.0 - smoothstep(75.0, 160.0, ang_dist));
+	float a3 = A3 * wave_scale * (1.0 - smoothstep(40.0, 90.0, ang_dist));
 	float ph0 = dot(sea_p, K0) - W0 * ocean_time;
 	float ph1 = dot(sea_p, K1) - W1 * ocean_time;
 	float ph2 = dot(sea_p, K2) - W2 * ocean_time;
@@ -143,9 +147,14 @@ void vertex() {
 	h *= disp_mask;
 	grad_h *= disp_mask;
 
+	// sideways pull sharpens the crests and widens the troughs
+	vec3 chop = K0 / length(K0) * (a0 * c0) + K1 / length(K1) * (a1 * c1) + K2 / length(K2) * (a2 * c2) + K3 / length(K3) * (a3 * c3);
+	chop = (chop - up * dot(chop, up)) * 0.6 * disp_mask;
+	v_squeeze = (s0 * a0 * length(K0) + s1 * a1 * length(K1) + s2 * a2 * length(K2) + s3 * a3 * length(K3)) * disp_mask;
+
 	// Lift water patch slightly (+0.08 m) over flat LOD seabed at close range -> ZERO z-fighting!
 	float base_lift = 0.08 * v_edge_fade * v_water_mask;
-	VERTEX = sea_p + up * (h + base_lift);
+	VERTEX = sea_p + up * (h + base_lift) + chop;
 
 	vec3 grad_tang = grad_h - up * dot(grad_h, up);
 	vec3 w_nrm = normalize(up - grad_tang);
@@ -159,6 +168,18 @@ void vertex() {
 	v_splash_ring = clamp(ring_foam, 0.0, 1.0);
 }
 
+// noise normal map laid on the sphere from three sides, so it has no seam or pole
+vec3 ripple(vec3 p, vec3 w) {
+	vec2 x = texture(ripple_normal, p.zy).xy * 2.0 - 1.0;
+	vec2 y = texture(ripple_normal, p.xz).xy * 2.0 - 1.0;
+	vec2 z = texture(ripple_normal, p.xy).xy * 2.0 - 1.0;
+	return vec3(0.0, x.y, x.x) * w.x + vec3(y.x, 0.0, y.y) * w.y + vec3(z.x, z.y, 0.0) * w.z;
+}
+
+float tri_noise(vec3 p, vec3 w) {
+	return texture(foam_noise, p.zy).r * w.x + texture(foam_noise, p.xz).r * w.y + texture(foam_noise, p.xy).r * w.z;
+}
+
 void fragment() {
 	float alpha_vis = v_edge_fade * smoothstep(0.08, 0.32, v_water_mask);
 	if (alpha_vis < 0.02) {
@@ -168,85 +189,65 @@ void fragment() {
 	vec3 world_pos = planet_center + v_sea_p + v_up * v_wave_h;
 	vec3 to_eye = CAMERA_POSITION_WORLD - world_pos;
 	float dist = length(to_eye);
-	vec3 v_dir = to_eye / max(dist, 0.001);
+	vec3 view = to_eye / max(dist, 0.001);
 	vec3 up = normalize(v_up);
-	vec3 s_dir = normalize(sun_dir);
+	vec3 ldir = normalize(sun_dir);
+	float day = smoothstep(-0.12, 0.25, dot(up, ldir));
 
-	// 1. Multi-octave high-frequency animated capillary ripples layered onto 3D Gerstner swell normal!
-	float detail_fade = 1.0 - smoothstep(28.0, 145.0, dist);
-	vec3 p1 = v_sea_p * 0.45 + vec3(ocean_time * 0.55, -ocean_time * 0.28, ocean_time * 0.42);
-	vec3 p2 = v_sea_p * 1.25 + vec3(-ocean_time * 0.78, ocean_time * 0.46, -ocean_time * 0.64);
-	float n1a = noise3(p1);
-	float n1b = noise3(p1 + vec3(11.3, 5.7, 17.1));
-	float n2a = noise3(p2);
-	float n2b = noise3(p2 + vec3(7.1, 13.9, 3.7));
-	vec3 cap_vec = vec3((n1a - 0.5) * 0.75 + (n2a - 0.5) * 0.55, 0.0, (n1b - 0.5) * 0.75 + (n2b - 0.5) * 0.55);
-	vec3 ref_t = abs(up.y) < 0.9 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-	vec3 t1 = normalize(cross(ref_t, up));
-	vec3 t2 = cross(up, t1);
-	vec3 ripple_n = (t1 * cap_vec.x + t2 * cap_vec.z) * (0.34 * detail_fade);
-	vec3 world_n = normalize(v_wave_normal + ripple_n);
+	vec3 tw = pow(abs(up), vec3(4.0));
+	tw /= tw.x + tw.y + tw.z;
+	vec3 wind = vec3(0.012, 0.004, 0.007) * ocean_time;
+	// three layers of wind ripples: broad, medium and fine
+	vec3 rip = ripple(v_sea_p / 23.0 + wind, tw)
+		+ ripple(v_sea_p / 7.0 - wind.zyx * 2.6 + vec3(0.37, 0.11, 0.23), tw)
+		+ ripple(v_sea_p / 2.6 + wind.yzx * 6.0, tw) * 0.45;
+	rip -= up * dot(rip, up);
+	float detail = 0.44 / (1.0 + dist * 0.007);
+	vec3 n = normalize(normalize(v_wave_normal) + rip * detail);
 
-	// 2. Physically-calibrated Linear Beer-Lambert Depth Absorption + Subsurface Turquoise Wave Crests!
-	float depth_k = clamp(v_coast_depth, 0.0, 1.0);
-	vec3 deep_lin = deep_color * 0.55;
-	vec3 shallow_lin = shallow_color * 0.65;
-	vec3 water_body = mix(shallow_lin, deep_lin, smoothstep(0.05, 0.85, depth_k));
-	// Deepen wave troughs vs sunlit turquoise crests for dramatic sculpted 3D wave readability!
-	float crest_elev = clamp((v_wave_h + 0.42) / 1.05, 0.0, 1.0);
-	water_body *= mix(0.55, 1.25, crest_elev);
-	float sss_view = pow(max(dot(v_dir, -s_dir + world_n * 0.45), 0.0), 3.0);
-	float day_k = smoothstep(-0.12, 0.25, dot(up, s_dir));
-	vec3 sss_col = vec3(0.015, 0.16, 0.19) * (pow(crest_elev, 1.6) * (0.35 + 0.85 * sss_view) * day_k);
+	float ndv = 1.0 - max(dot(n, view), 0.0);
+	float ndv2 = ndv * ndv;
+	float fresnel = 0.02 + 0.98 * (ndv2 * ndv2 * ndv);
+	vec3 refl = reflect(-view, n);
+	float sky_t = pow(max(dot(refl, up), 0.0), 0.45);
+	vec3 sky = mix(sky_horizon * 0.62, sky_zenith * 0.55, sky_t) * mix(0.06, 1.0, day);
 
-	// 3. Linear Schlick Fresnel Sky & Golden-Hour Reflection (NEVER blown out in diffuse ALBEDO!)
-	float ndv = clamp(dot(world_n, v_dir), 0.0, 1.0);
-	float fresnel = 0.02 + 0.98 * pow(1.0 - ndv, 4.6);
-	vec3 refl_dir = reflect(-v_dir, world_n);
-	float refl_up = clamp(dot(refl_dir, up), 0.0, 1.0);
-	vec3 sky_z_lin = pow(max(sky_zenith, vec3(0.001)), vec3(2.2));
-	vec3 sky_h_lin = pow(max(sky_horizon, vec3(0.001)), vec3(2.2));
-	vec3 sky_refl = mix(sky_h_lin, sky_z_lin, pow(refl_up, 0.58)) * mix(0.08, 0.52, day_k);
-	float refl_sun = pow(max(dot(refl_dir, s_dir), 0.0), 14.0) * day_k;
-	sky_refl += sun_color * refl_sun * 0.32;
+	float noise = tri_noise(v_sea_p / 11.0 + wind * 1.3, tw);
+	float fine = tri_noise(v_sea_p / 3.2 - wind * 2.0, tw);
 
-	// 4. Crisp Multi-Scale Sun Specular Glitter Path sparkling cleanly on wave crests!
-	vec3 h_vec = normalize(v_dir + s_dir);
-	float ndh = max(dot(world_n, h_vec), 0.0);
-	float glitter_sharp = pow(ndh, 320.0) * 2.4;
-	float glitter_mid = pow(ndh, 48.0) * 0.28;
-	vec3 sun_glint = sun_color * (glitter_sharp + glitter_mid) * day_k * smoothstep(-0.04, 0.22, dot(up, s_dir));
-
-	// Gentle lacy whitewater foam (avoid oversized solid white blankets on foreground troughs!)
-	float foam_tex = noise3(v_sea_p * 1.45 + vec3(ocean_time * 0.3, 0.0, -ocean_time * 0.25));
-	float foam_fine = noise3(v_sea_p * 3.8 - vec3(ocean_time * 0.5, 0.0, ocean_time * 0.4));
-	float lacy_foam = smoothstep(0.42, 0.78, foam_tex * 0.58 + foam_fine * 0.42);
-
+	// foam: breaking crests, the hull, the splash ring and the beach
+	float crest = v_squeeze * 2.6;
+	float whitecap = smoothstep(0.33, 0.63, crest + (noise - 0.5) * 0.45);
+	whitecap *= smoothstep(0.35, 0.65, fine + whitecap * 0.3) * 0.85;
 	vec3 d_sh = v_sea_p - ship_planet_pos;
 	d_sh -= up * dot(d_sh, up);
-	float r_sh = length(d_sh);
-	float collar_band = smoothstep(ship_hull_radius + 2.8, ship_hull_radius * 0.85, r_sh) * ship_in_water;
-	float collar_pulse = 0.65 + 0.35 * sin(r_sh * 2.5 - ocean_time * 4.8 + foam_tex * 4.0);
-	float hull_foam = clamp(collar_band * collar_pulse * (0.42 + 0.68 * lacy_foam), 0.0, 0.88);
+	float collar = smoothstep(ship_hull_radius + 2.6 + noise * 1.5, ship_hull_radius * 0.8, length(d_sh)) * ship_in_water;
+	float hull_foam = collar * smoothstep(0.28, 0.7, fine + 0.1 * sin(length(d_sh) * 2.5 - ocean_time * 4.0));
+	float splash_foam = v_splash_ring * smoothstep(0.25, 0.7, fine) * 0.9;
+	float beach = 1.0 - smoothstep(0.02, 0.3, v_coast_depth);
+	float surf = beach * smoothstep(0.2, 0.8, 0.5 + 0.5 * sin(v_coast_depth * 30.0 - ocean_time * 1.9 + noise * 4.5)) * smoothstep(0.28, 0.72, fine + 0.2);
+	float foam = clamp(max(max(whitecap, hull_foam), max(splash_foam, surf)), 0.0, 0.92);
 
-	float splash_foam = clamp(v_splash_ring * (0.38 + 0.65 * lacy_foam) * 0.82, 0.0, 0.86);
-	float whitecap = v_crest_foam * smoothstep(0.55, 0.84, foam_tex * 0.55 + foam_fine * 0.45) * 0.46;
-	// Surf foam ONLY right on actual shallow beaches (v_coast_depth < 0.22), NEVER out in open sea!
-	float surf_line = (1.0 - smoothstep(0.02, 0.22, v_coast_depth)) * (0.55 + 0.45 * sin(v_coast_depth * 28.0 - ocean_time * 2.6)) * (0.45 + 0.55 * lacy_foam);
+	// deep teal water, turquoise in the shallows, emerald light through the crests
+	float shallow = 1.0 - smoothstep(0.05, 0.75, v_coast_depth);
+	vec3 water = mix(deep_color, shallow_color, shallow * 0.9);
+	float sb = max(dot(view, -ldir), 0.0);
+	float scatter = clamp(v_wave_h * 0.45 + 0.22 + crest * 0.25, 0.0, 1.0) * max(dot(view, n), 0.0);
+	vec3 tint = shallow_color * 0.45 + vec3(0.0, 0.02, 0.0);
+	water += tint * scatter * 0.55 + tint * (sb * sb * sb) * clamp(crest + 0.3, 0.0, 1.0);
+	water *= mix(0.04, 1.0, day);
 
-	float total_foam = clamp(max(max(hull_foam, splash_foam), max(whitecap, surf_line)), 0.0, 0.86);
+	// sun glitter path
+	float spec = max(dot(refl, ldir), 0.0);
+	vec3 glitter = sun_color * (pow(spec, 340.0) * 3.2 + pow(spec, 36.0) * 0.22) * day * (1.0 - foam);
 
-	// Rich deep diffuse water ALBEDO (foam stays crisp white) + linear Fresnel sky reflection in EMISSION!
-	vec3 foam_alb = vec3(0.58, 0.66, 0.72);
-	vec3 alb = mix(water_body, foam_alb, total_foam);
-
-	float haze = (1.0 - exp(-dist / 16000.0)) * haze_amount;
-	ALBEDO = alb * (1.0 - haze);
-	ROUGHNESS = mix(0.07, 0.72, total_foam);
-	SPECULAR = mix(0.85, 0.14, total_foam);
+	float haze = (1.0 - exp(-dist / 9000.0)) * haze_amount;
+	NORMAL = normalize((VIEW_MATRIX * vec4(n, 0.0)).xyz);
+	ALBEDO = mix(water * (1.0 - fresnel), vec3(0.78, 0.84, 0.86), foam) * (1.0 - haze);
+	ROUGHNESS = mix(0.07, 0.88, foam);
+	SPECULAR = 0.24;
 	METALLIC = 0.0;
-	NORMAL = normalize((VIEW_MATRIX * vec4(world_n, 0.0)).xyz);
-	EMISSION = (sky_refl * fresnel * (1.0 - total_foam * 0.85) + sss_col * (1.0 - total_foam) + sun_glint * (1.0 - total_foam * 0.75)) * (1.0 - haze)
-		+ haze_color * haze * day_k * 0.35;
+	EMISSION = (sky * fresnel * (1.0 - foam * 0.85) + water * 0.45 + foam * sky_horizon * 0.2 * day + glitter) * (1.0 - haze)
+		+ haze_color * haze * day * 0.35;
 	ALPHA = alpha_vis;
 }

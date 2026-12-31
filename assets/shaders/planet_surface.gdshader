@@ -8,7 +8,8 @@ uniform float ocean_time = 0.0;
 uniform float wave_scale = 1.0;
 uniform vec3 ship_planet_pos = vec3(0.0, 12000.0, 0.0);
 uniform float ocean_patch_active = 0.0;
-uniform float ocean_patch_radius = 125.0;
+uniform float ocean_patch_radius = 420.0;
+uniform vec3 sea_deep : source_color = vec3(0.05, 0.19, 0.28);
 uniform vec3 sky_zenith : source_color = vec3(0.06, 0.22, 0.56);
 uniform vec3 sky_horizon : source_color = vec3(0.56, 0.78, 0.98);
 uniform vec3 haze_color : source_color = vec3(0.45, 0.66, 0.92);
@@ -306,6 +307,7 @@ void fragment() {
 		vec3 deep_sea = base * vec3(0.22, 0.34, 0.48);
 		vec3 shallow_sea = mix(base * vec3(0.45, 0.68, 0.72), vec3(0.025, 0.18, 0.22), 0.50);
 		sea = mix(deep_sea, shallow_sea, shore_zone * 0.72 + clamp(big + 0.3, 0.0, 0.4) * 0.30);
+		sea = mix(sea, mix(sea_deep, shallow_sea, shore_zone * 0.72), ocean_near);
 
 		float ndv_s = clamp(dot(sea_wave_n, v_norm), 0.0, 1.0);
 		float fresnel_s = 0.02 + 0.98 * pow(1.0 - ndv_s, 4.4);
@@ -315,6 +317,7 @@ void fragment() {
 		vec3 sky_h_s = pow(max(sky_horizon, vec3(0.001)), vec3(2.2));
 		vec3 sky_r = mix(sky_h_s, sky_z_s, pow(clamp(dot(r_dir, up), 0.0, 1.0), 0.58)) * mix(0.08, 0.52, day_s);
 		sea_fresnel_em = sky_r * fresnel_s * (1.0 - from_space) * water;
+		sea_fresnel_em += sea_deep * 0.5 * day_s * ocean_near * water;
 
 		// Animated wave whitecaps + shoreline surf foam lapping onto beaches!
 		float wcap = clamp((max(sin(ph0), 0.0) * 0.56 + max(sin(ph1), 0.0) * 0.30 - 0.46) * 2.4, 0.0, 1.0) * ocean_near;
