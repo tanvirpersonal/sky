@@ -153,8 +153,8 @@ void sky() {
 			float dist_a = dphi * max(sin(th), 0.16);
 
 			// k=0 is a sharp blazing jagged light river; k=1,2 are broad silky golden-white light waves
-			float core_w = (k == 0) ? 0.016 : ((k == 1) ? 0.055 : 0.042);
-			float aura_w = (k == 0) ? 0.115 : ((k == 1) ? 0.210 : 0.160);
+			float core_w = (k == 0) ? 0.010 : ((k == 1) ? 0.020 : 0.016);
+			float aura_w = (k == 0) ? 0.060 : ((k == 1) ? 0.095 : 0.075);
 			float core = exp(-pow(dist_a / core_w, 2.0));
 			float aura = exp(-pow(dist_a / aura_w, 2.0));
 
@@ -168,9 +168,22 @@ void sky() {
 
 			vec3 col_core = vec3(1.0, 0.98, 0.94);
 			vec3 col_aura = (k == 0) ? vec3(0.90, 0.84, 0.76) : vec3(1.0, 0.74, 0.44);
-			sheets += (col_core * core * 2.4 + col_aura * aura * 0.65 * veil) * reach * pulse * phase_w;
+			// silk strands inside each sheet, so it reads as flowing light instead of a white blob
+			float strand = 0.35 + 1.3 * pow(wnoise(vec2(phi_w01 * 90.0, z * 0.5 - flow * 0.6), 90.0), 3.0);
+			sheets += (col_core * core * 1.7 + col_aura * aura * 0.55 * veil) * strand * reach * pulse * phase_w;
 		}
 		wall += sheets;
+
+		// ---- DEPTH CUES: energy rings and thin light threads rushing toward the ship ----
+		float body_k = smoothstep(0.03, 0.22, w) * (1.0 - smoothstep(0.80, 0.98, w));
+		float ring_z = z * 1.15 - flow * 0.62 + fold_n * 0.9;
+		float ring = pow(0.5 + 0.5 * cos(ring_z * TAU), 24.0);
+		float ring_break = smoothstep(0.30, 0.72, wnoise(vec2(phi_w01 * 7.0, floor(ring_z + 0.5) * 3.1), 7.0));
+		vec3 ring_col = mix(vec3(0.22, 0.62, 0.95), vec3(1.0, 0.66, 0.28), wnoise(vec2(floor(ring_z + 0.5), 5.0), 64.0));
+		wall += ring_col * ring * ring_break * body_k * 0.75;
+		float lane = wnoise(vec2(phi_w01 * 120.0, 7.0), 120.0);
+		float thread = pow(lane, 9.0) * smoothstep(0.45, 0.95, wnoise(vec2(phi_w01 * 60.0, z * 0.45 - flow * 0.7), 60.0));
+		wall += mix(vec3(0.45, 0.75, 1.0), vec3(1.0, 0.82, 0.55), lane) * thread * body_k * 2.4;
 
 		vec3 col = wall;
 
@@ -203,7 +216,8 @@ void sky() {
 		// ---- RAZOR-CRISP GLASS RIM + BROKEN BEADED GOLDEN CAUSTIC BELT (Ref 2!) ----
 		// Thin glassy photon edge (NO bloated white-blue donut!)
 		float sharp_rim = exp(-pow((th - exit_r) / (0.0045 + exit_r * 0.012), 2.0));
-		col += vec3(0.85, 0.90, 0.96) * sharp_rim * (0.35 + 0.45 * p);
+		col += vec3(0.85, 0.90, 0.96) * sharp_rim * (0.18 + 0.30 * p);
+		col += vec3(0.30, 0.55, 0.85) * exp(-pow((th - exit_r) / (0.05 + exit_r * 0.12), 2.0)) * 0.22;
 
 		// Shimmering broken necklace of bright golden-white caustic beads hugging the lower throat curve (Ref 2!)
 		float belt_dist = abs(th - exit_r * (1.08 + 0.06 * sin(phi * 3.0 + time_s)));

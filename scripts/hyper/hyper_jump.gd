@@ -67,6 +67,9 @@ var _tunnel_elapsed := 0.0
 var _free_gate_active := false
 var _free_gate_target := 1
 var _free_gate_rel_dom_d := PackedFloat64Array([0.0, 0.0, 0.0])
+var _free_gate_vel_d := PackedFloat64Array([0.0, 0.0, 0.0]) # relative to the dominant body
+var _free_gate_time := 0.0
+var _free_gate_body: CelestialBody
 var _free_gate_reveal := 0.0
 var _free_gate_flash := 0.0
 
@@ -244,6 +247,10 @@ func toggle_free_gate(to_index: int) -> void:
 		OrbitalMath.v64(_travel_dir.x * 220.0, _travel_dir.y * 220.0, _travel_dir.z * 220.0)
 	)
 	_free_gate_rel_dom_d = OrbitalMath.sub64(gate_world_d, flight.dominant_body.pos_d)
+	# the mouth shares the ship's orbit, so it waits ahead until the pilot flies in
+	_free_gate_body = flight.dominant_body
+	_free_gate_vel_d = OrbitalMath.sub64(flight.vessel.vel_d, _free_gate_body.vel_d)
+	_free_gate_time = flight.sim_time
 
 	_gate.throat_radius = 62.0
 	_gate.rim_teal_mix = 0.55
@@ -347,7 +354,8 @@ func _process(delta: float) -> void:
 
 
 func _update_free_gate(delta: float) -> void:
-	var gate_world_d := OrbitalMath.add64(flight.dominant_body.pos_d, _free_gate_rel_dom_d)
+	_coast_free_gate()
+	var gate_world_d := OrbitalMath.add64(_free_gate_body.pos_d, _free_gate_rel_dom_d)
 	var gate_pos := OrbitalMath.to_vec3(OrbitalMath.sub64(gate_world_d, flight.origin_d))
 	_gate.position = gate_pos
 	_free_gate_reveal = lerpf(_free_gate_reveal, 1.0, minf(delta * 3.5, 1.0))
@@ -361,6 +369,23 @@ func _update_free_gate(delta: float) -> void:
 	if dist < _gate.throat_radius * 0.94:
 		var target := _free_gate_target
 		start(target, true)
+
+
+# the same gravity that bends the ship's path bends the gate's
+func _coast_free_gate() -> void:
+	var left: float = flight.sim_time - _free_gate_time
+	_free_gate_time = flight.sim_time
+	if left <= 0.0:
+		return
+	var steps: int = clampi(ceili(left / 0.02), 1, 400)
+	var h: float = left / steps
+	for i in steps:
+		var r := OrbitalMath.to_vec3(_free_gate_rel_dom_d)
+		var dist: float = maxf(r.length(), _free_gate_body.radius)
+		var g := r * (-_free_gate_body.mu / (dist * dist * dist))
+		_free_gate_vel_d = OrbitalMath.add64(_free_gate_vel_d, OrbitalMath.v64(g.x * h, g.y * h, g.z * h))
+		_free_gate_rel_dom_d = OrbitalMath.add64(_free_gate_rel_dom_d, OrbitalMath.v64(
+			_free_gate_vel_d[0] * h, _free_gate_vel_d[1] * h, _free_gate_vel_d[2] * h))
 
 
 ## Act 1 (0.0 -> 2.4s): Crystal wormhole blooms open ahead; ship framed on left foreground (Ref 1 & Ref 4).
@@ -491,8 +516,8 @@ func _update_act3_tunnel() -> void:
 	# Entry flash decay + exit flash surge + sleek radial zoom blur (keeps Ref 5 hull razor sharp!)
 	var f_in := (1.0 - smoothstep(0.0, 0.14, p)) * 0.90
 	var f_out := smoothstep(0.86, 1.0, p) * 0.96
-	var blur := lerpf(0.32, 0.08, beat2) + 0.08 * sin(p * PI)
-	var fringe := lerpf(0.28, 0.14, beat2) + 0.08 * sin(p * PI)
+	var blur := lerpf(0.11, 0.04, beat2) + 0.05 * sin(p * PI)
+	var fringe := lerpf(0.20, 0.10, beat2) + 0.06 * sin(p * PI)
 	var focus_uv := Vector2(lerpf(0.5, 0.56, beat2), 0.5)
 	_set_post(focus_uv, blur, fringe, maxf(f_in, f_out), 0.34, 0.56)
 
