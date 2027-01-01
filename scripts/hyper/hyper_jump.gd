@@ -61,6 +61,7 @@ var _right_ax := Vector3.RIGHT
 var _up_ax := Vector3.UP
 var _start_ship_basis := Basis.IDENTITY
 var _saved_fov := 56.0
+var _saved_near := 1.7
 var _tunnel_elapsed := 0.0
 
 # Interactive free-fly wormhole gate ([K])
@@ -278,6 +279,7 @@ func start(to_index: int, skip_exterior := false) -> void:
 	flight.vessel.throttle = 0.0
 	flight.vessel.ang_vel = Vector3.ZERO
 	_saved_fov = flight.flight_camera.fov
+	_saved_near = flight.flight_camera.near
 	_start_ship_basis = flight.vessel.ship_basis
 
 	_compute_travel_frame()
@@ -586,6 +588,8 @@ func _update_act4_emergence() -> void:
 
 	var start_cam: Vector3 = flight.vessel.position + _travel_dir * 20.0 + _right_ax * 8.0 + _up_ax * 5.0
 	var cam_pos: Vector3 = start_cam.lerp(end_cam, smoothstep(0.0, 1.0, p))
+	# back out of the tunnel: a very close near plane would cut into the new worlds far away
+	flight.flight_camera.near = _saved_near
 	flight.flight_camera.fov = lerpf(66.0, _saved_fov, smoothstep(0.0, 0.85, p))
 	flight.flight_camera.look_at_from_position(cam_pos, flight.vessel.position, cam_up)
 
@@ -633,6 +637,7 @@ func _finish_leap() -> void:
 	_transit_ahead_light.visible = false
 	_transit_rim_light.visible = false
 	flight.flight_camera.fov = _saved_fov
+	flight.flight_camera.near = _saved_near
 	flight.cinematic_camera_active = false
 	flight.hide_worlds_for_transit = false
 	if flight.ui_root != null:
