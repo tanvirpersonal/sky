@@ -12,6 +12,7 @@ var flash := 0.0
 var rim_teal_mix := 0.48
 var lens_strength := 1.05
 var mat: ShaderMaterial
+var _depth_mat: ShaderMaterial
 var _ball: MeshInstance3D
 var _glow: OmniLight3D
 var _t := 0.0
@@ -30,6 +31,12 @@ func _init() -> void:
 	mat = ShaderMaterial.new()
 	mat.shader = preload("res://assets/shaders/wormhole_sphere.gdshader")
 	mat.set_shader_parameter("halo_scale", HALO)
+	# the mouth first, then its depth: both ahead of rings (priority 2) and air shells (1)
+	mat.render_priority = -2
+	_depth_mat = ShaderMaterial.new()
+	_depth_mat.shader = preload("res://assets/shaders/wormhole_depth.gdshader")
+	_depth_mat.render_priority = -1
+	mat.next_pass = _depth_mat
 	_ball.material_override = mat
 	add_child(_ball)
 
@@ -57,6 +64,8 @@ func _process(delta: float) -> void:
 	_ball.scale = Vector3.ONE * r * HALO
 	mat.set_shader_parameter("throat_radius", r)
 	mat.set_shader_parameter("reveal", reveal)
+	_depth_mat.set_shader_parameter("throat_radius", r)
+	_depth_mat.set_shader_parameter("reveal", reveal)
 	mat.set_shader_parameter("flash", flash)
 	mat.set_shader_parameter("rim_teal_mix", rim_teal_mix)
 	mat.set_shader_parameter("lens_strength", lens_strength)
