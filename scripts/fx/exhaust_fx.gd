@@ -124,13 +124,14 @@ func setup(scale_mult: float = 1.0, srb: bool = false) -> void:
 			pm.set_shader_parameter("vac_mid_color", Color(1.0, 0.68, 0.28))
 			pm.set_shader_parameter("vac_outer_color", Color(1.0, 0.36, 0.08))
 		else:
-			# Authentic Kerolox/RP-1 sea-level golden-orange combustion fire -> KSP2 blue-lavender/peach vacuum fan!
+			# Authentic Kerolox/RP-1 sea-level golden-orange combustion fire -> KSP2 blue-lavender vacuum fan!
 			pm.set_shader_parameter("core_color", Color(1.0, 0.98, 0.86))
 			pm.set_shader_parameter("mid_color", Color(1.0, 0.62, 0.14))
 			pm.set_shader_parameter("outer_color", Color(1.0, 0.28, 0.04))
 			pm.set_shader_parameter("vac_core_color", Color(0.86, 0.95, 1.0))
 			pm.set_shader_parameter("vac_mid_color", Color(0.46, 0.56, 1.0))
-			pm.set_shader_parameter("vac_outer_color", Color(1.0, 0.46, 0.26))
+			# blue to the tail: a peach fringe turned the whole plume red seen from astern
+			pm.set_shader_parameter("vac_outer_color", Color(0.42, 0.58, 1.0))
 
 		mi.material_override = pm
 		mi.visible = false

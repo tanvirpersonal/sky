@@ -514,6 +514,8 @@ func _update_act3_tunnel() -> void:
 	var roll_ang := lerpf(0.10, -0.14, beat2) + 0.025 * sin(_tunnel_elapsed * 2.3)
 	var cam_up := _up_ax.rotated(_travel_dir, roll_ang)
 	flight.flight_camera.fov = lerpf(84.0, 78.0, beat2) + 6.0 * smoothstep(0.78, 1.0, p)
+	# the hull is only a metre or two from this lens: the chase camera's near plane would slice it open
+	flight.flight_camera.near = 0.2
 	flight.flight_camera.look_at_from_position(cam_pos, look_pt, cam_up)
 
 	# Entry flash decay + exit flash surge + sleek radial zoom blur (keeps Ref 5 hull razor sharp!)
